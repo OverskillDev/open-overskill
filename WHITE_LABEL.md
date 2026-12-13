@@ -99,6 +99,10 @@ npm run start
 
 **Lost setup response.** If the existing account shows “recovery required,” verify the creator and account reference first. In **Creators** use **Locate existing workspace**. This reads the verified account binding without creating a workspace. **Recover lost access** appears only when the binding is known and the credential is missing. Confirming rotates the key once and invalidates the previous one. The key stays encrypted on the server. The original expiration remains. If lookup fails, the key expired, or rotation was interrupted, stop and contact support. Never reset the account to force another signup.
 
+**Interrupted renewal.** Ask the creator to refresh the workspace. If it still shows expired, verify the account reference and open **Creators → Check interrupted renewal**. This option requires a recorded renewal request. It checks for a newer, unexpired key on that same workspace. Only if that lookup succeeds, confirm **Recover lost access** and have the creator refresh again. An operator cannot grant a new term this way. Escalate mismatches to support.
+
+**Host stopped during a credential change.** A restart can leave a pending operation locked. Preserve the database and log timestamps. Ask support to reconcile the original request with the current workspace and key identifier before clearing any lock. Do not repeat the request or reset the account.
+
 **Integration.** An existing product can link to the workspace and share an approved OIDC provider. For a custom frontend, follow `/guide` and use your own authenticated server. The workspace and console block framing. The app preview uses an isolated frame. This version does not include a drop-in embedded agent, workspace tool marketplace or managed multi-tenant hosting.
 
 ## 5. Help a creator
@@ -120,7 +124,7 @@ npm run start
 | Build interrupted or uncertain | Refresh the existing app. Keep the operation record. Do not repeat a potentially accepted request. |
 | Empty preview | Confirm the exact HTTPS origin is approved for previews and the current job completed. Check frame permissions with the host. |
 | Publication stalled, failed or superseded | Refresh the original app. Contact support with the publication reference before reissuing a request. Never substitute another deployment’s URL. |
-| Access worked previously but now fails | Check eligibility, identity and credential expiry. A creator credential on the Free plan may expire after 30 days. Arrange verified renewal with support before expiry. Automatic renewal is unavailable. |
+| Access worked previously but now fails | Check eligibility, identity and credential expiry. A Free workspace credential expires within 30 days, even with paid credits. After expiry, use **Verify your account** and **Confirm renewal** within five minutes. Escalate unresolved, revoked or unavailable access to support. |
 | Lost credentials or corrupted storage | Stop writes, retain current files, and restore a consistent backup with the matching key in isolation. Contact support for reviewed key recovery. Do not edit the ledger, rotate a lost key blindly or recreate the creator. |
 
 Use a SQLite-aware online backup or take a consistent offline snapshot including WAL data. Verify restore regularly in an isolated environment with provider access disabled. Preserve the original installation identity. Restrict and audit backup access. For deletion, export, domain changes or offboarding, agree on data handling with the operator and Overskill support. This release has no automated account portability or deletion workflow.

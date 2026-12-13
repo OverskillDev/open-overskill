@@ -76,8 +76,10 @@ async function reconcile(actor: CustomerRecord, target: string, action: "lookup"
   const db = getCustomerStore();
   const creator = db.getCustomer(target);
   const prior = db.getCreator(target);
+  const checkRenewal = action === "lookup" && prior.state === "ready" && prior.renewalStarted && prior.binding &&
+    creatorCredentialExpiry(prior.provisioned).expired;
   if (actor.mode !== "live" || !creator?.emailVerified || !creator.email || creator.issuer !== actor.issuer ||
-      prior.state !== "recovery_required" || prior.key || db.operatorSettings().revision !== revision) {
+      (!checkRenewal && (prior.state !== "recovery_required" || prior.key)) || db.operatorSettings().revision !== revision) {
     throw new PilotError(409,"recovery_unavailable","Check the account and current recovery state before continuing.");
   }
   db.assertActiveCreator(target);
@@ -89,6 +91,7 @@ async function reconcile(actor: CustomerRecord, target: string, action: "lookup"
   if (!lock) throw new PilotError(409,"recovery_pending","Recovery is already in progress. Ask support to check its status.");
   try {
     const session: PilotSession = {id:target,expiresAt:0,mode:"live",tokenHash:"",apps:new Set(),jobs:new Set(),creatorBinding:prior.binding};
+    if (checkRenewal && prior.binding) session.creatorBinding={...prior.binding,expiresAt:undefined};
     db.logRecovery(actor.id,target,action === "lookup" ? "Checked binding" : "Requested lost-key recovery");
     const result = action === "lookup" ? await lookupCreator(creator.externalCreatorId,creator.email) : await recoverCreatorKey(session);
     if (!result.ok || (action === "lookup" && (result.json.replayed !== true || result.json.api_key?.key !== null))) {
@@ -134,7 +137,10 @@ export async function operatorRequest(req: Request) {
     const creator = db.getCreator(member.id);
     const expiry = creatorCredentialExpiry(creator.provisioned);
     member.expiresAt = expiry.expiresAt;
-    if (expiry.expired) member.state = "expired";
+    if (expiry.expired) {
+      member.state = "expired";
+      if (creator.state==="ready" && creator.renewalStarted && !member.paused) member.recovery = "lookup";
+    }
     else if (creator.state === "recovery_required" && !creator.key && !member.paused) member.recovery = creator.binding ? "recover" : "lookup";
   }
   return {...result,...db.operatorSettings(),settings:currentSettings(),...report};

@@ -15,7 +15,7 @@ export interface CustomerRecord {
 }
 export interface CreatorBinding { id: number; keyId: number; externalId: string; teamId: number; expiresAt?: string | null }
 export type CreatorState = "unprovisioned" | "provisioning" | "ready" | "recovery_required" | "failed";
-export interface CustomerCreator { state: CreatorState; key?: string; binding?: CreatorBinding; provisioned?: Record<string, unknown>; updatedAt: string }
+export interface CustomerCreator { state: CreatorState; key?: string; binding?: CreatorBinding; provisioned?: Record<string, unknown>; updatedAt: string; renewalStarted?:number }
 export interface CustomerApp {
   id: string; userId: string; appId: string; jobId: string | null; name: string; prompt: string;
   status: StatusResponse | null; messages: ChatMessage[]; publishedUrl: string | null;
@@ -24,7 +24,7 @@ export interface CustomerApp {
   submissionState?: "confirmed" | "unknown" | "pending"; operationToken?: string;
   deployIssue?: string; deploymentRequestedAt?: string; deploymentId?: number;
 }
-export interface OidcAttempt { admin?: boolean; state: string; browserHash: string; verifier: string; nonce: string; issuer: string; expiresAt: number }
+export interface OidcAttempt { admin?: boolean; renewal?: {userId:string; sessionHash:string; keyId:number}; state: string; browserHash: string; verifier: string; nonce: string; issuer: string; expiresAt: number }
 export interface CustomerSession { userId: string; expiresAt: number }
 export interface CustomerPurchase {
   id: string; userId: string; packId: string; idempotencyKey: string; coreId?: string;
@@ -96,6 +96,10 @@ export class CustomerStore {
       );
       CREATE TABLE IF NOT EXISTS customer_sessions (
         token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES customers(id), expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS renewal_grants (
+        token_hash TEXT PRIMARY KEY REFERENCES customer_sessions(token_hash) ON DELETE CASCADE,
+        key_id INTEGER NOT NULL, expires_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS oidc_attempts (
         state_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, encrypted TEXT NOT NULL, expires_at INTEGER NOT NULL
@@ -226,6 +230,16 @@ export class CustomerStore {
     return row ? { userId: String(row.user_id), expiresAt: Number(row.expires_at) } : undefined;
   }
   deleteSession(token: string) { this.db.prepare("DELETE FROM customer_sessions WHERE token_hash=?").run(hashCustomerToken(token)); }
+  allowRenewal(token: string, keyId: number, until: number) {
+    this.db.prepare("DELETE FROM renewal_grants WHERE expires_at<=?").run(Date.now());
+    this.db.prepare("INSERT INTO renewal_grants VALUES(?,?,?)").run(hashCustomerToken(token),keyId,until);
+  }
+  renewalAllowed(token: string, userId: string, keyId: number, consume = false) {
+    const predicate = "WHERE token_hash=? AND key_id=? AND expires_at>? AND token_hash IN (SELECT token_hash FROM customer_sessions WHERE user_id=? AND expires_at>?)";
+    const now = Date.now();
+    const sql = consume ? "DELETE FROM renewal_grants "+predicate+" RETURNING key_id" : "SELECT key_id FROM renewal_grants "+predicate;
+    return !!this.db.prepare(sql).get(hashCustomerToken(token),keyId,now,userId,now);
+  }
   saveOidcAttempt(attempt: OidcAttempt) {
     const stateHash = hashCustomerToken(attempt.state);
     this.db.prepare("DELETE FROM oidc_attempts WHERE expires_at <= ?").run(Date.now());
@@ -256,8 +270,11 @@ export class CustomerStore {
   }
   recordMissingKey(userId: string, binding: CreatorBinding, provisioned: Record<string,unknown>) {
     const prior = this.getCreator(userId);
-    if (prior.key || binding.externalId !== this.getCustomer(userId)?.externalCreatorId ||
-        !["provisioning","recovery_required"].includes(prior.state) ||
+    const missedRenewal = prior.state==="ready" && prior.renewalStarted && prior.binding?.expiresAt &&
+      Date.parse(prior.binding.expiresAt)<=prior.renewalStarted && prior.binding.keyId!==binding.keyId &&
+      binding.expiresAt && Date.parse(binding.expiresAt)>Date.now() && Date.parse(binding.expiresAt)<=prior.renewalStarted+30*86400000+90000;
+    if (binding.externalId !== this.getCustomer(userId)?.externalCreatorId ||
+        (!missedRenewal && (prior.key || !["provisioning","recovery_required"].includes(prior.state))) ||
         (prior.binding && (prior.binding.id !== binding.id || prior.binding.teamId !== binding.teamId))) {
       throw new PilotError(409,"binding_changed","Workspace identity changed. Contact support.");
     }
@@ -268,7 +285,7 @@ export class CustomerStore {
   logRecovery(actor: string, target: string, action: string) {
     this.db.prepare("INSERT INTO operator_changes(actor,action,target,at) VALUES(?,?,?,?)").run(actor,action,target,isoNow());
   }
-  saveCreator(userId: string, value: { key: string; binding?: CreatorBinding; provisioned: Record<string, unknown> }) {
+  saveCreator(userId: string, value: { key: string; binding?: CreatorBinding; provisioned: Record<string, unknown>; renewalStarted?:number }) {
     const user = this.getCustomer(userId);
     if (!user || !value.key) throw new Error("Invalid creator credentials.");
     const previous = this.getCreator(userId);

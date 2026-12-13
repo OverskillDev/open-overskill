@@ -2,7 +2,7 @@
 import * as oidc from "openid-client";
 import { randomBytes } from "node:crypto";
 import { getCustomerStore, hashCustomerToken, type CustomerRecord } from "./customer-store";
-import { isLoopback, PilotError, readJsonObject } from "./pilot-security";
+import { creatorCredentialExpiry, isLoopback, PilotError, readJsonObject } from "./pilot-security";
 import { customerMode, customerOrigin, customerOidcSettings } from "./customer-configuration";
 export { customerMode, customerOrigin } from "./customer-configuration";
 
@@ -69,9 +69,14 @@ function logoutToken(req: Request) {
   const existing = cookie(req, CUSTOMER_SESSION_COOKIE);
   if (existing) getCustomerStore().deleteSession(existing);
 }
-function authenticate(req: Request, user: CustomerRecord, response: Response): Response {
+export function hasRenewalGrant(req:Request, user:CustomerRecord, keyId:number, consume=false) {
+  const token = cookie(req,CUSTOMER_SESSION_COOKIE);
+  return !!token && getCustomerStore().renewalAllowed(token,user.id,keyId,consume);
+}
+function authenticate(req: Request, user: CustomerRecord, response: Response, grant?: { keyId:number; until:number }): Response {
   logoutToken(req);
   const sessionToken = getCustomerStore().createSession(user.id, Date.now() + SESSION_TTL_MS);
+  if (grant) getCustomerStore().allowRenewal(sessionToken,grant.keyId,grant.until);
   response.headers.append("Set-Cookie", setCookie(CUSTOMER_SESSION_COOKIE, sessionToken, SESSION_TTL_MS / 1000));
   return response;
 }
@@ -102,11 +107,21 @@ async function oidcConfiguration() {
 }
 export async function beginCustomerLogin(req: Request): Promise<Response> {
   requireCustomerOrigin(req);
+  const destination = new URL(req.url).searchParams.get("return");
+  let renewal;
+  if (destination === "renew") {
+    const user = requireCustomer(req);
+    const creator = getCustomerStore().getCreator(user.id);
+    if (user.mode !== "live" || creator.state !== "ready" || !creator.binding || !creatorCredentialExpiry(creator.provisioned).expired)
+      throw new PilotError(409,"renewal_unavailable","Only an expired workspace can be renewed.");
+    renewal = {userId:user.id,sessionHash:hashCustomerToken(cookie(req,CUSTOMER_SESSION_COOKIE)!),keyId:creator.binding.keyId};
+  }
   const origin = customerOrigin(); const { settings, config } = await oidcConfiguration();
   const state = oidc.randomState(); const verifier = oidc.randomPKCECodeVerifier(); const nonce = oidc.randomNonce();
   const browserToken = randomBytes(32).toString("base64url");
   const url = oidc.buildAuthorizationUrl(config, { redirect_uri: `${origin.origin}/api/customer/callback`, scope: "openid profile email", response_type: "code", code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256", state, nonce });
-  getCustomerStore().saveOidcAttempt({ admin: new URL(req.url).searchParams.get("return") === "admin", state, verifier, nonce, issuer: settings.issuerValue, browserHash: hashCustomerToken(browserToken), expiresAt: Date.now() + OIDC_TTL_MS });
+  if (renewal) { url.searchParams.set("prompt","login"); url.searchParams.set("max_age","0"); }
+  getCustomerStore().saveOidcAttempt({ admin: destination === "admin", renewal, state, verifier, nonce, issuer: settings.issuerValue, browserHash: hashCustomerToken(browserToken), expiresAt: Date.now() + OIDC_TTL_MS });
   const response = new Response(null, { status: 302, headers: { Location: url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   response.headers.set("Set-Cookie", setCookie(CUSTOMER_OIDC_COOKIE, browserToken, OIDC_TTL_MS / 1000));
   return response;
@@ -126,8 +141,23 @@ export async function finishCustomerLogin(req: Request): Promise<Response> {
   const tokens = await oidc.authorizationCodeGrant(config, callback, { expectedState: attempt.state, expectedNonce: attempt.nonce, pkceCodeVerifier: attempt.verifier, idTokenExpected: true });
   const claims = tokens.claims();
   if (!claims || claims.iss !== settings.issuerValue || typeof claims.sub !== "string" || !claims.sub || typeof claims.email !== "string" || claims.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email) || claims.email_verified !== true) throw new PilotError(403, "verified_identity_required", "A verified email from your identity provider is required before creating a workspace.");
+  let grant;
+  if (attempt.renewal) {
+    const old = cookie(req,CUSTOMER_SESSION_COOKIE);
+    const db = getCustomerStore();
+    const expected = db.getCustomer(attempt.renewal.userId);
+    const at = typeof claims.auth_time === "number" ? claims.auth_time * 1000 : NaN;
+    if (!old || !expected || hashCustomerToken(old) !== attempt.renewal.sessionHash || db.getSession(old)?.userId !== expected.id ||
+        claims.sub !== expected.subject || claims.iss !== expected.issuer || expected.email !== claims.email ||
+        !Number.isSafeInteger(at) || at < attempt.expiresAt - OIDC_TTL_MS - 1000 || at > Date.now() + 30000 || at + 300000 <= Date.now()) {
+      const retry = new Response(null,{status:303,headers:{Location:origin.origin+"/workspace?renewal=verify","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+      retry.headers.append("Set-Cookie", setCookie(CUSTOMER_OIDC_COOKIE,"",0));
+      return retry;
+    }
+    grant = {keyId:attempt.renewal.keyId,until:Math.min(at,Date.now())+300000};
+  }
   const user = getCustomerStore().upsertIdentity({ issuer: claims.iss, subject: claims.sub, email: claims.email, emailVerified: true, name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim().slice(0, 120) : "Builder" });
   const response = new Response(null, { status: 303, headers: { Location: `${origin.origin}/${attempt.admin ? "admin" : "workspace"}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   response.headers.append("Set-Cookie", setCookie(CUSTOMER_OIDC_COOKIE, "", 0));
-  return authenticate(req, user, response);
+  return authenticate(req, user, response, grant);
 }

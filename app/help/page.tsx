@@ -7,6 +7,7 @@ export function generateMetadata() {
   return {title:{absolute:currentSettings().name+" help"},robots:{index:false,follow:false}};
 }
 const topics = [
+  ["How do I renew expired workspace access?", "Sign in to your original workspace. Choose Verify your account and sign in again with the same account. Choose Confirm renewal within five minutes. This reconnects your existing workspace for up to 30 days without a payment or a change to your balance. If renewal is unavailable or interrupted, contact support with your account reference before trying again."],
   ["How do I get started?", "Open the builder, continue securely, verify your email and choose Create workspace. Always return with the same sign-in provider and account. In a local demo choose a persona instead. All demo credits, apps and publishing are simulated."],
   ["Why do I have zero credits?", "New live workspaces start at zero. In Credits & account, review the price and credits for a pack. Continue on Whop and return to refresh the purchase. Wait for a confirmed balance before building. If no packs appear, contact support before trying to pay elsewhere."],
   ["I paid but the balance hasn't changed. What now?", "Refresh purchase, then refresh your credits. Check that you are signed in to the original workspace. A payment window or success redirect alone cannot confirm a grant. Leave a pending or uncertain purchase in place. Do not start a second payment. Contact support with the receipt reference if it stays unresolved."],

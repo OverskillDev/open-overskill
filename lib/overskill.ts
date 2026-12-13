@@ -150,6 +150,20 @@ export async function recoverCreatorKey(session: PilotSession): Promise<Overskil
   });
 }
 
+export async function renewalSupported() {
+  const result = await real<{creator_identity?: {version:number; onboarding_profile:string; key_renewal:string}}>(
+    "/api/v1/partner/creators/capabilities", {key:config.apiKey});
+  const identity = result.json.creator_identity;
+  return result.ok && identity?.version === 1 && identity.onboarding_profile === "api_creator_paid_v1" && identity.key_renewal === "expired_only";
+}
+
+export async function renewExpiredKey(binding: NonNullable<PilotSession["creatorBinding"]>, email: string) {
+  return real<ProvisionResponse>(`/api/v1/partner/creators/${binding.id}/renew_api_key`, {
+    key:config.apiKey, method:"POST",
+    body:{expected_key_id:binding.keyId, external_creator_id:binding.externalId, user_email:email},
+  });
+}
+
 export async function getUsage(session: PilotSession): Promise<OverskillResult<unknown>> {
   if (isMock()) {
     const team = session.provisioned?.team as { id?: unknown } | undefined;

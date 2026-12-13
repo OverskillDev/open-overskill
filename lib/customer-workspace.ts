@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { requireCustomer, publicCustomer } from "./customer-auth";
+import { requireCustomer, publicCustomer, hasRenewalGrant } from "./customer-auth";
 import { getCustomerStore, type CustomerRecord, type CustomerApp } from "./customer-store";
 import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
 import { checkCreatorWrite, isOperator } from "./operator";
 import { builderConfig } from "./builder-config";
 import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
-import { deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator } from "./overskill";
+import { deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator, renewalSupported, renewExpiredKey } from "./overskill";
 import type { AppSummary, ChatMessage, StatusResponse } from "./types";
 
 const now = () => new Date().toISOString();
@@ -72,12 +72,55 @@ export function workspaceSession(user: CustomerRecord): PilotSession {
     apps: new Set(apps.map(a => a.appId).filter(Boolean)), jobs: new Set(apps.map(a => a.jobId).filter((id): id is string => !!id)) };
 }
 
-export function workspaceHome(user: CustomerRecord) {
+export function workspaceHome(user: CustomerRecord, req?:Request) {
   const db = getCustomerStore();
   const creator = db.getCreator(user.id);
   return { user: publicCustomer(user), operator: isOperator(user), mode: user.mode, provisioned: creator.state === "ready",
-    credential: user.mode === "live" && creator.provisioned ? creatorCredentialExpiry(creator.provisioned) : undefined,
+    credential: user.mode === "live" && creator.provisioned ? { ...creatorCredentialExpiry(creator.provisioned),
+      verifiedForRenewal: !!(req && creator.binding && hasRenewalGrant(req,user,creator.binding.keyId)) } : undefined,
     apps: db.listApps(user.id).map(publicWorkspaceApp) };
+}
+
+/** Explicit consent after a fresh login. Neither setup nor lost-key recovery can renew access. */
+export async function renewWorkspace(req:Request, user:CustomerRecord, body:Record<string,unknown>) {
+  const db = getCustomerStore();
+  const prior = db.getCreator(user.id);
+  const old = prior.binding;
+  if (body.confirm !== true || Object.keys(body).length !== 1 || user.mode !== "live" || !user.emailVerified || !user.email ||
+      !process.env.OPEN_OVERSKILL_PARENT_TEAM_ID || prior.state !== "ready" || !prior.key || !old ||
+      old.externalId !== user.externalCreatorId || !old.expiresAt || !creatorCredentialExpiry(prior.provisioned).expired ||
+      creatorCredentialExpiry(prior.provisioned).expiresAt !== old.expiresAt || !hasRenewalGrant(req,user,old.keyId)) {
+    throw new PilotError(403,"renewal_unavailable","Verify the original account again before renewing expired access.");
+  }
+  if (!await renewalSupported()) throw new PilotError(503,"renewal_not_enabled","Renewal is unavailable here. Contact support for access to this workspace.");
+  await checkCreatorWrite(req,user);
+  const lock = db.claimOperation(user.id,"credential-recovery");
+  if (!lock) throw new PilotError(409,"renewal_pending","A credential change is already in progress. Check with support.");
+  try {
+    if (db.getCreator(user.id).binding?.keyId !== old.keyId || !hasRenewalGrant(req,user,old.keyId,true)) {
+      throw new PilotError(409,"renewal_changed","Workspace access changed. Refresh before continuing.");
+    }
+    db.logRecovery(user.id,user.id,"Requested access renewal");
+    // Preserve proof of the creator's explicit request before network I/O. If
+    // the response is lost, only a verified successor may enter key recovery.
+    db.saveCreator(user.id,{key:prior.key,binding:old,provisioned:prior.provisioned!,renewalStarted:Date.now()});
+    const result = await renewExpiredKey(old,user.email);
+    if (!result.ok && result.status>=400 && result.status<500 && ![408,409].includes(result.status)) {
+      db.saveCreator(user.id,{key:prior.key,binding:old,provisioned:prior.provisioned!,renewalStarted:prior.renewalStarted});
+    }
+    const invalid = new PilotError(409,"renewal_unconfirmed","Access renewal was not confirmed. Ask support to check this workspace before trying again.");
+    if (!result.ok || result.json.replayed !== false || result.json.api_key?.recovery_required !== false) throw invalid;
+    // Only the expired-only API can replace the deadline. Keep every identity and scope check.
+    const session:PilotSession = {id:user.id,expiresAt:0,mode:"live",tokenHash:"",apps:new Set(),jobs:new Set(),
+      creatorBinding:{...old,expiresAt:undefined}};
+    acceptCreatorProvision(session,result.json,false,true,user.externalCreatorId);
+    const expiry=session.creatorBinding?.expiresAt;
+    if (!expiry || Date.parse(expiry)>Date.now()+30*86400000+30000 || !session.creatorKey || session.creatorKey===prior.key ||
+        db.getCreator(user.id).binding?.keyId !== old.keyId) throw invalid;
+    db.saveCreator(user.id,{key:session.creatorKey,binding:session.creatorBinding,provisioned:session.provisioned!});
+    db.logRecovery(user.id,user.id,"Renewed expired workspace access");
+    return {renewed:true,expiresAt:expiry};
+  } finally { db.releaseOperation(user.id,"credential-recovery",lock); }
 }
 
 /** User IDs and email come only from the authenticated server identity. */
