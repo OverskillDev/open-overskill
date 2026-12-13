@@ -27,7 +27,7 @@ type WorkspaceApp = {
   submissionState?: "confirmed" | "unknown" | "pending";
   attention?: string; deployIssue?: string;
 };
-type WorkspaceData = { credential?: { expiresAt:string|null; expired:boolean }; operator?: boolean; user: Customer; apps: WorkspaceApp[]; provisioned: boolean; mode: "demo" | "live" };
+type WorkspaceData = { credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean }; operator?: boolean; user: Customer; apps: WorkspaceApp[]; provisioned: boolean; mode: "demo" | "live" };
 type CreditPack = { id: string; name: string; credits: number; priceCents: number; currency: string; description?: string };
 type Packs = { packs: CreditPack[]; checkoutAvailable: boolean; simulated: boolean; message?: string };
 type Purchase = {
@@ -194,7 +194,12 @@ export function Workspace({brand}: {brand: Brand}) {
         customerIdRef.current = data.user.id;
         setWorkspace(data);
         setUncertainWrite(false);
-        if (data.provisioned) await Promise.all([refreshCredits(), refreshPacks(), refreshPurchase()]);
+        if (data.credential?.expired && new URLSearchParams(window.location.search).get("renewal")==="verify") {
+          setError("We could not verify a fresh sign-in. Use the original account and try again. For help, contact support.");
+          window.history.replaceState(null,"","/workspace");
+        }
+        if (data.provisioned && !data.credential?.expired) await Promise.all([refreshCredits(), refreshPacks(), refreshPurchase()]);
+        if (data.credential?.expired) { setAccount(null); setPacks(null); setPurchase(null); }
       } else { customerIdRef.current = undefined; setWorkspace(null); setAccount(null); setPacks(null); setPurchase(null); setPurchaseLoaded(false); }
     } catch (error) { if (mounted.current) setError(problem(error)); }
     finally { if (mounted.current) setLoading(false); }
@@ -269,6 +274,14 @@ export function Workspace({brand}: {brand: Brand}) {
       // A full navigation clears all in-memory app and credit state between customers.
       window.location.assign("/workspace");
     } catch (error) { setError(problem(error)); setAction(""); writePending.current = false; }
+  }
+
+  async function renew() {
+    if (writePending.current || !workspace?.credential?.verifiedForRenewal) return;
+    writePending.current = true; setAction("renew"); setError("");
+    try { await request("/api/workspace/renew", {confirm:true}, undefined, workspace.user.id); await load(); }
+    catch (error) { setError(problem(error)); setWorkspace(current=>current?.credential ? {...current,credential:{...current.credential,verifiedForRenewal:false}} : current); }
+    finally { setAction(""); writePending.current = false; }
   }
 
   async function provision() {
@@ -412,28 +425,37 @@ export function Workspace({brand}: {brand: Brand}) {
         <div className={styles.layout}>
           <aside className={styles.sidebar}>
             <div className={styles.customer}><span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span><div><strong>{workspace.user.name}</strong><span>{demo ? "Demo workspace" : "Personal workspace"}</span></div></div>
-            <button className={styles.newButton} onClick={dashboard} disabled={busy}><Plus size={17} /> New app</button>
+            {!workspace.credential?.expired && <><button className={styles.newButton} onClick={dashboard} disabled={busy}><Plus size={17} /> New app</button>
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
               <button aria-current={showCredits ? "page" : undefined} onClick={showAccount} disabled={busy}><Coins size={17} /> Credits & account</button>
-            </nav>
+            </nav></>}
             <div className={styles.sidebarBottom}>
-              <div className={styles.balanceCard}><span>{demo ? "DEMO BALANCE" : "WORKSPACE BALANCE"}</span><strong>{creditLoading ? "Reading…" : account?.balance.credits == null || creditError ? "Unavailable" : account.balance.credits.toLocaleString()}<small>{!creditLoading && account?.balance.credits != null && !creditError ? " credits" : ""}</small></strong><button onClick={showAccount} disabled={busy}>View account <ArrowRight size={13} /></button></div>
+              {!workspace.credential?.expired && <div className={styles.balanceCard}><span>{demo ? "DEMO BALANCE" : "WORKSPACE BALANCE"}</span><strong>{creditLoading ? "Reading…" : account?.balance.credits == null || creditError ? "Unavailable" : account.balance.credits.toLocaleString()}<small>{!creditLoading && account?.balance.credits != null && !creditError ? " credits" : ""}</small></strong><button onClick={showAccount} disabled={busy}>View account <ArrowRight size={13} /></button></div>}
               <button className={styles.signOut} onClick={() => void sessionAction("logout")} disabled={busy}>{action === "logout" ? <Loader2 size={15} className={styles.spinner} /> : <LogOut size={15} />} Sign out</button>
             </div>
           </aside>
 
           <section className={styles.main} id="workspace-main">
             {error && <ErrorNotice message={error} onRefresh={() => { if (activeApp) void openApp(activeApp); else void load(); }} />}
-            {firstApp && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" ? 3 : 2} demo={demo} /></div>}
-            {!workspace.provisioned ? <div className={styles.onboarding}>
+            {firstApp && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" ? 3 : 2} demo={demo} /></div>}
+            {workspace.provisioned && workspace.credential?.expired ? <div className={styles.onboarding}>
+              <span className={styles.cardIcon}><ShieldCheck size={24}/></span>
+              <h1>Renew workspace access</h1>
+              <p>Your access expired on {new Date(workspace.credential.expiresAt!).toLocaleDateString()}. Verify your original account to reconnect for up to 30 days. Your saved apps and credits stay here. Renewal is free.</p>
+              <div className={styles.verifiedAccount}><ShieldCheck size={16}/><span>Original account<strong>{workspace.user.email}</strong></span></div>
+              {workspace.credential.verifiedForRenewal
+                ? <button className={styles.primaryButton} onClick={()=>void renew()} disabled={busy}>{action==="renew" ? "Renewing…" : "Confirm renewal"}</button>
+                : <a className={styles.primaryButton} href="/api/customer/login?return=renew">Verify your account <ArrowRight size={16}/></a>}
+              <small>Need help? <a href="/help">Contact support</a> with account reference {workspace.user.id}.</small>
+            </div> : !workspace.provisioned ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><Folder size={24} /></span><span className={styles.eyebrow}>YOUR ACCOUNT IS READY</span>
               <h1>Create your app workspace.</h1><p>A private space for your apps, build conversations and credits. You’ll return here whenever you sign in.</p>
               <div className={styles.verifiedAccount}><ShieldCheck size={16} /><span>{demo ? "Fictional demo account" : "Verified account"}<strong>{workspace.user.email}</strong></span></div>
               <button className={styles.primaryButton} onClick={() => void provision()} disabled={busy}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
               <small>{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
             </div> : showCredits && !activeApp ? <div className={styles.accountPage}>
-              {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access {workspace.credential.expired ? "expired" : "expires"} {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help">Contact support for renewal</a>.</p>}
+              {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access expires {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help">How to renew</a></p>}
               <span className={styles.eyebrow}>{firstApp ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span><h1>{firstApp ? funding === "ready" ? "You’re ready to build." : funding === "empty" ? purchasePending ? "Finish your credit purchase." : "Add credits. Bring your idea to life." : funding === "reserved" ? "Your credits are in use." : "Let’s check your credits." : "Credits & account"}</h1>
               <p className={styles.pageDescription}>{firstApp ? funding === "ready" ? "Your existing workspace balance is available. You can continue without buying another pack." : funding === "empty" ? "Choose an existing Overskill pack for this workspace. Once payment is confirmed and credits are available, you can build your first app." : funding === "reserved" ? "Credits are reserved for work already in progress. Refresh after it finishes to see what remains available." : "Your balance is not available yet. We’ll keep your workspace here while you refresh its status." : "Credits for the apps you build here. Everything stays with your workspace."}</p>
               {funding === "ready" && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}

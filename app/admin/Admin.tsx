@@ -132,7 +132,7 @@ export function Admin() {
             {member.recovery && <button disabled={busy || dirty} className={s.inline} onClick={()=>{
               if (member.recovery==="recover" && !window.confirm("Replace the lost credential for "+member.id+"? This revokes the previous key and keeps its expiry.")) return;
               void refresh({action:member.recovery,target:member.id},page);
-            }}>{member.recovery === "lookup" ? "Locate existing workspace" : "Recover lost access"}</button>}</div>
+            }}>{member.recovery === "lookup" ? member.state==="expired" ? "Check interrupted renewal" : "Locate existing workspace" : "Recover lost access"}</button>}</div>
             {member.id===identity?.user?.id ? <small>You</small> : <button disabled={dirty || busy} className={s.secondary} onClick={()=>void refresh({action:"access",target:member.id,paused:!member.paused},page)}>{member.paused ? "Resume" : "Pause"}</button>}</div>)}
           <div className={s.buttons}><button disabled={busy || dirty || !page} onClick={()=>void refresh(undefined,page-1)}>Previous</button><button disabled={busy || dirty || 25*(page+1)>=report.total} onClick={()=>void refresh(undefined,page+1)}>Next</button></div>
         </section> : <section className={s.card}><h2>Latest 10 changes</h2>{!report.history.length && <p>No changes yet.</p>}{report.history.map((item,i)=><div key={i} className={s.member}><strong>{item.action} {item.target}</strong><small>{new Date(item.at).toLocaleString()}</small></div>)}</section>}

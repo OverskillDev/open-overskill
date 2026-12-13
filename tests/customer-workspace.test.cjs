@@ -520,3 +520,122 @@ test("lost response requires exact verified lookup and explicit rotation with no
   await assert.rejects(admin(req,user,change("recover")),e=>e.code==="recovery_unavailable");
   assert.equal(rotations,1);assert.equal(creations,1);
 });
+
+function expiredWorkspace() {
+  const {db, user, req} = live();
+  process.env.OPEN_OVERSKILL_PARENT_TEAM_ID = '89';
+  process.env.OPEN_OVERSKILL_OIDC_ISSUER = user.issuer;
+  provider.whiteLabelAccess = async()=>({ok:true,json:{version:1,team_id:89,status:'active',provisioning_enabled:true,entitled:true,plan:'ultra'}});
+  provider.renewalSupported = async()=>true;
+  const token=req.headers.get('cookie').split('=')[1];
+  const prior=db.getCreator(user.id);
+  const expiresAt=new Date(Date.now()-1000).toISOString();
+  db.saveCreator(user.id,{key:prior.key,binding:{...prior.binding,expiresAt},provisioned:{team:{id:21},api_key:{id:3,expires_at:expiresAt}}});
+  const issued={team:{id:21},creator:{id:1,external_creator_id:user.externalCreatorId},replayed:false,
+    api_key:{id:4,scope:"read_write",key:"next-secret",recovery_required:false,expires_at:new Date(Date.now()+29*86400000).toISOString()}};
+  return {db,user,req,token,issued};
+}
+
+test('renewal requires one fresh session-bound confirmation and preserves apps, balance and ownership',async()=>{
+  const {db,user,req,token,issued}=expiredWorkspace();
+  const app=readyApp(db,user);
+  let calls=0;
+  provider.renewExpiredKey=async(old,email)=>{calls++;assert.equal(old.keyId,3);assert.equal(email,user.email);return {ok:true,json:issued}};
+  const renew=()=>workspace.renewWorkspace(req,user,{confirm:true});
+  await assert.rejects(renew(),{code:'renewal_unavailable'});
+  db.allowRenewal(token,3,Date.now()+60000);
+  const other=request('open_overskill_customer='+db.createSession(user.id,Date.now()+60000));
+  await assert.rejects(workspace.renewWorkspace(other,user,{confirm:true}),{code:'renewal_unavailable'});
+  await assert.rejects(workspace.renewWorkspace(req,user,{confirm:true,keyId:1}),{code:'renewal_unavailable'});
+  assert.equal(calls,0);
+  assert.equal(workspace.workspaceHome(user,req).credential.verifiedForRenewal,true);
+  const result=await renew();
+  assert.deepEqual(result,{renewed:true,expiresAt:issued.api_key.expires_at});
+  assert.equal(db.getCreator(user.id).binding.teamId,21);
+  assert.equal(db.getCreator(user.id).binding.keyId,4);
+  assert.equal(db.getApp(user.id,app.id).appId,app.appId);
+  assert.equal((await workspace.workspaceCredits(user)).balance.credits,1000);
+  assert.doesNotMatch(JSON.stringify(workspace.workspaceHome(user,req)),/next-secret|secret-creator-key/);
+  assert.equal(db.renewalAllowed(token,user.id,3),false);
+  await assert.rejects(renew(),{code:'renewal_unavailable'});
+  assert.equal(calls,1);
+});
+
+test('stale verification, missing renewal capability and inactive operators refuse before issuance',async()=>{
+  const {db,user,req,token}=expiredWorkspace();
+  provider.renewExpiredKey=async()=>assert.fail('no POST expected');
+  const renew=()=>workspace.renewWorkspace(req,user,{confirm:true});
+  db.allowRenewal(token,3,Date.now()-1);
+  await assert.rejects(renew(),{code:'renewal_unavailable'});
+  db.allowRenewal(token,3,Date.now()+60000);
+  provider.renewalSupported=async()=>false;
+  await assert.rejects(renew(),{code:'renewal_not_enabled'});
+  provider.renewalSupported=async()=>true;
+  provider.whiteLabelAccess=async()=>({ok:true,json:{version:1,team_id:89,status:'approval_required',entitled:true,provisioning_enabled:false,plan:'ultra'}});
+  await assert.rejects(renew(),{code:'operator_inactive'});
+  db.deleteSession(token);
+  assert.equal(db.renewalAllowed(token,user.id,3),false);
+});
+
+test('ambiguous, mismatched and overlong renewal receipts cannot change the binding or be replayed',async()=>{
+  for(const change of [r=>{r.team.id=80},r=>{r.api_key.id=3},r=>{r.api_key.scope='full_access'},
+    r=>{r.api_key.expires_at=null},r=>{r.api_key.expires_at=new Date(Date.now()+40*86400000).toISOString()},
+    r=>{r.creator.external_creator_id='another'},r=>{throw new Error('lost response')}]) {
+    const {db,user,req,token,issued}=expiredWorkspace();
+    db.allowRenewal(token,3,Date.now()+60000);
+    provider.renewExpiredKey=async()=>{change(issued);return {ok:true,json:issued}};
+    await assert.rejects(workspace.renewWorkspace(req,user,{confirm:true}));
+    await assert.rejects(workspace.renewWorkspace(req,user,{confirm:true}),{code:'renewal_unavailable'});
+    assert.equal(db.getCreator(user.id).binding.keyId,3);
+  }
+});
+
+test('operator can check an interrupted renewal only after consent and only for a current successor on the same workspace',async()=>{
+  const {db,user,req,token,issued}=expiredWorkspace();
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT=user.subject;
+  const change=action=>({action,target:user.id,revision:0});
+  await assert.rejects(admin(req,user,change('lookup')),{code:'recovery_unavailable'});
+  db.allowRenewal(token,3,Date.now()+60000);
+  provider.renewExpiredKey=async()=>{throw new Error('interrupted')};
+  await assert.rejects(workspace.renewWorkspace(req,user,{confirm:true}),/interrupted/);
+  assert.equal((await admin(req,user)).members[0].recovery,'lookup');
+  await assert.rejects(admin(req,user,change('recover')),{code:'recovery_unavailable'});
+  const lookup={...issued,replayed:true,api_key:{...issued.api_key,key:null,recovery_required:true}};
+  provider.lookupCreator=async()=>({ok:true,json:{...lookup,team:{id:76}}});
+  await assert.rejects(admin(req,user,change('lookup')),{code:'invalid_creator_response'});
+  provider.lookupCreator=async()=>({ok:true,json:{...lookup,api_key:{...lookup.api_key,id:3}}});
+  await assert.rejects(admin(req,user,change('lookup')),{code:'binding_changed'});
+  assert.equal(db.getCreator(user.id).binding.keyId,3);
+  provider.lookupCreator=async()=>({ok:true,json:lookup});
+  const found=await admin(req,user,change('lookup'));
+  assert.equal(found.members[0].recovery,'recover');
+  provider.recoverCreatorKey=async session=>{
+    assert.equal(session.creatorBinding.keyId,4);
+    return {ok:true,json:{...issued,api_key:{...issued.api_key,id:5,key:'recovered-secret'}}};
+  };
+  await admin(req,user,change('recover'));
+  assert.equal(db.getCreator(user.id).binding.keyId,5);
+  assert.equal(db.getCreator(user.id).binding.expiresAt,issued.api_key.expires_at);
+  assert.equal(db.getCreator(user.id).renewalStarted,undefined);
+});
+
+test('a later confirmed attempt starts a new recovery window after an earlier outage',async()=>{
+  const {db,user,req,token,issued}=expiredWorkspace();
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT=user.subject;
+  const current=db.getCreator(user.id);
+  const started=Date.now()-120000;
+  const expired=new Date(started-1000).toISOString();
+  db.saveCreator(user.id,{key:current.key,binding:{...current.binding,expiresAt:expired},
+    provisioned:{...current.provisioned,api_key:{id:3,expires_at:expired}},renewalStarted:started});
+  const consent=()=>{db.allowRenewal(token,3,Date.now()+60000);return workspace.renewWorkspace(req,user,{confirm:true})};
+  provider.renewExpiredKey=async()=>({ok:false,status:403,json:{}});
+  await assert.rejects(consent(),{code:'renewal_unconfirmed'});
+  assert.equal(db.getCreator(user.id).renewalStarted,started);
+  provider.renewExpiredKey=async()=>{throw new Error('interrupted')};
+  await assert.rejects(consent(),/interrupted/);
+  const expiry=new Date(Date.now()+30*86400000).toISOString();
+  provider.lookupCreator=async()=>({ok:true,json:{...issued,replayed:true,api_key:{...issued.api_key,key:null,recovery_required:true,expires_at:expiry}}});
+  const report=await admin(req,user,{action:'lookup',target:user.id,revision:0});
+  assert.equal(report.members[0].recovery,'recover');
+  assert.equal(db.getCreator(user.id).binding.expiresAt,expiry);
+});

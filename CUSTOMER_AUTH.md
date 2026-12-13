@@ -147,4 +147,10 @@ References: [openid-client Authorization Code Grant](https://github.com/panva/op
 
 See the [operator handbook](WHITE_LABEL.md) for purchase, activation, hosting, support and troubleshooting. In hosted mode the application checks the exact operator workspace on every new creator action. Admin requires the configured issuer and subject and an active operator. The saved brand is public. Member summaries, usage counts and the recent activity log require admin access.
 
-A missing setup response can be reconciled by an authenticated operator through a metadata-only lookup. The server supplies the immutable external ID and verified email from the original identity. Explicit recovery uses the previously verified key identifier, preserves scope and expiry, and saves the new secret encrypted. A missing or expired authorization requires support. Sign-in by email alone cannot create a binding or restore a lost credential.
+A missing setup response can be reconciled by an authenticated operator through a metadata-only lookup. The server supplies the immutable external ID and verified email from the original identity. Explicit recovery uses the previously verified key identifier, preserves scope and expiry, and saves the new secret encrypted. Sign-in by email alone cannot create a binding or restore a lost credential.
+
+### Renew expired access
+
+When a bound credential has expired, the original creator can choose **Verify your account** and then **Confirm renewal**. Configure the identity provider to honor `prompt=login` and `max_age=0` and include the signed `auth_time` claim. The callback checks the originating session, issuer, subject, verified email and authentication time. A one-use confirmation is valid for five minutes in the new browser session. Sign-in alone never renews access.
+
+The service must advertise `key_renewal: expired_only`. The operator and creator must still be authorized. The server asks for a replacement scoped key on the same binding, valid for up to 30 days. This makes no purchase, adds no credit and does not renew an operator subscription. The activity log records requests and confirmations. If a response is lost, refresh once and contact support with the account reference and time to check the binding and access logs before any further action. Never delete the workspace or create another account as a workaround.

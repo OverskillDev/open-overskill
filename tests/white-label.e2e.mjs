@@ -55,21 +55,32 @@ async function run(t,fixture) {
         if (path==="/token") {
           const params=new URLSearchParams(raw),now=Math.floor(Date.now()/1000);
           assert.equal(createHash("sha256").update(params.get("code_verifier")).digest("base64url"),auth.get("code_challenge"));
-          const payload=encode({iss:issuer,sub:"owner",aud:"client",iat:now,exp:now+300,nonce:auth.get("nonce"),email:"owner@example.invalid",email_verified:true,name:"Riley"});
+          if(auth.has("max_age")) { assert.equal(auth.get("max_age"),"0"); assert.equal(auth.get("prompt"),"login"); }
+          const payload=encode({iss:issuer,sub:"owner",aud:"client",iat:now,exp:now+300,auth_time:state.stale?now-700:now,nonce:auth.get("nonce"),email:"owner@example.invalid",email_verified:true,name:"Riley"});
           const base=encode({alg:"RS256",kid:"fixture"})+"."+payload;
           return send({access_token:"test",token_type:"Bearer",expires_in:300,id_token:base+"."+sign("RSA-SHA256",Buffer.from(base),privateKey).toString("base64url")});
         }
         const endpoint=path.replace(/^\/api\/v1\//,"");
         state.calls.push(endpoint);
-        assert.equal(req.headers["x-api-key"],endpoint.startsWith("partner/")?"parent-fixture":"child-fixture");
+        assert.equal(req.headers["x-api-key"],endpoint.startsWith("partner/")?"parent-fixture":state.renewed?"renewed-fixture":"child-fixture");
         const body=raw?JSON.parse(raw):{};
         if(endpoint==="partner/white_label") return send({version:1,team_id:45,plan:state.status==="contact_sales"?null:"ultra",status:state.status,entitled:state.status!=="contact_sales",provisioning_enabled:state.status==="active",upgrade_url:"https://www.overskill.com/account/billing"});
-        if(endpoint==="partner/creators/capabilities") return send({creator_identity:{version:1,key_recovery:"compare_and_swap",onboarding_profile:"api_creator_paid_v1"}});
+        if(endpoint==="partner/creators/capabilities") return send({creator_identity:{version:1,key_recovery:"compare_and_swap",key_renewal:"expired_only",onboarding_profile:"api_creator_paid_v1"}});
         if(endpoint==="partner/teams") {
           assert.equal(body.expected_onboarding_profile,"api_creator_paid_v1");
           assert.equal(body.user_email,"owner@example.invalid"); assert.equal(body.api_key_scope,"read_write");
           assert.equal(++state.created,1);
-          return send({team:{id:78},creator:{id:21,external_creator_id:body.external_creator_id},api_key:{id:90,key:"child-fixture",scope:"read_write"}},201);
+          state.expires=Date.now()+20000;
+          state.external=body.external_creator_id;
+          return send({team:{id:78},creator:{id:21,external_creator_id:state.external},api_key:{id:90,key:"child-fixture",scope:"read_write",expires_at:new Date(state.expires).toISOString()}},201);
+        }
+        if(endpoint==="partner/creators/21/renew_api_key") {
+          assert.equal(req.method,"POST");
+          assert.ok(!state.renewed && Date.now()>=state.expires);
+          assert.deepEqual(body,{expected_key_id:90,external_creator_id:state.external,user_email:"owner@example.invalid"});
+          state.renewed=true;
+          return send({replayed:false,team:{id:78},creator:{id:21,external_creator_id:state.external},
+            api_key:{id:91,key:"renewed-fixture",scope:"read_write",expires_at:new Date(Date.now()+86400000).toISOString(),recovery_required:false}});
         }
         if(endpoint==="creator_usage") return send({},404);
         if(endpoint==="usage") return send({team_id:78,credits:{balance:state.paid?1000-state.builds:0}});
@@ -216,6 +227,26 @@ async function run(t,fixture) {
     await button(page,"Sign out").click();
     await page.getByText(fixture?"Continue securely":"Continue as Bob").click();
     await page.getByRole("button",{name:/Garden planner/}).waitFor();
+    if(fixture) {
+      await delay(Math.max(0,state.expires-Date.now()+150));
+      await page.reload();
+      await page.getByText("Verify your account",{exact:true}).waitFor();
+      await snapshot(page,"expired");
+      state.stale=true;
+      await page.getByText("Verify your account",{exact:true}).click();
+      await page.getByText(/We could not verify a fresh sign-in/).waitFor();
+      assert.ok(!state.renewed);
+      state.stale=false;
+      await page.goto(origin+"/workspace");
+      await page.getByText("Verify your account",{exact:true}).click();
+      await button(page,"Confirm renewal").waitFor();
+      assert.ok(!state.renewed);
+      await button(page,"Confirm renewal").click();
+      await page.getByRole("button",{name:/Garden planner/}).waitFor();
+      assert.equal(state.renewed,true); assert.equal(state.created,1);
+      assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+      assert.doesNotMatch(await (await page.request.get(origin+"/api/workspace")).text(),/renewed-fixture|parent-fixture|child-fixture/);
+    }
     if(!fixture) {
       await owner.goto(origin+"/workspace");
       await button(owner,"Create demo workspace").waitFor();
