@@ -29,6 +29,8 @@ export interface ProvisionResponse {
     key: string | null;
     name: string;
     scope: string;
+    /** Absolute API key deadline. Older API responses may omit this field. */
+    expires_at?: string | null;
     note: string;
     recovery_required?: boolean;
   } | null;

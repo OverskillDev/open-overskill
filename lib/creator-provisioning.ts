@@ -1,5 +1,7 @@
-import { PilotError, redactSecrets, requireExternalCreatorId, type PilotSession } from "./pilot-security";
+import { creatorCredentialExpiry, PilotError, redactSecrets, requireCurrentCreatorCredential, requireExternalCreatorId, type PilotSession } from "./pilot-security";
 import type { ProvisionResponse } from "./types";
+
+export { creatorCredentialExpiry, requireCurrentCreatorCredential };
 
 const positiveId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
@@ -20,7 +22,13 @@ export function acceptCreatorProvision(session: PilotSession, response: Provisio
     const previous = session.creatorBinding;
     if (previous && (previous.id !== creator!.id || previous.teamId !== response.team.id || previous.externalId !== creator!.external_creator_id)) throw invalidResponse();
     if (recovering && (!previous || !hasKey || previous.keyId === apiKey!.id)) throw invalidResponse();
-    session.creatorBinding = { id: creator!.id, keyId: apiKey!.id!, externalId: creator!.external_creator_id, teamId: response.team.id };
+    const { expiresAt } = creatorCredentialExpiry(response);
+    requireCurrentCreatorCredential(response);
+    if (previous?.expiresAt && (!expiresAt || Date.parse(expiresAt) > Date.parse(previous.expiresAt))) throw invalidResponse();
+    // A metadata replay for a rotated key cannot authenticate with the stale
+    // secret still held by a different session. Recovery must be explicit.
+    if (!hasKey && previous?.keyId !== apiKey!.id) delete session.creatorKey;
+    session.creatorBinding = { id: creator!.id, keyId: apiKey!.id!, externalId: creator!.external_creator_id, teamId: response.team.id, expiresAt };
   } else if (!hasKey) {
     throw new PilotError(502, "creator_key_missing", "The demo did not issue a creator key.");
   }

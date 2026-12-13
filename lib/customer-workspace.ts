@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { requireCustomer, publicCustomer } from "./customer-auth";
 import { getCustomerStore, type CustomerRecord, type CustomerApp } from "./customer-store";
-import { acceptCreatorProvision } from "./creator-provisioning";
+import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
+import { checkCreatorWrite, isOperator } from "./operator";
 import { builderConfig } from "./builder-config";
-import { creatorCreditTeamId, hasUsableCreditSnapshot, normalizeCreditAccountUsage, readCreditAccountSnapshot } from "./credit-account";
+import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
 import { deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator } from "./overskill";
 import type { AppSummary, ChatMessage, StatusResponse } from "./types";
@@ -48,7 +49,7 @@ function checkedMessages(messages: ChatMessage[], secrets: string[]): ChatMessag
 
 export function publicWorkspaceApp(app: CustomerApp) {
   const payload = { id: app.id, name: app.name, prompt: app.prompt, jobId: app.jobId,
-    status: app.status, messages: app.messages, publishedUrl: app.publishedUrl, deployState: app.deployState,
+    status: app.status, messages: app.messages, publishedUrl: app.publishedUrl, deployState: app.deployState, deployIssue: app.deployIssue,
     createdAt: app.createdAt, updatedAt: app.updatedAt, simulated: app.simulated,
     submissionState: app.submissionState || "confirmed",
     ...(app.submissionState === "unknown" || app.submissionState === "pending" ? { attention: "The last submission is unconfirmed. It may have reached Overskill. Reconcile it before starting another build." } : {}),
@@ -64,6 +65,7 @@ export function workspaceSession(user: CustomerRecord): PilotSession {
     throw new PilotError(409, "workspace_required", creator.state === "unprovisioned"
       ? "Set up your workspace first." : "Workspace setup needs reconciliation before it can continue.");
   }
+  if (user.mode === "live") requireCurrentCreatorCredential(creator.provisioned);
   const apps = db.listApps(user.id);
   return { id: user.id, expiresAt: Number.MAX_SAFE_INTEGER, mode: user.mode, tokenHash: "",
     creatorKey: creator.key, creatorBinding: creator.binding, provisioned: creator.provisioned,
@@ -72,7 +74,9 @@ export function workspaceSession(user: CustomerRecord): PilotSession {
 
 export function workspaceHome(user: CustomerRecord) {
   const db = getCustomerStore();
-  return { user: publicCustomer(user), mode: user.mode, provisioned: db.getCreator(user.id).state === "ready",
+  const creator = db.getCreator(user.id);
+  return { user: publicCustomer(user), operator: isOperator(user), mode: user.mode, provisioned: creator.state === "ready",
+    credential: user.mode === "live" && creator.provisioned ? creatorCredentialExpiry(creator.provisioned) : undefined,
     apps: db.listApps(user.id).map(publicWorkspaceApp) };
 }
 
@@ -82,6 +86,7 @@ export async function provisionWorkspace(req: Request, user: CustomerRecord) {
   const previous = db.getCreator(user.id);
   if (previous.state === "ready") return { provisioned: true, simulated: user.mode === "demo" };
   if (user.mode === "live" && (!user.emailVerified || !user.email)) throw new PilotError(403, "verified_identity_required", "Verify your email with the sign-in provider before setting up a workspace.");
+  await checkCreatorWrite(req, user);
   if (!db.claimProvisioning(user.id)) throw new PilotError(409, "provisioning_pending", "Workspace setup is pending reconciliation. No duplicate workspace was requested.");
   try {
     if (user.mode === "demo") {
@@ -98,12 +103,13 @@ export async function provisionWorkspace(req: Request, user: CustomerRecord) {
       acceptCreatorProvision(session, result.json, false, false, user.externalCreatorId);
       if (session.creatorKey) db.saveCreator(user.id, { key: session.creatorKey, binding: session.creatorBinding, provisioned: session.provisioned! });
       else {
-        db.markCreatorState(user.id, "recovery_required");
+        if (session.creatorBinding && session.provisioned) db.recordMissingKey(user.id,session.creatorBinding,session.provisioned);
+        else db.markCreatorState(user.id,"recovery_required");
         throw new PilotError(409, "workspace_key_recovery_required", "Your workspace exists, but its access key needs secure recovery.");
       }
     }
   } catch (error) {
-    if (error instanceof PilotError && ["creator_identity_unavailable", "live_not_configured", "invalid_api_base", "creator_identity_not_configured", "credential_required"].includes(error.code)) {
+    if (error instanceof PilotError && ["creator_identity_unavailable", "creator_onboarding_unavailable", "live_not_configured", "invalid_api_base", "creator_identity_not_configured", "credential_required"].includes(error.code)) {
       db.releaseProvisioning(user.id);
     } else if (db.getCreator(user.id).state === "provisioning") db.markCreatorState(user.id, "recovery_required");
     throw error;
@@ -173,12 +179,20 @@ export async function readWorkspaceApp(user: CustomerRecord, id: string) {
     if (transcript.ok && (transcript.json.app_id !== app.appId || transcript.json.job_id !== app.jobId)) throw new PilotError(502, "workspace_response_mismatch", "The service returned a different conversation.");
     const messages = transcript.ok ? checkedMessages(transcript.json.messages, [session.creatorKey || "", process.env.OVERSKILL_PARTNER_API_KEY || ""]) : app.messages;
     app = { ...app, status, messages, updatedAt: now() };
-    if (app.deployState === "queued" && app.deploymentId) {
+    if ((app.deployState === "queued" || app.deployState === "published") && app.deploymentId) {
       const latest = await getDeploymentStatus(session, app.appId, app.deploymentId);
-      if (latest.ok && latest.json.app_id === app.appId && latest.json.deployment?.id === app.deploymentId &&
-          latest.json.deployment.environment === "production" && latest.json.deployment.status === "deployed" &&
-          latest.json.deployment.deployed_at && safeUrl(latest.json.urls?.production)) {
-        app = { ...app, deployState: "published", publishedUrl: safeUrl(latest.json.urls.production) };
+      const receipt = latest.json.deployment;
+      // A previous production URL may have been withdrawn or superseded.
+      app = { ...app, publishedUrl: null, deployState: "queued", deployIssue: "Publication could not be verified. Refresh to check again." };
+      if (latest.ok && latest.json.app_id === app.appId && receipt?.id === app.deploymentId && receipt?.environment === "production") {
+        const url = safeUrl(latest.json.urls?.production);
+        if (receipt.status === "deployed" && receipt.deployed_at && Number.isFinite(Date.parse(receipt.deployed_at)) && url?.startsWith("https://")) {
+          app = { ...app, deployState: "published", publishedUrl: url, deployIssue: undefined };
+        } else if (["failed", "superseded", "unconfirmed", "stalled"].includes(receipt.status)) {
+          app = { ...app, publishedUrl: null, deployIssue: `Publication ${receipt.status}. Refresh this request to check again. If it remains unresolved, contact support with reference ${app.deploymentId}.` };
+        } else if (["pending","deploying","verifying"].includes(receipt.status)) {
+          app = { ...app, deployIssue: undefined };
+        }
       }
     }
     if (!db.compareAndSwapApp(user.id, original, app)) app = ownedApp(user, id);
@@ -198,8 +212,12 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   if (!id && db.listApps(user.id).length >= MAX_APPS) throw new PilotError(429, "workspace_app_limit", "This reference workspace has reached its app limit.");
   const session = workspaceSession(user);
   const credits = await workspaceCredits(user);
-  if (!hasUsableCreditSnapshot(credits)) throw new PilotError(503, "credits_unavailable", "Credit information is unavailable. No build was requested.");
+  const funding = workspaceFundingState(credits);
+  if (funding === "unknown") throw new PilotError(503, "credits_unavailable", "Credit information is unavailable. No build was requested.");
+  if (funding === "empty") throw new PilotError(402, "credits_required", "Add credits to your workspace before starting a build. No build was requested.");
+  if (funding === "reserved") throw new PilotError(409, "credits_reserved", "Your available credits are reserved for other work. Refresh after that work finishes. No build was requested.");
   if (requireCustomer(req).id !== user.id) throw new PilotError(401, "session_ended", "Sign in again to build.");
+  await checkCreatorWrite(req, user);
   const lock = db.claimOperation(user.id, "app-write");
   if (!lock) throw new PilotError(409, "submission_unresolved", "An earlier submission needs reconciliation. No additional build was requested.");
   const fresh = existing ? ownedApp(user, existing.id) : undefined;
@@ -207,6 +225,9 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     db.releaseOperation(user.id, "app-write", lock);
     throw new PilotError(409, "workspace_changed", "This workspace changed while the request was being prepared. Refresh before submitting again.");
   }
+  let reservation;
+  try { reservation = db.reserveBuild(user.id, !existing); }
+  catch (error) { db.releaseOperation(user.id, "app-write", lock); throw error; }
   const localId = existing?.id || randomUUID();
   const time = now();
   let app: CustomerApp = { id: localId, userId: user.id, appId: existing?.appId || "", jobId: null,
@@ -221,11 +242,12 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   }
   try {
     const result = await generate(session, { prompt, appId: existing?.appId, name: app.name,
-      partnerContext: "Build the app described by this customer. Customer data and app access are isolated to the authenticated creator workspace.",
-      attribution: { partner: process.env.OVERSKILL_PARTNER_SLUG || "open-overskill", display_name: builderConfig.name, powered_by: "Overskill", show_attribution: true } });
+      partnerContext: ["Build the app described by this customer. Customer data and app access are isolated to the authenticated creator workspace.", reservation.settings?.instructions].filter(Boolean).join("\n"),
+      attribution: { partner: process.env.OVERSKILL_PARTNER_SLUG || "open-overskill", display_name: reservation.settings?.name || builderConfig.name, powered_by: "Overskill", show_attribution: true } });
     if (!result.ok && [400, 401, 402, 403, 404, 405, 422, 429].includes(result.status)) {
       const restored = existing ? db.compareAndSwapApp(user.id, app, existing) : db.discardUnsubmittedApp(user.id, app);
       if (!restored) throw new PilotError(409, "workspace_changed", "This app changed while the rejected request was being restored. Refresh its state.");
+      db.releaseBuild(user.id, reservation.day);
       db.releaseOperation(user.id, "app-write", lock);
       throw new PilotError(result.status, "build_rejected", "Overskill declined this build. Check your workspace access and available credits before submitting again.");
     }
@@ -259,6 +281,7 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
     }
   }
   if (requireCustomer(req).id !== user.id) throw new PilotError(401, "session_ended", "Sign in again to publish.");
+  await checkCreatorWrite(req, user);
   const lock = db.claimOperation(user.id, "app-write");
   if (!lock) throw new PilotError(409, "deployment_unresolved", "An earlier publication request needs reconciliation. No duplicate request was made.");
   if (JSON.stringify(ownedApp(user, id)) !== JSON.stringify(app)) {
@@ -272,7 +295,8 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
   }
   const requestedAt = now();
   const beforeRequest = app;
-  app = { ...app, deployState: "queued", deploymentRequestedAt: requestedAt, operationToken: lock, updatedAt: requestedAt };
+  app = { ...app, deployState: "queued", deploymentId: undefined, publishedUrl: null, deployIssue: undefined,
+    deploymentRequestedAt: requestedAt, operationToken: lock, updatedAt: requestedAt };
   db.saveApp(user.id, app);
   const result = await deployTracked(session, app.appId);
   if (!result.ok || result.json.tracking !== "request-v1" || !Number.isSafeInteger(result.json.deployment_id) || result.json.deployment_id <= 0) {

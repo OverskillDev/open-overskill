@@ -6,6 +6,10 @@ An example AI app builder powered by the Overskill partner API. Customize the in
 
 This repository contains the MIT-licensed original interface, examples and server adapter. The customer workspace MVP runs locally; the hosted paid experience is still in preparation. Overskill's generation pipelines remain a managed service.
 
+## White label preview
+
+See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The hosted program requires approval. Do not purchase Ultra solely for this preview.
+
 ## Run the customer demo
 
 Use **Node 22.23 or newer** and a writable, persistent local directory:
@@ -36,10 +40,10 @@ Demo app metadata and account bindings persist in SQLite across sign-out and ser
 
 | Route | Purpose |
 | --- | --- |
-| `/workspace` | Primary customer flow: sign-in, workspace setup, saved apps, build/edit conversation, preview, publication state, credits/account, and gated existing-pack checkout |
+| `/workspace` | Customer onboarding: account → isolated workspace → existing credit packs → build; saved apps, edit, preview, publication state and usage/account |
 | `/builder` | Original local operator sandbox for inspecting the single-creator API flow |
 | `/examples/minimal` | Small component-composition example |
-| `/guide` | Overview of the original builder components and adapter |
+| `/guide` | Operator/API setup, customer onboarding, original components and adapter |
 | `/` | Project overview |
 
 The customer flow has persistent app ownership and server-held credentials. The older operator sandbox keeps credentials and app ownership in process memory; its sessions disappear on restart. Do not use its operator token as customer authentication.
@@ -62,7 +66,7 @@ See [CUSTOMER_AUTH.md](CUSTOMER_AUTH.md) for verified sign-in, storage, sessions
 | Customer purchase transport journal and reconciliation | `lib/customer-purchases.ts` |
 | Server-to-server Overskill API adapter | `lib/overskill.ts` |
 
-Edit `builderConfig` in `lib/builder-config.ts` to set one installation's public `name`, original sandbox `studioName` label, `tagline`, metadata `description` and header `docsUrl`. The name is shared by the customer and original headers, homepage footer and page titles; the default retains the Open Overskill wordmark. Rebuild the app after changing this source configuration. Starter ideas, product copy, colors and the generic code mark remain editable in their own components/styles; this is not a runtime theme or tenant-management system.
+Edit `builderConfig` in `lib/builder-config.ts` to set one installation's public `name`, original sandbox `studioName` label, `tagline`, metadata `description` and header `docsUrl`. These are the static defaults. Rebuild after source changes. Saved settings in `/admin` override the workspace name, accent, initials, headline, assistant label, guidance and help email at runtime. One installation serves one operator.
 
 These settings are public, so never add credentials or private commercial terms. A custom name may appear in app attribution as a display name; it does not change the server's partner slug, customer identity, creator workspace, API destination or payer. Managed **Powered by Overskill** attribution and its `overskillLinks` remain separate from the operator's brand and documentation link. Replace fictional content with authorized customer data before offering a real service.
 
@@ -77,13 +81,13 @@ Customer browser
 
 Live customer sign-in uses OpenID Connect Authorization Code flow with PKCE. A trusted issuer and subject identify the customer; matching email addresses never merge accounts. Each customer gets an immutable external creator ID. The server holds the partner key for provisioning and an encrypted creator key for that customer's app operations. The browser cannot choose another customer, payer, or backend workspace.
 
-**Stage one uses existing Overskill packs and creator-workspace billing.** Each customer's builds use that customer's Overskill workspace balance. The live adapter reads that creator's effective canonical offers and can request checkout through the gated `creator-credit-packs-v1` core contract. The customer selects only an existing pack; the server determines the creator, offer and idempotency key. The UI presents an explicit Whop checkout link and reads purchase status from Overskill. It does not infer payment from a checkout return or add credits optimistically.
+**Stage one starts new live creator workspaces with zero free credits and uses existing Overskill packs.** The customer journey is account → isolated workspace → credits → build. Creating a workspace does not buy a pack. Each customer's builds use that customer's Overskill workspace balance; existing balances are preserved, and a customer with available credits can continue without another purchase. The live adapter reads that creator's effective canonical offers and can request checkout through the gated `creator-credit-packs-v1` core contract. The customer selects only an existing pack; the server determines the creator, offer and idempotency key. The UI presents an explicit Whop checkout link and reads purchase status from Overskill. It does not infer payment from a checkout return or add credits optimistically.
 
 The starter saves a durable purchase intent before its one checkout dispatch. This is a transport journal for recovery and status display, **not a credit ledger**: Overskill remains responsible for payment fulfillment, refunds and available balance. An uncertain result is recovered through authenticated status reads using the saved core purchase ID or idempotency key. Failed status reads preserve the last confirmed facts, hide checkout links and block another purchase until a successful refresh. The starter adds no shared operator wallet, operator-controlled packs, merchant enrollment flow or affiliate commission system. Customers do not supply model API keys.
 
 Whop checkout links can be reused. Preventing duplicate checkout creation in this app is not a guarantee of only one payment through a link. Unknown or abandoned purchases need manual reconciliation; there is no automatic cancellation, expiration recovery or blind retry. See [CUSTOMER_AUTH.md](CUSTOMER_AUTH.md#creator-credit-pack-checkout) for the contract and operational boundaries.
 
-Balances and recorded gross usage are observations, not invoices, spending caps, or proof of an isolated provider wallet. Unknown values remain unknown. Generation pauses when no usable credit snapshot is available. Existing core workspace billing and auto-top-up policies still apply to live activity.
+Balances and recorded gross usage are observations, not invoices, spending caps, or proof of an isolated provider wallet. Before creating app state or dispatching a build, the customer server blocks a zero/negative balance, credits fully reserved for other work, or unknown funding information. The UI distinguishes **add credits**, **refresh after work finishes**, and **balance unavailable**; an unavailable reading never becomes zero. A positive balance is not a promise that a particular build will be admitted. Core remains responsible for every spending decision and existing workspace billing settings.
 
 ## Live readiness
 
@@ -92,10 +96,12 @@ The local demo is usable now. A hosted paid pilot still depends on the following
 | Area | Implemented in the reference | Remaining for a hosted pilot |
 | --- | --- | --- |
 | Identity and saved apps | OIDC adapter, encrypted server credentials, SQLite ownership, durable operation locks | Configure and verify a real identity provider, persistent host, backups, rate limits, monitoring, and recovery procedure |
-| Creator provisioning | Stable external identity and read-only capability check before creation | Deploy and verify the compatible Overskill core contract and approved partner access |
-| Usage and credits | Creator-scoped read adapter; unavailable telemetry stops new generation | Deploy and verify the core gross-usage/current-balance contract and the pilot's actual funding/cap policy |
+| Creator provisioning | Stable external identity, compare-and-swap key recovery contract, and paid API onboarding-profile checks before creation | Deploy and verify the compatible core contract and configure the authenticated partner for `api_creator_paid_v1` |
+| Usage and credits | Creator-scoped reads; zero, reserved or unknown funding stops new generation before app writes | Deploy and verify the core gross-usage/current-balance contract, zero-free-credit onboarding and the pilot's spending limits |
 | Existing packs | Gated creator-bound offers, durable checkout intent, read-by-key recovery, purchase/refund status and explicit Whop link | Deploy and review the exact compatible core contract and its stable creator-identity dependency; keep the core feature gate OFF until configured real purchase, fulfillment and refund acceptance passes |
 | Publication | Preflight compatibility check, tracked request receipt and exact-deployment status read | Deploy and verify compatible core support and a real production deployment; a request or an old app URL is not publication proof |
+
+Live provisioning requires `GET /api/v1/partner/creators/capabilities` to report `creator_identity.version: 1`, `creator_identity.key_recovery: "compare_and_swap"` and exactly `creator_identity.onboarding_profile: "api_creator_paid_v1"`. A missing or incompatible value blocks creation. The starter sends `expected_onboarding_profile: "api_creator_paid_v1"` with its provisioning request so core can reject a configuration mismatch before creating a workspace. This is an assertion of the authenticated partner's existing configuration, **not a way for the browser or starter to select or change billing policy**. See [CUSTOMER_AUTH.md](CUSTOMER_AUTH.md#core-api-and-billing-requirements) for the complete contract.
 
 The core creator-pack feature gate defaults to OFF. The starter exposes checkout only when the reviewed backend explicitly advertises the exact supported version as available for that creator. Neither a generic catalog endpoint nor an older checkout route is a fallback.
 
@@ -111,7 +117,7 @@ For a live customer adapter, configure the canonical application origin, trusted
 
 For the original `/builder` operator sandbox, additionally set `OPEN_OVERSKILL_CREATOR_EMAIL` and a durable `OVERSKILL_CREATOR_ID`. In `/workspace`, both the verified email and immutable creator ID come from the authenticated customer record instead; do not put a shared creator ID into browser requests.
 
-Use `npm run doctor -- --customer` for `/workspace`. It checks configuration shape with the runtime's origin, OIDC and encryption rules, the Node/SQLite runtime requirement, and existing storage permissions without opening a database, contacting providers, creating files, or printing configuration values. Live customer readiness requires an explicit API base and application origin, OIDC issuer/client ID, a canonical 32-byte base64 encryption key, and an existing private writable absolute data directory; hosted HTTPS origins also require explicit opt-in. It does not require the operator creator email/ID fixtures.
+Use `npm run doctor -- --customer` for `/workspace`. It checks configuration shape with the runtime's origin, OIDC and encryption rules, the Node/SQLite runtime requirement, and existing storage permissions without opening a database, contacting providers, creating files, or printing configuration values. Live customer readiness requires an explicit API base and application origin, OIDC issuer/client ID, a canonical 32-byte base64 encryption key, and an existing private writable absolute data directory; hosted HTTPS origins also require explicit opt-in, the numeric operator workspace ID and designated administrator subject. It does not require the operator creator email/ID fixtures.
 
 `npm run doctor -- --customer --production` selects production environment-file precedence. A passing report cannot prove provider registration, credentials/scopes, real sign-in, persistent-volume durability, backups, deployed core support, approved funding/caps or checkout acceptance. Without `--customer`, `doctor` retains the original operator checks. Neither mode certifies a production release.
 
@@ -135,6 +141,8 @@ npm run test:builder
 npm run test:credits
 npm run test:customers
 npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Tests use local fixtures and temporary stores. Customer tests cover identity verification, session boundaries, restart persistence, customer isolation, encrypted credentials, pending-operation locks, app-state concurrency and purchase-intent recovery. Browser fixture acceptance also exercises catalog selection, checkout status, simulated completion/refund balance reads and recovery after a lost checkout response, without following a real Whop checkout link. These checks are not evidence of real identity-provider onboarding, paid generation, payment settlement or public deployment. Exercise the configured customer journey in a browser as well.

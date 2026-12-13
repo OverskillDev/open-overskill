@@ -114,9 +114,12 @@ export async function provisionCreator(input: {
   const externalCreatorId = input.externalCreatorId === undefined ? requireExternalCreatorId() : requireExternalCreatorId({ OVERSKILL_CREATOR_ID: input.externalCreatorId });
   // Older servers silently ignore unknown POST fields. Verify support with a
   // read before any creation so an undeployed contract cannot make duplicates.
-  const capability = await real<{ creator_identity?: { version?: number; key_recovery?: string } }>("/api/v1/partner/creators/capabilities", { key: config.apiKey });
+  const capability = await real<{ creator_identity?: { version?: number; key_recovery?: string; onboarding_profile?: string } }>("/api/v1/partner/creators/capabilities", { key: config.apiKey });
   if (!capability.ok || capability.json.creator_identity?.version !== 1 || capability.json.creator_identity.key_recovery !== "compare_and_swap") {
     throw new PilotError(503, "creator_identity_unavailable", "This API has not confirmed stable creator provisioning support. No workspace creation was requested. Check the backend rollout and partner access.");
+  }
+  if (capability.json.creator_identity.onboarding_profile !== "api_creator_paid_v1") {
+    throw new PilotError(503, "creator_onboarding_unavailable", "Workspace setup is not available for this operator yet. No workspace was created. Ask the operator to finish connecting its API onboarding profile.");
   }
   return real<ProvisionResponse>("/api/v1/partner/teams", {
     key: config.apiKey,
@@ -125,6 +128,9 @@ export async function provisionCreator(input: {
       name: input.name,
       user_email: input.userEmail,
       external_creator_id: externalCreatorId,
+      // An assertion, never a policy selector. Core must compare this with the
+      // authenticated partner's current profile under its provisioning lock.
+      expected_onboarding_profile: "api_creator_paid_v1",
       // The hosted API binds this stable partner-owned ID to one creator team.
       provision_user: true,
       generate_api_key: true,
@@ -247,8 +253,8 @@ export interface CreatorPackCapability { available: boolean; version: string; pa
 export async function getCreatorPackCapability(session: PilotSession): Promise<OverskillResult<CreatorPackCapability>> {
   return real("/api/v1/creator_credit_pack_checkouts/capabilities", { key: creatorKey(session) });
 }
-export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string): Promise<OverskillResult<{ purchase: unknown }>> {
-  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId } });
+export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string, price: number, credits: number): Promise<OverskillResult<{ purchase: unknown }>> {
+  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId, expected_price_cents: price, expected_total_credits: credits } });
 }
 export async function getCreatorPackPurchase(session: PilotSession, id: string, byKey = false): Promise<OverskillResult<{ purchase: unknown }>> {
   return real(`/api/v1/creator_credit_pack_checkouts/${byKey ? "by_key/" : ""}${encodeURIComponent(id)}`, { key: creatorKey(session) });
@@ -281,4 +287,16 @@ export async function checkAuth(): Promise<OverskillResult<{ authenticated: bool
   }
   const res = await real<{ apps?: unknown }>("/api/v1/managed_apps?per_page=1", { key: config.apiKey });
   return { ...res, json: { authenticated: res.ok, apps: undefined } };
+}
+
+/** The operator key is never used for a creator's balance or generation. */
+export function whiteLabelAccess() {
+  return real<Record<string, unknown>>("/api/v1/partner/white_label", { key: config.apiKey });
+}
+
+/** Read existing creator metadata only. This endpoint cannot create or rotate. */
+export function lookupCreator(externalId: string, email: string) {
+  return real<ProvisionResponse>("/api/v1/partner/creators/lookup", {
+    method:"POST", key:config.apiKey, body:{external_creator_id:externalId, user_email:email},
+  });
 }

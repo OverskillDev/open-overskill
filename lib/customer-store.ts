@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import type { Settings, Member } from "./white-label";
+import { PilotError } from "./pilot-security";
 import type { ChatMessage, StatusResponse } from "./types";
 import { parseCustomerEncryptionKey } from "./customer-configuration";
 
@@ -11,7 +13,7 @@ export interface CustomerRecord {
   id: string; issuer: string; subject: string; externalCreatorId: string;
   email?: string; emailVerified: boolean; name: string; mode: "demo" | "live"; createdAt: string;
 }
-export interface CreatorBinding { id: number; keyId: number; externalId: string; teamId: number }
+export interface CreatorBinding { id: number; keyId: number; externalId: string; teamId: number; expiresAt?: string | null }
 export type CreatorState = "unprovisioned" | "provisioning" | "ready" | "recovery_required" | "failed";
 export interface CustomerCreator { state: CreatorState; key?: string; binding?: CreatorBinding; provisioned?: Record<string, unknown>; updatedAt: string }
 export interface CustomerApp {
@@ -20,9 +22,9 @@ export interface CustomerApp {
   deployState: "idle" | "queued" | "demo" | "published";
   createdAt: string; updatedAt: string; simulated: boolean;
   submissionState?: "confirmed" | "unknown" | "pending"; operationToken?: string;
-  deploymentRequestedAt?: string; deploymentId?: number;
+  deployIssue?: string; deploymentRequestedAt?: string; deploymentId?: number;
 }
-export interface OidcAttempt { state: string; browserHash: string; verifier: string; nonce: string; issuer: string; expiresAt: number }
+export interface OidcAttempt { admin?: boolean; state: string; browserHash: string; verifier: string; nonce: string; issuer: string; expiresAt: number }
 export interface CustomerSession { userId: string; expiresAt: number }
 export interface CustomerPurchase {
   id: string; userId: string; packId: string; idempotencyKey: string; coreId?: string;
@@ -76,6 +78,22 @@ export class CustomerStore {
         name TEXT NOT NULL, mode TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(issuer, subject)
       );
+      CREATE TABLE IF NOT EXISTS operator_installation (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), team TEXT NOT NULL, issuer TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS operator_settings (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, data TEXT
+      );
+      INSERT OR IGNORE INTO operator_settings VALUES(1,0,NULL);
+      CREATE TABLE IF NOT EXISTS operator_changes (
+        id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES customers(id), action TEXT NOT NULL,
+        target TEXT REFERENCES customers(id), at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS paused_creators (user_id TEXT PRIMARY KEY REFERENCES customers(id));
+      CREATE TABLE IF NOT EXISTS build_limits (
+        user_id TEXT NOT NULL REFERENCES customers(id), day TEXT NOT NULL, builds INTEGER NOT NULL,
+        PRIMARY KEY(user_id,day)
+      );
       CREATE TABLE IF NOT EXISTS customer_sessions (
         token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES customers(id), expires_at INTEGER NOT NULL
       );
@@ -101,6 +119,67 @@ export class CustomerStore {
         data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(user_id, id)
       );
       CREATE UNIQUE INDEX IF NOT EXISTS customer_purchase_active ON customer_purchases(user_id) WHERE active=1;`);
+  }
+  // Never let a different operator inherit another installation’s customers.
+  checkInstallation(team: string, issuer: string, bind = false) {
+    if (bind) this.db.prepare("INSERT OR IGNORE INTO operator_installation VALUES(1,?,?)").run(team,issuer);
+    const row = this.db.prepare("SELECT team,issuer FROM operator_installation WHERE singleton=1").get();
+    if (row && (row.team !== team || row.issuer !== issuer)) throw new PilotError(503,"operator_installation_changed","This storage belongs to another operator or issuer. Check your installation settings.");
+  }
+  operatorSettings() {
+    const row = this.db.prepare("SELECT revision,data FROM operator_settings WHERE singleton=1").get()!;
+    return { revision: Number(row.revision), settings: row.data ? JSON.parse(String(row.data)) as Settings : null };
+  }
+  operatorReport(page: number) {
+    const members = this.db.prepare(`SELECT c.id,c.name, COALESCE(b.builds,0) AS builds,
+      p.user_id IS NOT NULL AS paused,COALESCE(w.state,'unprovisioned') AS state,
+      (SELECT COUNT(*) FROM customer_apps a WHERE a.user_id=c.id) AS apps
+      FROM customers c LEFT JOIN paused_creators p ON p.user_id=c.id
+      LEFT JOIN build_limits b ON b.user_id=c.id AND b.day=?
+      LEFT JOIN customer_creators w ON w.user_id=c.id
+      ORDER BY c.created_at DESC,c.id LIMIT 25 OFFSET ?`).all(isoNow().slice(0,10),page*25) as Member[];
+    const history = this.db.prepare("SELECT action,target,at FROM operator_changes ORDER BY id DESC LIMIT 10").all();
+    const total = Number(this.db.prepare("SELECT COUNT(*) AS n FROM customers").get()!.n);
+    return { members, history, total };
+  }
+  updateOperator(actor: string, revision: number, change: Settings | { target: string; paused: boolean }) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.operatorSettings().revision !== revision) throw new PilotError(409, "stale_settings", "Another change was saved. Reload before making changes.");
+      let action = "Saved builder settings";
+      let target = null;
+      if ("target" in change) {
+        target = change.target;
+        if (actor === target || !this.getCustomer(target)) throw new PilotError(400,"invalid_member","Choose a different creator.");
+        this.db.prepare(change.paused ? "INSERT OR IGNORE INTO paused_creators VALUES(?)" : "DELETE FROM paused_creators WHERE user_id=?").run(target);
+        action = change.paused ? "Paused" : "Resumed";
+      } else {
+        this.db.prepare("UPDATE operator_settings SET data=? WHERE singleton=1").run(JSON.stringify(change));
+      }
+      this.db.exec("UPDATE operator_settings SET revision=revision+1 WHERE singleton=1");
+      this.db.prepare("INSERT INTO operator_changes(actor,action,target,at) VALUES(?,?,?,?)").run(actor,action,target,isoNow());
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+  assertActiveCreator(id: string) {
+    if (this.db.prepare("SELECT 1 FROM paused_creators WHERE user_id=?").get(id)) {
+      throw new PilotError(403,"creator_paused","New actions are paused. Contact your builder administrator for help.");
+    }
+  }
+  // Called while holding the durable per-creator app-write lock. Unknown
+  // submissions count until resolved. These counters never represent credits.
+  reserveBuild(id: string, newApp: boolean) {
+    this.assertActiveCreator(id);
+    const {settings} = this.operatorSettings();
+    if (newApp && this.listApps(id).length >= (settings?.appLimit ?? 100)) throw new PilotError(429,"workspace_app_limit","App limit reached. You can still edit existing apps.");
+    const day = isoNow().slice(0,10);
+    const r = this.db.prepare(`INSERT INTO build_limits VALUES(?,?,1) ON CONFLICT(user_id,day)
+      DO UPDATE SET builds=builds+1 WHERE builds < ?`).run(id,day,settings?.dailyLimit ?? Number.MAX_SAFE_INTEGER);
+    if (!r.changes) throw new PilotError(429,"daily_limit","Daily build limit reached. Try again after midnight UTC.");
+    return { day, settings };
+  }
+  releaseBuild(id: string, day: string) {
+    this.db.prepare("UPDATE build_limits SET builds=builds-1 WHERE user_id=? AND day=? AND builds>0").run(id,day);
   }
   close() { this.db.close(); }
   private encrypt(value: unknown, aad: string): string {
@@ -174,6 +253,20 @@ export class CustomerStore {
     // Only a positively known preflight failure may release a pristine claim.
     // Ambiguous requests and persisted credentials cannot be cleared by this API.
     this.db.prepare("DELETE FROM customer_creators WHERE user_id=? AND state='provisioning' AND encrypted IS NULL").run(userId);
+  }
+  recordMissingKey(userId: string, binding: CreatorBinding, provisioned: Record<string,unknown>) {
+    const prior = this.getCreator(userId);
+    if (prior.key || binding.externalId !== this.getCustomer(userId)?.externalCreatorId ||
+        !["provisioning","recovery_required"].includes(prior.state) ||
+        (prior.binding && (prior.binding.id !== binding.id || prior.binding.teamId !== binding.teamId))) {
+      throw new PilotError(409,"binding_changed","Workspace identity changed. Contact support.");
+    }
+    const saved = this.db.prepare("UPDATE customer_creators SET state='recovery_required', encrypted=?,updated_at=? WHERE user_id=? AND state=? AND updated_at=?")
+      .run(this.encrypt({binding,provisioned},`creator:${userId}`),isoNow(),userId,prior.state,prior.updatedAt);
+    if (!saved.changes) throw new PilotError(409,"binding_changed","Refresh before checking workspace access.");
+  }
+  logRecovery(actor: string, target: string, action: string) {
+    this.db.prepare("INSERT INTO operator_changes(actor,action,target,at) VALUES(?,?,?,?)").run(actor,action,target,isoNow());
   }
   saveCreator(userId: string, value: { key: string; binding?: CreatorBinding; provisioned: Record<string, unknown> }) {
     const user = this.getCustomer(userId);
@@ -262,5 +355,7 @@ export function getCustomerStore(): CustomerStore {
   const identity = `${directory}:${mode}:${hashCustomerToken(process.env.OPEN_OVERSKILL_ENCRYPTION_KEY || "local-demo")}`;
   const stores = registry.__openOverskillCustomers ??= new Map();
   if (!stores.has(identity)) stores.set(identity, new CustomerStore(directory, mode));
-  return stores.get(identity)!;
+  const store = stores.get(identity)!;
+  if (mode === "live") store.checkInstallation(process.env.OPEN_OVERSKILL_PARENT_TEAM_ID || "", process.env.OPEN_OVERSKILL_OIDC_ISSUER || "");
+  return store;
 }

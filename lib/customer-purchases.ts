@@ -1,6 +1,6 @@
 // A durable transport journal. Overskill remains the only credit ledger.
 import { randomUUID } from "node:crypto";
-import { requireCustomer } from "./customer-auth";
+import { checkCreatorWrite } from "./operator";
 import { getCustomerStore, type CustomerRecord, type CustomerPurchase } from "./customer-store";
 import { workspacePacks, workspaceSession } from "./customer-workspace";
 import { createCreatorPackPurchase, getCreatorPackPurchase } from "./overskill";
@@ -19,6 +19,7 @@ function received(previous: CustomerPurchase, value: unknown): CustomerPurchase 
   const p = value as Record<string, unknown>;
   if (typeof p.id !== "string" || !uuid.test(p.id) || (previous.coreId && p.id !== previous.coreId) || p.pack_id !== previous.packId ||
       !["submitting", "open", "unknown"].includes(String(p.checkout_state)) || !statuses.has(String(p.purchase_status)) ||
+      p.price_cents !== previous.priceCents || p.total_credits !== previous.credits ||
       p.currency !== "usd" || !Number.isSafeInteger(p.price_cents) || Number(p.price_cents) < 0 ||
       typeof p.total_credits !== "number" || !Number.isFinite(p.total_credits) || p.total_credits < 0 ||
       typeof p.credits_granted !== "boolean" || p.credits_granted !== (p.purchase_status === "completed")) throw new Error("Purchase receipt mismatch.");
@@ -60,7 +61,7 @@ export async function readWorkspacePurchase(user: CustomerRecord) {
   }
 }
 export async function createWorkspacePurchase(req: Request, user: CustomerRecord, input: Record<string, unknown>) {
-  if (Object.keys(input).some(k => k !== "packId")) throw new PilotError(400, "invalid_input", "Choose an existing pack only.");
+  if (Object.keys(input).some(k => !["packId","priceCents","credits"].includes(k))) throw new PilotError(400, "invalid_input", "Choose an existing pack only.");
   const packId = inputString(input.packId, "packId", 80)!;
   if (user.mode === "demo") throw new PilotError(409, "demo_purchase_unavailable", "The local demo does not create purchases.");
   const db = getCustomerStore();
@@ -69,7 +70,10 @@ export async function createWorkspacePurchase(req: Request, user: CustomerRecord
   const catalog = await workspacePacks(user);
   const offer = catalog.packs.find(p => p.id === packId);
   if (!catalog.checkoutAvailable || !offer) throw new PilotError(503, "purchase_unavailable", "This pack is not available for your workspace. No checkout was requested.");
-  if (requireCustomer(req).id !== user.id) throw new PilotError(401, "session_ended", "Sign in again before starting checkout.");
+  if (("priceCents" in input || "credits" in input) && (input.priceCents !== offer.priceCents || input.credits !== offer.credits)) {
+    throw new PilotError(409, "quote_changed", "This pack changed. Refresh the catalog and review the new offer.");
+  }
+  await checkCreatorWrite(req, user);
   const latest = db.latestPurchase(user.id);
   if (latest?.id !== previous?.id || (latest && (latest.readAvailable === false || !["resolved", "rejected"].includes(latest.checkoutState)))) return readWorkspacePurchase(user);
   const stamp = new Date().toISOString();
@@ -78,7 +82,7 @@ export async function createWorkspacePurchase(req: Request, user: CustomerRecord
     currency: "USD", checkoutUrl: null, creditsGranted: false, createdAt: stamp, updatedAt: stamp };
   if (!db.beginPurchase(intent)) return readWorkspacePurchase(user);
   // Exactly one dispatch for this persisted intent. Recovery uses GET by key.
-  const result = await createCreatorPackPurchase(workspaceSession(user), packId, intent.idempotencyKey);
+  const result = await createCreatorPackPurchase(workspaceSession(user), packId, intent.idempotencyKey, offer.priceCents, offer.credits);
   if (!result.ok && [400, 401, 403, 404, 405, 422].includes(result.status)) {
     return publicPurchase(save(intent, { ...intent, checkoutState: "rejected", updatedAt: new Date().toISOString() }));
   }

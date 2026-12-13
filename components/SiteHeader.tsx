@@ -13,6 +13,7 @@ export function SiteHeader({ studio = false }: { studio?: boolean }) {
         </span>
       </Link>
       <nav aria-label="Main navigation">
+        <Link href="/white-label">White label</Link>
         <Link href="/guide">Quickstart</Link>
         <a href={builderConfig.docsUrl} target="_blank" rel="noreferrer">
           API docs <ArrowUpRight size={13} />

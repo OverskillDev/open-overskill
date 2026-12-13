@@ -51,6 +51,7 @@ function customerLive(directory, overrides = {}) {
     OVERSKILL_MOCK: '0', OVERSKILL_LIVE_ENABLED: '1', OVERSKILL_PARTNER_API_KEY: secret,
     OPEN_OVERSKILL_OPERATOR_TOKEN: token, OVERSKILL_API_BASE: 'https://www.overskill.com',
     OPEN_OVERSKILL_ORIGIN: customerOrigin, OPEN_OVERSKILL_HOSTED: '1',
+    OPEN_OVERSKILL_ADMIN_SUBJECT:'owner-fixture', OPEN_OVERSKILL_PARENT_TEAM_ID:'48123',
     OPEN_OVERSKILL_OIDC_ISSUER: customerIssuer, OPEN_OVERSKILL_OIDC_CLIENT_ID: customerClient,
     OPEN_OVERSKILL_OIDC_CLIENT_SECRET: customerSecret, OPEN_OVERSKILL_ENCRYPTION_KEY: customerKey,
     OPEN_OVERSKILL_DATA_DIR: dataDirectory, ...overrides,
@@ -379,4 +380,15 @@ test('customer doctor validates the runtime and keeps local demo read-only', () 
   const duplicate = run('doctor', directory, {}, ['--customer', '--customer']);
   assert.equal(duplicate.status, 1);
   assert.deepEqual(JSON.parse(duplicate.stdout).invalid, ['doctor_environment']);
+});
+
+test('customer doctor requires a private administrator and numeric parent on hosted installs', () => {
+  const directory = fixture();
+  const env = customerLive(directory,{OPEN_OVERSKILL_ADMIN_SUBJECT:'',OPEN_OVERSKILL_PARENT_TEAM_ID:'invalid-value'});
+  const result = run('doctor',directory,env,['--customer']);
+  assert.equal(result.status,1);
+  const report = JSON.parse(result.stdout);
+  assert.ok(report.missing.includes('OPEN_OVERSKILL_ADMIN_SUBJECT'));
+  assert.ok(report.invalid.includes('OPEN_OVERSKILL_PARENT_TEAM_ID'));
+  noCustomerSecrets(result,['invalid-value']);
 });
