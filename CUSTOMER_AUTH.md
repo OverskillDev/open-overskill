@@ -142,3 +142,9 @@ The identity tests use real `openid-client` validation with an intercepted HTTPS
 The browser fixture flow covers catalog selection, a single checkout dispatch, an explicit checkout link, synthetic completion and refund with separately read balances, and GET recovery of an intent after a lost response. No real Whop link is followed during that fixture flow. Real end-to-end identity, generation, payment and deployment acceptance remains separate.
 
 References: [openid-client Authorization Code Grant](https://github.com/panva/openid-client/blob/main/docs/functions/authorizationCodeGrant.md), [discovery](https://github.com/panva/openid-client/blob/main/docs/functions/discovery.md), [ID-token signature validation](https://github.com/panva/openid-client/blob/main/docs/functions/enableNonRepudiationChecks.md).
+
+## White label administration
+
+See the [operator handbook](WHITE_LABEL.md) for purchase, activation, hosting, support and troubleshooting. In hosted mode the application checks the exact operator workspace on every new creator action. Admin requires the configured issuer and subject and an active operator. The saved brand is public. Member summaries, usage counts and the recent activity log require admin access.
+
+A missing setup response can be reconciled by an authenticated operator through a metadata-only lookup. The server supplies the immutable external ID and verified email from the original identity. Explicit recovery uses the previously verified key identifier, preserves scope and expiry, and saves the new secret encrypted. A missing or expired authorization requires support. Sign-in by email alone cannot create a binding or restore a lost credential.

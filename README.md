@@ -6,6 +6,10 @@ An example AI app builder powered by the Overskill partner API. Customize the in
 
 This repository contains the MIT-licensed original interface, examples and server adapter. The customer workspace MVP runs locally; the hosted paid experience is still in preparation. Overskill's generation pipelines remain a managed service.
 
+## White label preview
+
+See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The hosted program requires approval. Do not purchase Ultra solely for this preview.
+
 ## Run the customer demo
 
 Use **Node 22.23 or newer** and a writable, persistent local directory:
@@ -62,7 +66,7 @@ See [CUSTOMER_AUTH.md](CUSTOMER_AUTH.md) for verified sign-in, storage, sessions
 | Customer purchase transport journal and reconciliation | `lib/customer-purchases.ts` |
 | Server-to-server Overskill API adapter | `lib/overskill.ts` |
 
-Edit `builderConfig` in `lib/builder-config.ts` to set one installation's public `name`, original sandbox `studioName` label, `tagline`, metadata `description` and header `docsUrl`. The name is shared by the customer and original headers, homepage footer and page titles; the default retains the Open Overskill wordmark. Rebuild the app after changing this source configuration. Starter ideas, product copy, colors and the generic code mark remain editable in their own components/styles; this is not a runtime theme or tenant-management system.
+Edit `builderConfig` in `lib/builder-config.ts` to set one installation's public `name`, original sandbox `studioName` label, `tagline`, metadata `description` and header `docsUrl`. These are the static defaults. Rebuild after source changes. Saved settings in `/admin` override the workspace name, accent, initials, headline, assistant label, guidance and help email at runtime. One installation serves one operator.
 
 These settings are public, so never add credentials or private commercial terms. A custom name may appear in app attribution as a display name; it does not change the server's partner slug, customer identity, creator workspace, API destination or payer. Managed **Powered by Overskill** attribution and its `overskillLinks` remain separate from the operator's brand and documentation link. Replace fictional content with authorized customer data before offering a real service.
 
@@ -113,7 +117,7 @@ For a live customer adapter, configure the canonical application origin, trusted
 
 For the original `/builder` operator sandbox, additionally set `OPEN_OVERSKILL_CREATOR_EMAIL` and a durable `OVERSKILL_CREATOR_ID`. In `/workspace`, both the verified email and immutable creator ID come from the authenticated customer record instead; do not put a shared creator ID into browser requests.
 
-Use `npm run doctor -- --customer` for `/workspace`. It checks configuration shape with the runtime's origin, OIDC and encryption rules, the Node/SQLite runtime requirement, and existing storage permissions without opening a database, contacting providers, creating files, or printing configuration values. Live customer readiness requires an explicit API base and application origin, OIDC issuer/client ID, a canonical 32-byte base64 encryption key, and an existing private writable absolute data directory; hosted HTTPS origins also require explicit opt-in. It does not require the operator creator email/ID fixtures.
+Use `npm run doctor -- --customer` for `/workspace`. It checks configuration shape with the runtime's origin, OIDC and encryption rules, the Node/SQLite runtime requirement, and existing storage permissions without opening a database, contacting providers, creating files, or printing configuration values. Live customer readiness requires an explicit API base and application origin, OIDC issuer/client ID, a canonical 32-byte base64 encryption key, and an existing private writable absolute data directory; hosted HTTPS origins also require explicit opt-in, the numeric operator workspace ID and designated administrator subject. It does not require the operator creator email/ID fixtures.
 
 `npm run doctor -- --customer --production` selects production environment-file precedence. A passing report cannot prove provider registration, credentials/scopes, real sign-in, persistent-volume durability, backups, deployed core support, approved funding/caps or checkout acceptance. Without `--customer`, `doctor` retains the original operator checks. Neither mode certifies a production release.
 
@@ -137,6 +141,8 @@ npm run test:builder
 npm run test:credits
 npm run test:customers
 npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Tests use local fixtures and temporary stores. Customer tests cover identity verification, session boundaries, restart persistence, customer isolation, encrypted credentials, pending-operation locks, app-state concurrency and purchase-intent recovery. Browser fixture acceptance also exercises catalog selection, checkout status, simulated completion/refund balance reads and recovery after a lost checkout response, without following a real Whop checkout link. These checks are not evidence of real identity-provider onboarding, paid generation, payment settlement or public deployment. Exercise the configured customer journey in a browser as well.

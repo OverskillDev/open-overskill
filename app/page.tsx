@@ -14,7 +14,12 @@ import {
 import { SiteHeader } from "@/components/SiteHeader";
 import { builderConfig, overskillLinks } from "@/lib/builder-config";
 
+import { redirect } from "next/navigation";
+import { getCustomerStore } from "@/lib/customer-store";
+
+export const dynamic = "force-dynamic";
 export default function Page() {
+  if (process.env.OPEN_OVERSKILL_HOSTED === "1" && getCustomerStore().operatorSettings().settings) redirect("/workspace");
   return (
     <>
       <SiteHeader />

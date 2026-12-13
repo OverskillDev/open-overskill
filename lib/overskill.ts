@@ -253,8 +253,8 @@ export interface CreatorPackCapability { available: boolean; version: string; pa
 export async function getCreatorPackCapability(session: PilotSession): Promise<OverskillResult<CreatorPackCapability>> {
   return real("/api/v1/creator_credit_pack_checkouts/capabilities", { key: creatorKey(session) });
 }
-export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string): Promise<OverskillResult<{ purchase: unknown }>> {
-  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId } });
+export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string, price: number, credits: number): Promise<OverskillResult<{ purchase: unknown }>> {
+  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId, expected_price_cents: price, expected_total_credits: credits } });
 }
 export async function getCreatorPackPurchase(session: PilotSession, id: string, byKey = false): Promise<OverskillResult<{ purchase: unknown }>> {
   return real(`/api/v1/creator_credit_pack_checkouts/${byKey ? "by_key/" : ""}${encodeURIComponent(id)}`, { key: creatorKey(session) });
@@ -287,4 +287,16 @@ export async function checkAuth(): Promise<OverskillResult<{ authenticated: bool
   }
   const res = await real<{ apps?: unknown }>("/api/v1/managed_apps?per_page=1", { key: config.apiKey });
   return { ...res, json: { authenticated: res.ok, apps: undefined } };
+}
+
+/** The operator key is never used for a creator's balance or generation. */
+export function whiteLabelAccess() {
+  return real<Record<string, unknown>>("/api/v1/partner/white_label", { key: config.apiKey });
+}
+
+/** Read existing creator metadata only. This endpoint cannot create or rotate. */
+export function lookupCreator(externalId: string, email: string) {
+  return real<ProvisionResponse>("/api/v1/partner/creators/lookup", {
+    method:"POST", key:config.apiKey, body:{external_creator_id:externalId, user_email:email},
+  });
 }

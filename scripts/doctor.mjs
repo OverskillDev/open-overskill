@@ -76,6 +76,15 @@ try {
     } catch { invalid.push("OPEN_OVERSKILL_ORIGIN"); }
     if (demo) hints.push("Customer demo requires a loopback origin; public hosting cannot use simulated identities.");
     else {
+      if (combinedEnv.OPEN_OVERSKILL_HOSTED === "1" || combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT || combinedEnv.OPEN_OVERSKILL_PARENT_TEAM_ID) {
+        const subject = combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT;
+        const team = combinedEnv.OPEN_OVERSKILL_PARENT_TEAM_ID;
+        if (!subject) missing.push("OPEN_OVERSKILL_ADMIN_SUBJECT");
+        else if (!subject.trim() || subject.length > 512 || /[\u0000-\u001f\u007f]/.test(subject)) invalid.push("OPEN_OVERSKILL_ADMIN_SUBJECT");
+        if (!team) missing.push("OPEN_OVERSKILL_PARENT_TEAM_ID");
+        else if (!/^[1-9][0-9]*$/.test(team) || !Number.isSafeInteger(Number(team))) invalid.push("OPEN_OVERSKILL_PARENT_TEAM_ID");
+        hints.push("Open Admin with the designated identity to check approval for this operator workspace. No subscription or enrollment was verified.");
+      }
       const oidcBaseline = {
         OVERSKILL_MOCK: "0", OPEN_OVERSKILL_OIDC_ISSUER: "https://issuer.example.invalid",
         OPEN_OVERSKILL_OIDC_CLIENT_ID: "diagnostic-client", OPEN_OVERSKILL_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),

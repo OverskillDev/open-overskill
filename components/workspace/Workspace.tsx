@@ -7,7 +7,7 @@ import {
   MessageSquare, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
 import { BrandMark, BrandName } from "@/components/BrandMark";
-import { builderConfig } from "@/lib/builder-config";
+import type { Brand } from "@/lib/white-label";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PreviewPanel, safePreviewUrl } from "@/components/builder/PreviewPanel";
 import { CreditAccountNotice } from "@/components/builder/CreditAccountNotice";
@@ -25,9 +25,9 @@ type WorkspaceApp = {
   deployState: "idle" | "queued" | "demo" | "published";
   createdAt: string; updatedAt: string; simulated: boolean;
   submissionState?: "confirmed" | "unknown" | "pending";
-  attention?: string;
+  attention?: string; deployIssue?: string;
 };
-type WorkspaceData = { user: Customer; apps: WorkspaceApp[]; provisioned: boolean; mode: "demo" | "live" };
+type WorkspaceData = { credential?: { expiresAt:string|null; expired:boolean }; operator?: boolean; user: Customer; apps: WorkspaceApp[]; provisioned: boolean; mode: "demo" | "live" };
 type CreditPack = { id: string; name: string; credits: number; priceCents: number; currency: string; description?: string };
 type Packs = { packs: CreditPack[]; checkoutAvailable: boolean; simulated: boolean; message?: string };
 type Purchase = {
@@ -78,6 +78,7 @@ function appStatus(app: WorkspaceApp) {
   if (app.status?.status === "cancelled") return "Build cancelled";
   if (app.deployState === "demo") return "Demo published";
   if (app.deployState === "published") return "Published";
+  if (app.deployIssue) return "Check publication";
   if (app.deployState === "queued") return "Publish requested";
   return "Draft";
 }
@@ -104,7 +105,7 @@ function relativeDate(value: string) {
   return Number.isNaN(date.getTime()) ? "Saved" : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export function Workspace() {
+export function Workspace({brand}: {brand: Brand}) {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -235,7 +236,7 @@ export function Workspace() {
 
   const activeId = activeApp?.id;
   const isBuilding = working(activeApp) && !Boolean(activeApp && needsAttention(activeApp));
-  const awaitingPublish = activeApp?.deployState === "queued";
+  const awaitingPublish = activeApp?.deployState === "queued" && !activeApp.deployIssue;
   const activeAttention = Boolean(activeApp && needsAttention(activeApp));
   const reviewRequired = workspace?.apps.find(needsAttention);
   useEffect(() => {
@@ -250,7 +251,7 @@ export function Workspace() {
         if (controller.signal.aborted) return;
         updateApp(result.app);
         polls += 1;
-        if (working(result.app) || result.app.deployState === "queued") {
+        if (working(result.app) || (result.app.deployState === "queued" && !result.app.deployIssue)) {
           if (polls < 100) timer = setTimeout(poll, 3000);
           else setPollError("This is taking longer than expected. Refresh the app to check the latest progress.");
         } else void refreshCredits();
@@ -292,7 +293,7 @@ export function Workspace() {
   async function generate(event: FormEvent) {
     event.preventDefault();
     const text = (activeApp ? editPrompt : prompt).trim();
-    if (!text || writePending.current || isBuilding || !canGenerate) return;
+    if (!text || writePending.current || activeApp?.deployState === "queued" || isBuilding || !canGenerate) return;
     writePending.current = true; setAction("generate"); setError(""); setPollError("");
     try {
       const { app } = await request<{ app: WorkspaceApp }>("/api/workspace/generate", { prompt: text, ...(activeApp ? { appId: activeApp.id } : {}) }, undefined, workspace?.user.id);
@@ -330,7 +331,7 @@ export function Workspace() {
     try {
       // The server selects the creator, price, quantity, return URL and durable
       // idempotency key. This action is never replayed automatically.
-      const result = await request<{ purchase: Purchase }>("/api/workspace/purchases", { packId: pack.id }, undefined, workspace.user.id);
+      const result = await request<{ purchase: Purchase }>("/api/workspace/purchases", { packId: pack.id, priceCents: pack.priceCents, credits: pack.credits }, undefined, workspace.user.id);
       if (!mounted.current) return;
       if (revision === purchaseRequestRef.current) acceptPurchase(result.purchase);
       else void refreshPurchase();
@@ -366,19 +367,19 @@ export function Workspace() {
 
   function showAccount() { selectionRef.current += 1; setView("credits"); setActiveApp(null); setError(""); }
 
-  return <main className={styles.shell}>
+  return <main className={styles.shell} data-brand={brand.color}>
     <a href="#workspace-main" className={styles.skipLink}>Skip to workspace</a>
     <header className={styles.header}>
-      <a href="/" className={styles.logo} aria-label={`${builderConfig.name} home`}><BrandMark size={30} /><span><BrandName lightClassName={styles.logoLight} /></span></a>
-      <span className={styles.headerLabel}>THE REFERENCE BUILDER</span>
-      <div className={styles.headerActions}><a href="/guide" className={styles.guideLink}>API & setup <ArrowUpRight size={14} /></a><ThemeToggle /></div>
+      <a href="/workspace" className={styles.logo} aria-label={`${brand.name} home`}>{brand.mark ? <b className={styles.monogram}>{brand.mark}</b> : <BrandMark size={30} />}<span>{brand.name === "Open Overskill" ? <BrandName lightClassName={styles.logoLight} /> : brand.name}</span></a>
+      <span className={styles.headerLabel}>POWERED BY OVERSKILL</span>
+      <div className={styles.headerActions}>{workspace?.operator && <a href="/admin">Admin</a>}<a href="/help" className={styles.guideLink}>Help <ArrowUpRight size={14} /></a><ThemeToggle /></div>
     </header>
 
     {loading ? <div className={styles.loading} id="workspace-main" role="status"><Loader2 size={22} className={styles.spinner} /><h1>Opening your workspace</h1><p>Finding your apps and account.</p></div>
       : !workspace ? <section className={styles.signIn} id="workspace-main">
         <div className={styles.signInStory}>
           <span className={styles.eyebrow}><span /> YOUR BUILDER. YOUR WORKSPACE.</span>
-          <h1>Build software<br />with words.</h1>
+          <h1>{brand.welcome}</h1>
           <p>Start with your own workspace. Add Overskill credits when you’re ready, then build, edit and publish your apps here.</p>
           <OnboardingProgress step={0} demo={Boolean(identity?.demoAvailable && !identity?.loginAvailable)} />
           <div className={styles.productSketch} aria-hidden="true">
@@ -393,7 +394,7 @@ export function Workspace() {
           <div className={styles.cardIcon}><UserRound size={23} /></div>
           <h2>Start with your account.</h2><p>Sign in or create an account with this builder’s secure sign-in provider. Your apps and credits stay in your own workspace.</p>
           {error && <ErrorNotice message={error} onRefresh={() => void load()} />}
-          {identity?.loginAvailable ? <a className={styles.primaryButton} href="/api/customer/login">Continue securely <ArrowRight size={16} /></a> : <div className={styles.availabilityNote}>Customer sign-in is not connected in this installation yet.</div>}
+          {identity?.loginAvailable ? <a className={styles.primaryButton} href="/api/customer/login">Continue securely <ArrowRight size={16} /></a> : <div className={styles.availabilityNote}>{identity?.demoAvailable ? "Choose a demo account below." : "Customer sign-in is not connected in this installation yet."}</div>}
           {identity?.demoAvailable && <>
             <div className={styles.divider}><span>EXPLORE THE LOCAL DEMO</span></div>
             <div className={styles.personas}>
@@ -404,7 +405,7 @@ export function Workspace() {
           </>}
           {!identity && !error && <button className={styles.secondaryButton} onClick={() => void load()}>Refresh sign-in options</button>}
           <div className={styles.accountPromise}><ShieldCheck size={16} /><span>New live workspaces start with 0 credits. Choose an existing Overskill pack after signing in.</span></div>
-          <a className={styles.integratorLink} href="/guide"><Code2 size={15} /><span>Launching your own builder or integrating the API?<strong>Open the operator setup guide <ArrowUpRight size={13} /></strong></span></a>
+          <a className={styles.integratorLink} href="/help"><Code2 size={15} /><span>Questions about your account or credits?<strong>Get help <ArrowUpRight size={13} /></strong></span></a>
         </div>
       </section> : <>
         {demo && <div className={styles.demoBanner}><span className={styles.demoTag}>LOCAL DEMO</span><span>Fictional customers. Saved demo apps. No real generation, payments or publication.</span></div>}
@@ -432,10 +433,11 @@ export function Workspace() {
               <button className={styles.primaryButton} onClick={() => void provision()} disabled={busy}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
               <small>{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
             </div> : showCredits && !activeApp ? <div className={styles.accountPage}>
+              {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access {workspace.credential.expired ? "expired" : "expires"} {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help">Contact support for renewal</a>.</p>}
               <span className={styles.eyebrow}>{firstApp ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span><h1>{firstApp ? funding === "ready" ? "You’re ready to build." : funding === "empty" ? purchasePending ? "Finish your credit purchase." : "Add credits. Bring your idea to life." : funding === "reserved" ? "Your credits are in use." : "Let’s check your credits." : "Credits & account"}</h1>
               <p className={styles.pageDescription}>{firstApp ? funding === "ready" ? "Your existing workspace balance is available. You can continue without buying another pack." : funding === "empty" ? "Choose an existing Overskill pack for this workspace. Once payment is confirmed and credits are available, you can build your first app." : funding === "reserved" ? "Credits are reserved for work already in progress. Refresh after it finishes to see what remains available." : "Your balance is not available yet. We’ll keep your workspace here while you refresh its status." : "Credits for the apps you build here. Everything stays with your workspace."}</p>
               {funding === "ready" && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
-              <div className={styles.accountGrid}><section className={styles.accountDetails}>
+              <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails}>
                 {firstApp ? <>
                   <h2 className={styles.creditSummaryTitle}>{demo ? "Simulated demo balance" : "Your workspace balance"}</h2>
                   <div className={styles.creditSummaryBalance} aria-live="polite">{creditLoading ? "Reading…" : funding === "unknown" ? "Unavailable" : <>{account?.balance.credits?.toLocaleString()} <small>credits</small></>}</div>
@@ -467,28 +469,29 @@ export function Workspace() {
               {packs?.packs.length === 0 && <div className={styles.emptyPacks}><Coins size={25} /><div><h3>{packs.simulated ? "Try the builder with demo credits." : "No packs are available to this workspace yet."}</h3><p>{packs.simulated ? "The live builder will display the existing Overskill catalog here. Demo credits have no cash value." : "Refresh later to check the catalog. Your existing balance is shown above."}</p></div></div>}
               <div className={styles.billingNote}><CircleAlert size={17} /><p>{packs?.message || (packs?.checkoutAvailable && !demo && !packs.simulated ? "Review and pay on Whop. Credits become available when Overskill confirms the purchase and updates your workspace balance." : "Pack checkout is not connected in this reference installation. No purchase or automatic top-up can be started from this page.")}</p></div>
             </div> : activeApp ? <div className={styles.editor}>
-              <div className={styles.editorHeader}><button className={styles.backButton} onClick={dashboard} disabled={busy}><ArrowLeft size={16} /><span>Your apps</span></button><div className={styles.editorTitle}><h1>{activeApp.name}</h1><span className={styles.statusPill} data-working={isBuilding}>{isBuilding ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={8} fill="currentColor" />} {appStatus(activeApp)}</span></div><div className={styles.editorHeaderActions}><button className={styles.iconButton} aria-label="Refresh app" onClick={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} disabled={busy || appLoading}><RefreshCw size={16} className={appLoading ? styles.spinner : undefined} /></button><button className={styles.primaryButton} onClick={() => void publish()} disabled={busy || uncertainWrite || Boolean(reviewRequired) || appLoading || isBuilding || activeApp.status?.status !== "completed" || activeApp.deployState !== "idle"}>{action === "publish" ? <Loader2 size={16} className={styles.spinner} /> : <Rocket size={15} />}{action === "publish" ? "Requesting…" : activeApp.deployState === "demo" ? "Demo published" : activeApp.deployState === "published" ? "Published" : awaitingPublish ? "Publishing…" : demo ? "Publish demo" : "Publish"}</button></div></div>
+              <div className={styles.editorHeader}><button className={styles.backButton} onClick={dashboard} disabled={busy}><ArrowLeft size={16} /><span>Your apps</span></button><div className={styles.editorTitle}><h1>{activeApp.name}</h1><span className={styles.statusPill} data-working={isBuilding}>{isBuilding ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={8} fill="currentColor" />} {appStatus(activeApp)}</span></div><div className={styles.editorHeaderActions}><button className={styles.iconButton} aria-label="Refresh app" onClick={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} disabled={busy || appLoading}><RefreshCw size={16} className={appLoading ? styles.spinner : undefined} /></button><button className={styles.primaryButton} onClick={() => void publish()} disabled={busy || uncertainWrite || Boolean(reviewRequired) || appLoading || isBuilding || activeApp.status?.status !== "completed" || activeApp.deployState !== "idle"}>{action === "publish" ? <Loader2 size={16} className={styles.spinner} /> : <Rocket size={15} />}{action === "publish" ? "Requesting…" : activeApp.deployState === "demo" ? "Demo published" : activeApp.deployState === "published" ? "Published" : activeApp.deployIssue ? "Check publication" : awaitingPublish ? "Publishing…" : demo ? "Publish demo" : "Publish"}</button></div></div>
               {activeAttention && <ErrorNotice message={activeApp.attention || "This app has an unconfirmed submission. It needs review before another build or publication can start."} onRefresh={() => void openApp(activeApp)} />}
               {pollError && <ErrorNotice message={pollError} onRefresh={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} />}
-              {(activeApp.deployState === "demo" || activeApp.deployState === "queued" || activeApp.deployState === "published") && <div className={styles.publishNotice}><Check size={16} /><span>{activeApp.deployState === "demo" ? "Demo publishing complete. This is a local preview, not a public website." : activeApp.deployState === "published" ? "Your app is published." : "Publishing was requested. Refresh to check its status."}</span>{publishedUrl && <a href={publishedUrl} target="_blank" rel="noreferrer">{demo ? "Open demo" : "Open app"}<ArrowUpRight size={14} /></a>}</div>}
+              {activeApp.deployIssue && <ErrorNotice message={activeApp.deployIssue} onRefresh={()=>void openApp(activeApp)}/>}
+              {(activeApp.deployState === "demo" || awaitingPublish || activeApp.deployState === "published") && <div className={styles.publishNotice}><Check size={16} /><span>{activeApp.deployState === "demo" ? "Demo publishing complete. This is a local preview, not a public website." : activeApp.deployState === "published" ? "Your app is published." : "Publishing was requested. Refresh to check its status."}</span>{publishedUrl && <a href={publishedUrl} target="_blank" rel="noreferrer">{demo ? "Open demo" : "Open app"}<ArrowUpRight size={14} /></a>}</div>}
               <div className={styles.editorGrid}><section className={styles.conversation}>
-                <div className={styles.conversationHeading}><MessageSquare size={16} /><h2>Build conversation</h2><span>{demo ? "SIMULATED" : "OVERSKILL"}</span></div>
+                <div className={styles.conversationHeading}><MessageSquare size={16} /><h2>Build conversation</h2><span>{demo ? "SIMULATED" : brand.assistant}</span></div>
                 <div className={styles.messages} aria-busy={isBuilding || action === "generate"}>
-                  {activeApp.messages.length ? activeApp.messages.map(message => <Message key={message.id} message={message} busy={isBuilding} />) : <div className={styles.userMessage}><span>YOU</span><p>{activeApp.prompt}</p></div>}
+                  {activeApp.messages.length ? activeApp.messages.map(message => <Message assistant={brand.assistant} key={message.id} message={message} busy={isBuilding} />) : <div className={styles.userMessage}><span>YOU</span><p>{activeApp.prompt}</p></div>}
                   {isBuilding && <div className={styles.buildProgress} role="status"><Loader2 size={16} className={styles.spinner} /><span>{activeApp.status?.message || "Your app is taking shape…"}</span></div>}
                 </div>
-                <form className={styles.editComposer} onSubmit={generate}><label htmlFor="edit-prompt">What would you like to change?</label><textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)} placeholder="Add a contact form and make the header green…" maxLength={12000} rows={3} disabled={busy || isBuilding || appLoading} /><div><span>{demo ? "Simulated edit" : "Uses workspace credits"}</span><button aria-label="Send app changes" type="submit" disabled={!editPrompt.trim() || busy || isBuilding || appLoading || !canGenerate}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button></div></form>
+                <form className={styles.editComposer} onSubmit={generate}><label htmlFor="edit-prompt">What would you like to change?</label><textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)} placeholder="Add a contact form and make the header green…" maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} /><div><span>{demo ? "Simulated edit" : "Uses workspace credits"}</span><button aria-label="Send app changes" type="submit" disabled={!editPrompt.trim() || busy || activeApp.deployState === "queued" || isBuilding || appLoading || !canGenerate}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button></div></form>
                 {!canGenerate && !creditLoading && <div className={styles.inlineNote}>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest app state before sending another request. <button onClick={() => void openApp(activeApp)} disabled={busy}>Refresh app</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               </section><div className={styles.preview}><PreviewPanel url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /></div></div>
             </div> : <div className={styles.dashboard}>
               {firstApp && funding === "ready" && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. You can build without buying another pack."}</span></div>}
               <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>
-              <form className={styles.newComposer} onSubmit={generate}><label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label><textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={12000} disabled={busy} /><div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span><button className={styles.primaryButton} type="submit" disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button></div></form>
+              <form className={styles.newComposer} onSubmit={generate}><label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label><textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} /><div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span><button className={styles.primaryButton} type="submit" disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button></div></form>
               {!canGenerate && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest workspace state before sending another request. <button onClick={() => void load()} disabled={busy}>Refresh workspace</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</>}</div>}
               <div className={styles.ideas}>{ideas.map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>
               <div className={styles.sectionHeading}><div><h2>Your apps <span>{workspace.apps.length}</span></h2><p>Come back to an idea and keep going.</p></div><button className={styles.iconButton} aria-label="Refresh saved apps" onClick={() => void load()} disabled={busy}><RefreshCw size={16} /></button></div>
               {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span className={styles.statusPill}>{appStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>Build your first app above. It will be saved here so you can return, edit and publish.</p></div>}
-              <footer className={styles.workspaceFooter}><span>BUILD SOFTWARE WITH WORDS.</span><a href="/guide">Make this builder your own <ArrowUpRight size={13} /></a></footer>
+              <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
           </section>
         </div>
@@ -500,9 +503,9 @@ function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () =>
   return <div className={styles.error} role="alert"><CircleAlert size={17} /><span>{message}</span><button onClick={onRefresh}><RefreshCw size={13} />Refresh state</button></div>;
 }
 
-function Message({ message, busy }: { message: ChatMessage; busy: boolean }) {
+function Message({ message, busy, assistant }: { assistant: string; message: ChatMessage; busy: boolean }) {
   const user = message.role === "user";
-  return <article className={user ? styles.userMessage : styles.assistantMessage}><span>{user ? "YOU" : "OVERSKILL"}</span>{message.content && <p>{message.content}</p>}{message.flow?.map((block, index) => block.type === "message" ? block.content !== message.content && <p key={index}>{block.content}</p> : <div key={index} className={styles.tools}>{block.tools?.map((tool, toolIndex) => <span key={toolIndex}>{["completed", "complete"].includes(tool.status || "") ? <Check size={12} /> : tool.status === "running" && busy ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={10} />}{tool.name?.replaceAll("_", " ") || "Build step"}</span>)}</div>)}</article>;
+  return <article className={user ? styles.userMessage : styles.assistantMessage}><span>{user ? "YOU" : assistant}</span>{message.content && <p>{message.content}</p>}{message.flow?.map((block, index) => block.type === "message" ? block.content !== message.content && <p key={index}>{block.content}</p> : <div key={index} className={styles.tools}>{block.tools?.map((tool, toolIndex) => <span key={toolIndex}>{["completed", "complete"].includes(tool.status || "") ? <Check size={12} /> : tool.status === "running" && busy ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={10} />}{tool.name?.replaceAll("_", " ") || "Build step"}</span>)}</div>)}</article>;
 }
 
 function OnboardingProgress({ step, demo }: { step: number; demo: boolean }) {

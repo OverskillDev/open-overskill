@@ -19,7 +19,7 @@ export interface PilotSession {
   mode: "demo" | "live";
   tokenHash: string;
   creatorKey?: string;
-  creatorBinding?: { id: number; keyId: number; externalId: string; teamId: number };
+  creatorBinding?: { id: number; keyId: number; externalId: string; teamId: number; expiresAt?: string | null };
   provisioned?: Record<string, unknown>;
   provisioning?: boolean;
   apps: Set<string>;
@@ -146,8 +146,28 @@ export function verifyOperatorToken(token: unknown) {
   if (!timingSafeEqual(expected, supplied)) throw new PilotError(401, "invalid_operator_token", "Invalid operator token.");
 }
 
+// The API supplies an absolute deadline, independent of the browser session.
+// Never guess a fresh term from the time a credential was saved or recovered.
+export function creatorCredentialExpiry(provisioned: unknown, now = Date.now()): { expiresAt: string | null; expired: boolean } {
+  const expiresAt = (provisioned as { api_key?: { expires_at?: unknown } } | null)?.api_key?.expires_at;
+  if (expiresAt == null) return { expiresAt: null, expired: false };
+  const match = typeof expiresAt === "string" && /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(expiresAt);
+  if (!match || typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) ||
+      new Date(Date.UTC(+match[1], +match[2] - 1, +match[3])).toISOString().slice(0, 10) !== expiresAt.slice(0, 10)) {
+    throw new PilotError(502, "invalid_creator_response", "The creator key expiration is invalid. Verify the credential before continuing.");
+  }
+  return { expiresAt, expired: Date.parse(expiresAt) <= now };
+}
+
+export function requireCurrentCreatorCredential(provisioned: unknown, now = Date.now()): void {
+  if (creatorCredentialExpiry(provisioned, now).expired) {
+    throw new PilotError(409, "creator_key_expired", "Workspace access has expired. Contact support to renew access to this workspace. Recovering a lost key cannot extend its term.");
+  }
+}
+
 export function requireCreator(session: PilotSession) {
   if (!session.provisioned || !session.creatorKey) throw new PilotError(409, "creator_required", session.creatorBinding ? "Recover the lost creator key explicitly before building." : "Provision a creator in this session before building.");
+  if (session.mode === "live") requireCurrentCreatorCredential(session.provisioned);
 }
 
 export function requireExternalCreatorId(env: Record<string, string | undefined> = process.env): string {

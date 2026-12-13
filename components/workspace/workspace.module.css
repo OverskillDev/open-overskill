@@ -428,3 +428,9 @@
   .shell *, .shell *::before, .shell *::after { animation: none !important; transition: none !important; }
   .productSketch { transform: none; }
 }
+.logo { min-width:0; }
+.logo > span:last-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.monogram { font-size:13px; letter-spacing:-.4px; padding:8px; border-radius:9px; color:#152126; background:var(--accent); }
+.headerActions { flex-shrink:0; font-size:12px; }
+.signInStory { min-width:0; overflow-wrap:anywhere; }
+.guideLink { display:inline-flex; }

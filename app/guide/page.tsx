@@ -84,8 +84,7 @@ export default function GuidePage() {
             </div>
           </div>
           <p>
-            Change the public brand settings and rebuild. The shared name
-            appears in the headers, footer and page titles. Managed-service
+            Use <Link href="/admin">Admin</Link> to preview and save your workspace brand, support address and limits. The <Link href="/white-label">operator guide</Link> covers plans and access. Rebuild after changing static starter pages. Managed-service
             attribution stays separate. Branding does not change partner
             identity, customer ownership or the workspace that pays for a build.
           </p>

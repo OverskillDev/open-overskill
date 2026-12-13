@@ -2,7 +2,7 @@
 
 The accompanying MIT license covers the original Open Overskill interface, server adapter, examples and documentation included in this source export. Third-party dependencies retain their own licenses. The export includes dependency manifests and a lockfile; it does not vendor `node_modules`, compiled dependency binaries, fonts, photos or other third-party media. This notice does not relicense upstream software or the managed Overskill service.
 
-The versions below were checked against the included lockfile and installed package license files on October 1, 2026. Retain the applicable upstream copyright, license and notice files when redistributing dependencies in browser bundles, containers, executables or other built artifacts. Recheck notices after dependency updates; this source-package summary is not a complete notice bundle for every platform-specific build.
+The versions below were checked against the included lockfile and installed package license files on December 13, 2026. Retain the applicable upstream copyright, license and notice files when redistributing dependencies in browser bundles, containers, executables or other built artifacts. Recheck notices after dependency updates; this source-package summary is not a complete notice bundle for every platform-specific build.
 
 ## Lucide icons and Feather attribution
 
@@ -58,7 +58,8 @@ Sources: installed `node_modules/lucide-react/LICENSE`, [Lucide license](https:/
 
 | Package and locked version | License | Installed notice / upstream source |
 | --- | --- | --- |
-| `next` 15.5.26 | MIT | `node_modules/next/license.md`; [Next.js license](https://github.com/vercel/next.js/blob/canary/license.md) |
+| `playwright` and `playwright-core` 1.66.0 | Apache-2.0 | Test dependencies only. See each package’s `LICENSE` and `NOTICE`. |
+| `next` 15.5.29 | MIT | `node_modules/next/license.md`; [Next.js license](https://github.com/vercel/next.js/blob/canary/license.md) |
 | `react` and `react-dom` 19.2.8 | MIT | Each package's `LICENSE`; [React license](https://github.com/facebook/react/blob/main/LICENSE) |
 | `openid-client` 6.8.8 | MIT | `node_modules/openid-client/LICENSE.md`; [openid-client license](https://github.com/panva/openid-client/blob/main/LICENSE.md) |
 | `tailwindcss` and `@tailwindcss/postcss` 4.3.3 | MIT | Each package's `LICENSE`; [Tailwind CSS license](https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE) |

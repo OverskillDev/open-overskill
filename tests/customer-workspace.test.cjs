@@ -8,7 +8,7 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'open-overskill-workspace-'));
 fs.symlinkSync(path.join(root, 'node_modules'), path.join(out, 'node_modules'), 'dir');
-for (const name of ['customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config']) {
+for (const name of ['operator', 'white-label', 'customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config']) {
   const source = fs.readFileSync(path.join(root, 'lib', `${name}.ts`), 'utf8');
   fs.writeFileSync(path.join(out, `${name}.js`), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText);
 }
@@ -171,7 +171,30 @@ test('publication requires the returned attempt, production environment and depl
   response.deployment.status = 'deployed'; response.deployment.environment = 'preview';
   assert.equal((await workspace.readWorkspaceApp(user, original.id)).deployState, 'queued');
   response.deployment.environment = 'production';
-  assert.equal((await workspace.readWorkspaceApp(user, original.id)).deployState, 'published');
+  for (const status of ['failed','stalled','superseded','unconfirmed']) {
+    response.deployment.status=status;
+    const app=await workspace.readWorkspaceApp(user,original.id);
+    assert.match(app.deployIssue,new RegExp(status)); assert.equal(app.publishedUrl,null);
+  }
+  response.deployment.status='deployed';
+  const final=await workspace.readWorkspaceApp(user, original.id);
+  assert.equal(final.deployState,'published'); assert.equal(final.deployIssue,undefined);
+  response.deployment.status='superseded';
+  const withdrawn=await workspace.readWorkspaceApp(user, original.id);
+  assert.equal(withdrawn.publishedUrl,null); assert.match(withdrawn.deployIssue,/superseded/);
+});
+
+test('a lost publication response never borrows a prior production receipt', async () => {
+  const { db, user, req } = live();
+  const original = readyApp(db, user, { deploymentId: 34, publishedUrl: 'https://old.example.invalid', deployIssue: 'Old issue' });
+  provider.getDeploymentStatus = async () => ({ ok: true, status: 200, json: { app_id: original.appId, capabilities: { deployment_tracking: 'request-v1' } } });
+  provider.deployTracked = async () => { throw new Error('response lost'); };
+  await assert.rejects(workspace.deployWorkspaceApp(req, user, original.id), /response lost/);
+  const held=db.getApp(user.id, original.id);
+  assert.equal(held.deployState,'queued'); assert.equal(held.deploymentId,undefined);
+  assert.equal(held.publishedUrl,null); assert.equal(held.deployIssue,undefined);
+  const retry=await workspace.deployWorkspaceApp(req,user,original.id);
+  assert.match(retry.attention,/unconfirmed/);
 });
 
 test('publication refuses legacy backends before dispatch and requires a tracked receipt', async () => {
@@ -376,4 +399,124 @@ test('catalog latency cannot bypass a same-receipt availability hold', async () 
   provider.getCreatorPackPurchase = async () => ({ ok: true, status: 200, json: { purchase: receipt } });
   finish(await capability());
   assert.equal((await next).id, first.id); assert.equal(calls, 1);
+});
+
+const operator = require(path.join(out, 'operator.js'));
+const sample = {name:"June Studio", assistant:"June", welcome:"What would you like to build?", mark:"JS", support:"help@example.com", color:"sky", instructions:"Prefer clean forms.", appLimit:1, dailyLimit:2};
+function admin(req, user, body) {
+  return operator.operatorRequest(new Request(origin+'/api/operator', {
+    method:body?'POST':'GET', headers:{origin,cookie:req.headers.get('cookie'), 'x-open-overskill-customer':user.id, 'content-type':'application/json'},
+    body:body?JSON.stringify(body):undefined,
+  }));
+}
+test("admin is an exact identity, excludes credentials and rejects stale and unauthorized changes", async () => {
+  const a=await demo("alice"), b=await demo("bob");
+  const change={revision:0,action:"settings",settings:sample};
+  await assert.rejects(admin(b.req,b.user,change),e=>e.code==="operator_required");
+  await assert.rejects(admin(a.req,b.user,change),e=>e.code==="customer_session_changed");
+  await assert.rejects(admin(a.req,a.user,{...change,settings:{...sample,appLimit:-1}}),e=>e.code==="invalid_limit");
+  await assert.rejects(admin(a.req,a.user,{...change,settings:{...sample,color:"__proto__"}}),e=>e.code==="invalid_brand");
+  await assert.rejects(admin(a.req,a.user,{...change,settings:{...sample,apiKey:"forbidden"}}),e=>e.code==="invalid_settings");
+  const saved=await admin(a.req,a.user,change);
+  assert.equal(saved.revision,1); assert.equal(saved.members.length,2);
+  assert.doesNotMatch(JSON.stringify(saved),/demo-only-|externalCreatorId|example.invalid|issuer|subject|prompt|sessionToken/i);
+  assert.equal(saved.settings.name,sample.name);
+  await assert.rejects(admin(a.req,a.user,change),e=>e.code==="stale_settings");
+  await assert.rejects(admin(a.req,a.user,{revision:1,action:"access",target:a.user.id,paused:true}),e=>e.code==="invalid_member");
+  assert.equal(operator.currentSettings().name,sample.name);
+});
+test("pause respects in-flight work, protects saved apps, and limits count edits without blocking reads",async()=>{
+  const a=await demo("alice"), b=await demo("bob");
+  await admin(a.req,a.user,{revision:0,action:"settings",settings:sample});
+  const generate=(appId)=>workspace.generateWorkspaceApp(b.req,b.user,{prompt:'app',appId});
+  const first=await generate();
+  const toggle=(revision,paused)=>admin(a.req,a.user,{revision,action:"access",target:b.user.id,paused});
+  await toggle(1,true);
+  await complete(b.user,first.id);
+  await assert.rejects(generate(first.id),e=>e.code==="creator_paused");
+  await assert.rejects(workspace.deployWorkspaceApp(b.req,b.user,first.id),e=>e.code==="creator_paused");
+  assert.equal(workspace.workspaceHome(b.user).apps.length,1);
+  assert.equal(workspace.workspaceHome(a.user).apps.length,0);
+  await toggle(2,false);
+  await assert.rejects(generate(),e=>e.code==="workspace_app_limit");
+  await generate(first.id); await complete(b.user,first.id);
+  await assert.rejects(generate(first.id),e=>e.code==="daily_limit");
+  assert.equal((await workspace.deployWorkspaceApp(b.req,b.user,first.id)).deployState,"demo");
+  const report=await admin(a.req,a.user);
+  assert.equal(report.members.find(m=>m.id===b.user.id).builds,2);
+  assert.equal(report.history.length,3);
+});
+test("live admin requires issuer, subject, verification, pinned team and current approval",async t=>{
+  const {user,req}=live(); const prev={...process.env}; t.after(()=>{process.env=prev;});
+  process.env.OPEN_OVERSKILL_OIDC_ISSUER=user.issuer;
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT=user.subject;
+  process.env.OPEN_OVERSKILL_PARENT_TEAM_ID='89';
+  for(const patch of [{issuer:'https://other.invalid'},{subject:'other'},{emailVerified:false}]) assert.equal(operator.isOperator({...user,...patch}),false);
+  const active={version:1,team_id:89,status:'active',provisioning_enabled:true,entitled:true,plan:"ultra"};
+  const respond=patch=>{provider.whiteLabelAccess=async()=>({ok:true,json:{...active,...patch}});};
+  for(const patch of [{version:2},{team_id:21},{plan:"starter"},{entitled:false},{provisioning_enabled:false}]) {
+    respond(patch); await assert.rejects(admin(req,user),e=>e.code==="operator_access_unknown");
+  }
+  respond({plan:null,status:"contact_sales",entitled:false,upgrade_url:"https://attacker.invalid/"});
+  const limited=await admin(req,user);
+  assert.equal(limited.upgradeUrl,undefined); assert.equal(limited.members,undefined);
+  respond({plan:'enterprise',status:"approval_required",provisioning_enabled:false});
+  await assert.rejects(admin(req,user,{revision:0,action:"settings",settings:sample}),e=>e.code==="operator_inactive");
+  await assert.rejects(operator.checkCreatorWrite(req,user),e=>e.code==="operator_inactive");
+  respond({}); await admin(req,user,{revision:0,action:"settings",settings:sample});
+  let sent;
+  provider.generate=async(_,payload)=>{sent=payload;return {ok:false,status:402,json:{}}};
+  await assert.rejects(workspace.generateWorkspaceApp(req,user,{prompt:'hello'}),e=>e.code==='build_rejected');
+  assert.equal(sent.attribution.display_name,sample.name); assert.equal(sent.attribution.show_attribution,true);
+  assert.ok(sent.partnerContext.includes(sample.instructions));
+  assert.equal((await admin(req,user)).members[0].builds,0);
+  process.env.OPEN_OVERSKILL_PARENT_TEAM_ID='90';
+  assert.throws(()=>persistence.getCustomerStore(),e=>e.code==="operator_installation_changed");
+});
+test("checkout verifies the viewed quote, sends canonical amounts, and suppresses mismatched receipts",async()=>{
+  const {user,req}=live(); const receipt=packFixture(); let calls=0;
+  provider.createCreatorPackPurchase=async(_session,_id,_key,price,credits)=>{
+    calls++; assert.equal(price,1000); assert.equal(credits,1000);
+    return {ok:true,status:200,json:{purchase:{...receipt,price_cents:9999}}};
+  };
+  await assert.rejects(purchases.createWorkspacePurchase(req,user,{packId:'starter',priceCents:500,credits:1000}),e=>e.code==='quote_changed');
+  assert.equal(calls,0);
+  const result=await purchases.createWorkspacePurchase(req,user,{packId:'starter',priceCents:1000,credits:1000});
+  assert.equal(result.checkoutUrl,null); assert.equal(result.checkoutState,'unknown'); assert.equal(calls,1);
+});
+test("lost response requires exact verified lookup and explicit rotation with no duplicate workspace",async t=>{
+  const {db,user,req}=live(); const prev={...process.env}; t.after(()=>{process.env=prev;});
+  process.env.OPEN_OVERSKILL_OIDC_ISSUER=user.issuer;
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT=user.subject;
+  process.env.OPEN_OVERSKILL_PARENT_TEAM_ID='89';
+  provider.whiteLabelAccess=async()=>({ok:true,json:{version:1,team_id:89,status:'active',provisioning_enabled:true,entitled:true,plan:'enterprise'}});
+  const creator=db.upsertIdentity({issuer:user.issuer,subject:"two",email:"two@example.invalid",emailVerified:true,name:"Customer"});
+  const customerReq=request("open_overskill_customer="+db.createSession(creator.id,Date.now()+60000));
+  let creations=0, rotations=0;
+  provider.provisionCreator=async()=>{creations++;return {ok:false,status:502,json:{}}};
+  await assert.rejects(workspace.provisionWorkspace(customerReq,creator),e=>e.code==="workspace_setup_failed");
+  await assert.rejects(workspace.provisionWorkspace(customerReq,creator),e=>e.code==="provisioning_pending");
+  const expires=new Date(Date.now()+86400000).toISOString();
+  const receipt={team:{id:30},creator:{id:40,external_creator_id:creator.externalCreatorId},replayed:true,
+    api_key:{id:50,scope:"read_write",key:null,recovery_required:true,expires_at:expires}};
+  const change=action=>({action,target:creator.id,revision:0});
+  provider.lookupCreator=async(id,email)=>{
+    assert.equal(id,creator.externalCreatorId); assert.equal(email,creator.email);
+    return {ok:true,json:receipt};
+  };
+  await assert.rejects(admin(customerReq,creator,change("lookup")),e=>e.code==="operator_required");
+  await assert.rejects(admin(req,user,change("recover")),e=>e.code==="binding_required");
+  const found=await admin(req,user,change("lookup"));
+  assert.equal(found.members.find(m=>m.id===creator.id).recovery,"recover");
+  assert.equal(db.getCreator(creator.id).key,undefined);
+  provider.recoverCreatorKey=async(session)=>{
+    rotations++; assert.equal(session.creatorBinding.keyId,50); assert.equal(session.creatorBinding.teamId,30);
+    return {ok:true,json:{...receipt,replayed:false,api_key:{...receipt.api_key,key:"fixture-only-rotated",id:51,recovery_required:false}}};
+  };
+  const updated=await admin(req,user,change("recover"));
+  assert.doesNotMatch(JSON.stringify(updated),/fixture-only-rotated|two@example.invalid/);
+  assert.equal(db.getCreator(creator.id).key,"fixture-only-rotated");
+  assert.equal(workspace.workspaceHome(creator).credential.expiresAt,expires);
+  await assert.rejects(admin(req,user,change("recover")),e=>e.code==="recovery_unavailable");
+  assert.equal(rotations,1);assert.equal(creations,1);
 });

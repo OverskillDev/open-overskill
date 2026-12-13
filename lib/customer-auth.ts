@@ -106,7 +106,7 @@ export async function beginCustomerLogin(req: Request): Promise<Response> {
   const state = oidc.randomState(); const verifier = oidc.randomPKCECodeVerifier(); const nonce = oidc.randomNonce();
   const browserToken = randomBytes(32).toString("base64url");
   const url = oidc.buildAuthorizationUrl(config, { redirect_uri: `${origin.origin}/api/customer/callback`, scope: "openid profile email", response_type: "code", code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256", state, nonce });
-  getCustomerStore().saveOidcAttempt({ state, verifier, nonce, issuer: settings.issuerValue, browserHash: hashCustomerToken(browserToken), expiresAt: Date.now() + OIDC_TTL_MS });
+  getCustomerStore().saveOidcAttempt({ admin: new URL(req.url).searchParams.get("return") === "admin", state, verifier, nonce, issuer: settings.issuerValue, browserHash: hashCustomerToken(browserToken), expiresAt: Date.now() + OIDC_TTL_MS });
   const response = new Response(null, { status: 302, headers: { Location: url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   response.headers.set("Set-Cookie", setCookie(CUSTOMER_OIDC_COOKIE, browserToken, OIDC_TTL_MS / 1000));
   return response;
@@ -127,7 +127,7 @@ export async function finishCustomerLogin(req: Request): Promise<Response> {
   const claims = tokens.claims();
   if (!claims || claims.iss !== settings.issuerValue || typeof claims.sub !== "string" || !claims.sub || typeof claims.email !== "string" || claims.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email) || claims.email_verified !== true) throw new PilotError(403, "verified_identity_required", "A verified email from your identity provider is required before creating a workspace.");
   const user = getCustomerStore().upsertIdentity({ issuer: claims.iss, subject: claims.sub, email: claims.email, emailVerified: true, name: typeof claims.name === "string" && claims.name.trim() ? claims.name.trim().slice(0, 120) : "Builder" });
-  const response = new Response(null, { status: 303, headers: { Location: `${origin.origin}/workspace`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  const response = new Response(null, { status: 303, headers: { Location: `${origin.origin}/${attempt.admin ? "admin" : "workspace"}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   response.headers.append("Set-Cookie", setCookie(CUSTOMER_OIDC_COOKIE, "", 0));
   return authenticate(req, user, response);
 }
