@@ -10,6 +10,10 @@ This repository contains the MIT-licensed original interface, examples and serve
 
 See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The hosted program requires approval. Do not purchase Ultra solely for this preview.
 
+### Set up with a coding agent
+
+[Copy the setup prompt](SETUP_WITH_AN_AGENT.md) to configure a local brand, test access with two browser profiles and verify a saved example app. The agent needs a terminal and a browser. No paid account is required for the demo.
+
 ## Run the customer demo
 
 Use **Node 22.23 or newer** and a writable, persistent local directory:

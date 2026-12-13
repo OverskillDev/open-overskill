@@ -19,7 +19,7 @@ The downloadable starter and local demo are available now. Hosted white label is
 
 ## 1. Try the full local demo first
 
-Use Node 22.23 or newer with SQLite support. Run these commands from a clean clone.
+For a guided setup, [give a coding agent this prompt](SETUP_WITH_AN_AGENT.md). To set up manually, use Node 22.23 or newer with SQLite support. Run these commands from a clean clone.
 
 ```sh
 npm ci
