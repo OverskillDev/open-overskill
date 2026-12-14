@@ -79,3 +79,8 @@
 .checks { font-size:13px; margin:14px 0 20px 16px; list-style:disc; }
 .checks li { margin:6px 0; }
 .checks li::marker { color:var(--accent-strong); }
+
+.example { background:var(--muted); padding:18px; border-radius:14px; margin-bottom:26px; }
+.example h2 { margin:6px 0; }
+.example p { font-size:14px; margin:8px 0 14px; }
+.example .inline { display:inline; text-decoration:underline; }

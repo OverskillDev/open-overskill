@@ -1,5 +1,7 @@
 # White label operator handbook
 
+[Start with a guided example](EXAMPLES.md) to try a baking school, client portal or coaching calendar as an operator and a separate creator.
+
 Use Open Overskill to run one branded builder with individual creator workspaces. You host the interface, manage customer access and provide first-line support. Overskill runs generation, app hosting and credit accounting. Creators pay for their own builds through existing packs.
 
 ## Availability

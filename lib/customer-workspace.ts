@@ -4,6 +4,7 @@ import { getCustomerStore, type CustomerRecord, type CustomerApp } from "./custo
 import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
 import { checkCreatorWrite, isOperator } from "./operator";
 import { builderConfig } from "./builder-config";
+import { demoResponse, exampleBuild, examplePreview } from "./example-preview";
 import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
 import { deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator, renewalSupported, renewExpiredKey } from "./overskill";
@@ -209,7 +210,7 @@ export async function readWorkspaceApp(user: CustomerRecord, id: string) {
     const status = demoStatus(app);
     app = { ...app, status, messages: [
       { id: 1, role: "user", content: app.prompt, status: "completed", thinking_status: null, flow: [], created_at: app.updatedAt, updated_at: app.updatedAt },
-      { id: 2, role: "assistant", content: status.status === "completed" ? "Your sample preview is ready. This demonstration uses a fixed template. No AI generation or credits were used." : "Preparing a sample preview to demonstrate the build experience.", status: status.status, thinking_status: null, flow: [], created_at: app.updatedAt, updated_at: app.updatedAt },
+      { id: 2, role: "assistant", content: status.status === "completed" ? demoResponse(app) : "Preparing a sample preview to demonstrate the build experience.", status: status.status, thinking_status: null, flow: [], created_at: app.updatedAt, updated_at: app.updatedAt },
     ] };
     if (!db.compareAndSwapApp(user.id, original, app)) app = ownedApp(user, id);
   } else if (app.jobId && app.appId) {
@@ -278,7 +279,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     deployState: "idle", createdAt: existing?.createdAt || time, updatedAt: time, simulated: user.mode === "demo", submissionState: "pending", operationToken: lock };
   db.saveApp(user.id, app);
   if (user.mode === "demo") {
-    app = { ...app, appId: existing?.appId || `demo-${localId}`, jobId: `demo-${randomUUID()}`, submissionState: "confirmed", operationToken: undefined };
+    app = { ...app, ...exampleBuild(existing, prompt), appId: existing?.appId || `demo-${localId}`, jobId: `demo-${randomUUID()}`, submissionState: "confirmed", operationToken: undefined };
     app.status = { job_id: app.jobId, app_id: app.appId, status: "queued", progress: 0, message: "Starting sample preview", app: null, started_at: time, completed_at: null };
     db.saveApp(user.id, app); db.releaseOperation(user.id, "app-write", lock);
     return publicWorkspaceApp(app);
@@ -357,6 +358,8 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
 export function demoPreview(user: CustomerRecord, id: string) {
   const app = ownedApp(user, id);
   if (user.mode !== "demo" || app.status?.status !== "completed") throw new PilotError(404, "preview_unavailable", "Demo preview unavailable.");
+  const example = examplePreview(app);
+  if (example) return example;
   const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(app.name)}</title><style>*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui;background:#faf9f6;color:#232928}.wrap{max-width:840px;margin:auto;padding:48px 24px}small{letter-spacing:.12em;text-transform:uppercase;color:#557466}h1{font-size:clamp(30px,6vw,48px);line-height:1.15;max-width:20ch}p{max-width:64ch}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:36px 0}.card{padding:24px;background:white;border:1px solid #e3e7e1;border-radius:16px}.notice{border-top:1px solid #d4dcd5;padding-top:24px;color:#64726a;font-size:13px}</style><main class="wrap"><small>${escape(user.name)} / sample app</small><h1>${escape(app.name)}</h1><p>${escape(app.prompt)}</p><div class="cards"><section class="card"><h2>Your idea</h2><p>A starting point for a useful customer experience.</p></section><section class="card"><h2>Your brand</h2><p>Customize the example builder for your audience.</p></section><section class="card"><h2>Your workspace</h2><p>Return to this saved example and try an edit.</p></section></div><p class="notice">Simulated preview using a fixed example template. No AI generation, credit charge or public deployment occurred.</p></main></html>`;
 }

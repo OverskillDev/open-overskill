@@ -6,6 +6,7 @@ import {
   CircleAlert, Code2, Coins, Folder, Globe2, LayoutGrid, Loader2, LogOut,
   MessageSquare, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
+import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
 import type { Brand } from "@/lib/white-label";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -366,13 +367,22 @@ export function Workspace({brand}: {brand: Brand}) {
 
   function dashboard() { selectionRef.current += 1; setActiveApp(null); setView("apps"); setEditPrompt(""); setError(""); setPollError(""); setAppLoading(false); }
   const demo = workspace?.mode === "demo";
+  const demoIdeas = examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
+    .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name));
+  const suggestion = demo && activeApp?.simulated
+    ? examples.find(item => item.title === activeApp.name && item.prompt === activeApp.prompt)
+    : undefined;
   const funding: WorkspaceFundingState = creditLoading ? "checking" : creditError || (!demo && account?.balance.status === "simulated") ? "unknown" : workspaceFundingState(account);
   const canGenerate = Boolean(workspace?.provisioned && !uncertainWrite && !reviewRequired && funding === "ready");
   const firstApp = Boolean(workspace && workspace.apps.length === 0);
   const showCredits = view === "credits" || (firstApp && !activeApp && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
   const busy = Boolean(action);
   const customerName = workspace?.user.name?.split(" ")[0] || "there";
-  const previewUrl = activeApp?.status?.app?.preview_url;
+  const basePreview = activeApp?.status?.app?.preview_url;
+  // A simulated edit changes the saved HTML at the same owner-only endpoint.
+  const previewUrl = demo && basePreview?.startsWith("/api/workspace/") && activeApp?.status?.status === "completed"
+    ? basePreview + "?revision=" + encodeURIComponent(activeApp.updatedAt)
+    : basePreview;
   const publishedUrl = safePreviewUrl(activeApp?.publishedUrl);
   const purchaseReadUnavailable = purchase?.readAvailable === false;
   const checkoutUrl = purchase?.checkoutState === "open" && !purchase.creditsGranted && !purchaseReadUnavailable ? safeCheckoutUrl(purchase.checkoutUrl) : null;
@@ -502,6 +512,11 @@ export function Workspace({brand}: {brand: Brand}) {
                   {activeApp.messages.length ? activeApp.messages.map(message => <Message assistant={brand.assistant} key={message.id} message={message} busy={isBuilding} />) : <div className={styles.userMessage}><span>YOU</span><p>{activeApp.prompt}</p></div>}
                   {isBuilding && <div className={styles.buildProgress} role="status"><Loader2 size={16} className={styles.spinner} /><span>{activeApp.status?.message || "Your app is taking shape…"}</span></div>}
                 </div>
+                {suggestion && <button className={styles.demoEdit} type="button" aria-label="Try example edit"
+                  disabled={!!editPrompt || busy || isBuilding || appLoading} onClick={()=>{
+                    setEditPrompt(suggestion.edit);
+                    document.getElementById("edit-prompt")?.focus();
+                  }}><Sparkles size={14}/> Try example edit · {suggestion.edit}</button>}
                 <form className={styles.editComposer} onSubmit={generate}><label htmlFor="edit-prompt">What would you like to change?</label><textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)} placeholder="Add a contact form and make the header green…" maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} /><div><span>{demo ? "Simulated edit" : "Uses workspace credits"}</span><button aria-label="Send app changes" type="submit" disabled={!editPrompt.trim() || busy || activeApp.deployState === "queued" || isBuilding || appLoading || !canGenerate}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button></div></form>
                 {!canGenerate && !creditLoading && <div className={styles.inlineNote}>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest app state before sending another request. <button onClick={() => void openApp(activeApp)} disabled={busy}>Refresh app</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               </section><div className={styles.preview}><PreviewPanel url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /></div></div>
@@ -510,7 +525,7 @@ export function Workspace({brand}: {brand: Brand}) {
               <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>
               <form className={styles.newComposer} onSubmit={generate}><label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label><textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} /><div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span><button className={styles.primaryButton} type="submit" disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button></div></form>
               {!canGenerate && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest workspace state before sending another request. <button onClick={() => void load()} disabled={busy}>Refresh workspace</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</>}</div>}
-              <div className={styles.ideas}>{ideas.map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>
+              <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>
               <div className={styles.sectionHeading}><div><h2>Your apps <span>{workspace.apps.length}</span></h2><p>Come back to an idea and keep going.</p></div><button className={styles.iconButton} aria-label="Refresh saved apps" onClick={() => void load()} disabled={busy}><RefreshCw size={16} /></button></div>
               {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span className={styles.statusPill}>{appStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>Build your first app above. It will be saved here so you can return, edit and publish.</p></div>}
               <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>

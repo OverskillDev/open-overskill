@@ -6,6 +6,10 @@ An example AI app builder powered by the Overskill partner API. Customize the in
 
 This repository contains the MIT-licensed original interface, examples and server adapter. The customer workspace MVP runs locally; the hosted paid experience is still in preparation. Overskill's generation pipelines remain a managed service.
 
+## Try three branded builders
+
+[Follow the two-person walkthrough](EXAMPLES.md). Turn a course into a member portal, collect feedback on a brand launch or design a coaching schedule. Try a sample edit, change the builder’s name and then run the full demo as the operator and a separate creator. The public showcase has no sign-in or payment endpoints.
+
 ## White label preview
 
 See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The hosted program requires approval. Do not purchase Ultra solely for this preview.
@@ -38,7 +42,7 @@ In `/workspace`:
 4. Return to **Your apps**, sign out, and sign in again to reopen the saved app.
 5. Sign in as Bob to explore a separate customer workspace.
 
-Demo app metadata and account bindings persist in SQLite across sign-out and server restart. The preview uses a fixed template; no LLM creates its contents. Generation, credits, and publication are simulated. The demo exposes no credit-pack offers or prices, creates no purchases, makes no provider calls, and does not publish a public website. Demo customers are available only on loopback.
+Demo app metadata and account bindings persist in SQLite across sign-out and server restart. The preview uses curated examples or a generic template; no LLM creates its contents. Generation, credits, and publication are simulated. The demo exposes no credit-pack offers or prices, creates no purchases, makes no provider calls, and does not publish a public website. Demo customers are available only on loopback.
 
 ## What's included
 
@@ -48,7 +52,7 @@ Demo app metadata and account bindings persist in SQLite across sign-out and ser
 | `/builder` | Original local operator sandbox for inspecting the single-creator API flow |
 | `/examples/minimal` | Small component-composition example |
 | `/guide` | Operator/API setup, customer onboarding, original components and adapter |
-| `/` | Project overview |
+| `/` | Interactive overview with course, client and coaching examples |
 
 The customer flow has persistent app ownership and server-held credentials. The older operator sandbox keeps credentials and app ownership in process memory; its sessions disappear on restart. Do not use its operator token as customer authentication.
 

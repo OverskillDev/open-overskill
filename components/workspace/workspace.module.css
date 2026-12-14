@@ -434,3 +434,7 @@
 .headerActions { flex-shrink:0; font-size:12px; }
 .signInStory { min-width:0; overflow-wrap:anywhere; }
 .guideLink { display:inline-flex; }
+
+.demoEdit { display:flex; align-items:center; gap:8px; color:var(--accent-strong); border:1px solid var(--border); border-radius:10px; text-align:left; font-size:13px; padding:10px 12px; margin:8px 14px 0; }
+.demoEdit svg { flex:none; }
+.demoEdit:hover:not(:disabled) { background:var(--muted); }
