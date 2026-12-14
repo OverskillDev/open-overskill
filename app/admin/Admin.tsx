@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ArrowUp, ShieldCheck, ArrowLeft } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { findExample } from "@/lib/showcase";
 import { palettes, type Dashboard, type Settings } from "@/lib/white-label";
 import s from "./operator.module.css";
 
@@ -23,7 +24,8 @@ async function request(path: string, id?: string, data?: object) {
   return body;
 }
 
-export function Admin() {
+export function Admin({exampleId}: {exampleId?: string}) {
+  const example = findExample(exampleId);
   const [identity, setIdentity] = useState<Identity>();
   const [report, setReport] = useState<Dashboard>();
   const [draft, setDraft] = useState<Settings>();
@@ -81,6 +83,16 @@ export function Admin() {
         <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing access." : "")}</div>
         {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{ e.preventDefault(); void refresh({action:"settings", settings:draft}); }}>
           <fieldset disabled={busy} className={s.card}>
+            {example && report.plan === "demo" && <section className={s.example}>
+              <div className={s.kicker}>Local walkthrough · {example.audience}</div>
+              <h2>{example.title}</h2>
+              <p>Load the sample brand into this form, then review and save. Your limits and help address stay the same.</p>
+              <button type="button" className={s.secondary} onClick={()=>{
+                const {name,mark,welcome,color,assistant,instructions} = example;
+                edit({name,mark,welcome,color,assistant,instructions});
+              }}>Load {example.name}</button>
+              {report.settings.name === example.name && !dirty && <p>Open <a className={s.inline} href="/workspace">/workspace</a> in a private window. Continue as Bob and choose <strong>{example.title}</strong>. Try the edit, publish the demo and sign back in.</p>}
+            </section>}
             <h2>Brand & experience</h2>
             <details className={s.presets}><summary>Start with a template</summary>
               <small>Choose a starting point for the headline, assistant, color and design instructions. Review the preview before saving.</small>

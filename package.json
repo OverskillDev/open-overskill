@@ -15,7 +15,8 @@
     "test:builder": "node --test tests/builder-client-controller.test.cjs",
     "test:credits": "node --test tests/credit-account.test.cjs",
     "test:customers": "node --test tests/customer-identity.test.cjs tests/customer-workspace.test.cjs",
-    "test:e2e": "node --test tests/white-label.e2e.mjs"
+    "test:e2e": "node --test tests/white-label.e2e.mjs tests/showcase.e2e.mjs",
+    "build:showcase": "node scripts/build-showcase.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

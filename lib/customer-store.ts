@@ -21,6 +21,7 @@ export interface CustomerApp {
   status: StatusResponse | null; messages: ChatMessage[]; publishedUrl: string | null;
   deployState: "idle" | "queued" | "demo" | "published";
   createdAt: string; updatedAt: string; simulated: boolean;
+  demoExample?: { id: string; edited: boolean };
   submissionState?: "confirmed" | "unknown" | "pending"; operationToken?: string;
   deployIssue?: string; deploymentRequestedAt?: string; deploymentId?: number;
 }

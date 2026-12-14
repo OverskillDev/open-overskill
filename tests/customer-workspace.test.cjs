@@ -8,7 +8,7 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'open-overskill-workspace-'));
 fs.symlinkSync(path.join(root, 'node_modules'), path.join(out, 'node_modules'), 'dir');
-for (const name of ['operator', 'white-label', 'customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config']) {
+for (const name of ['operator', 'white-label', 'customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config', 'showcase', 'example-preview']) {
   const source = fs.readFileSync(path.join(root, 'lib', `${name}.ts`), 'utf8');
   fs.writeFileSync(path.join(out, `${name}.js`), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText);
 }
@@ -17,6 +17,7 @@ const provider = require(path.join(out, 'overskill.js'));
 const auth = require(path.join(out, 'customer-auth.js'));
 const persistence = require(path.join(out, 'customer-store.js'));
 const workspace = require(path.join(out, 'customer-workspace.js'));
+const { examples } = require(path.join(out, 'showcase.js'));
 const { PilotError } = require(path.join(out, 'pilot-security.js'));
 const purchases = require(path.join(out, 'customer-purchases.js'));
 const origin = 'http://127.0.0.1:3577';
@@ -100,6 +101,57 @@ test('two customer journeys persist independently and deny cross-customer read/e
   const reopened = new persistence.CustomerStore(process.env.OPEN_OVERSKILL_DATA_DIR, 'demo');
   assert.equal(reopened.listApps(returned.user.id)[0].prompt, 'Add project milestones');
   assert.equal(reopened.listApps(bob.user.id).length, 0); reopened.close();
+});
+
+test('example apps preserve their template and suggested edit inside the creator workspace', async () => {
+  const bob = await demo('bob');
+  const alice = await demo('alice');
+  const sections = { academy: 'Sourdough 101', agency: 'Client approvals', coaching: 'Choose a time' };
+  for (const example of examples) {
+    const app = await workspace.generateWorkspaceApp(bob.req, bob.user, { prompt: example.prompt });
+    assert.equal(app.name, example.title);
+    assert.throws(() => workspace.demoPreview(bob.user, app.id), e => e.code === 'preview_unavailable');
+    const initial = await complete(bob.user, app.id);
+    assert.ok(initial.messages[1].content.includes(example.edit));
+    const preview = workspace.demoPreview(bob.user, app.id);
+    assert.ok(preview.includes(sections[example.id]));
+    assert.ok(!preview.includes(example.editTitle));
+    assert.doesNotMatch(preview, /<script|<form|https?:|\son\w+=/i);
+    assert.throws(() => workspace.demoPreview(alice.user, app.id), e => e.code === 'app_not_found');
+    await workspace.generateWorkspaceApp(bob.req, bob.user, { prompt: example.edit, appId: app.id });
+    const changed = await complete(bob.user, app.id);
+    assert.ok(changed.messages[1].content.includes(example.editTitle));
+    await workspace.deployWorkspaceApp(bob.req, bob.user, app.id);
+    const edited = workspace.demoPreview(bob.user, app.id);
+    assert.ok(edited.includes(example.editTitle));
+    assert.ok(edited.includes(sections[example.id]));
+    assert.match(edited, /type="checkbox"/);
+    const reopened = new persistence.CustomerStore(process.env.OPEN_OVERSKILL_DATA_DIR, 'demo');
+    try {
+      assert.deepEqual(reopened.getApp(bob.user.id, app.id).demoExample, { id: example.id, edited: true });
+      assert.equal(reopened.getApp(alice.user.id, app.id), undefined);
+    } finally { reopened.close(); }
+    // A subsequent unrelated prompt cannot replace the selected sample or erase its edit.
+    const another = examples.find(item => item.id !== example.id);
+    await workspace.generateWorkspaceApp(bob.req, bob.user, { prompt: another.prompt, appId: app.id });
+    const unsupported = await complete(bob.user, app.id);
+    assert.match(unsupported.messages[1].content, /cannot generate further changes/);
+    assert.equal(workspace.demoPreview(bob.user, app.id), edited);
+  }
+});
+
+test('a sample prompt only selects a template at creation in demo mode', async () => {
+  const { req, user } = await demo('bob');
+  const example = examples[0];
+  await assert.rejects(() => workspace.generateWorkspaceApp(req, user, { prompt: 'Custom', demoExample: { id: example.id } }), e => e.code === 'invalid_input');
+  const app = await workspace.generateWorkspaceApp(req, user, { prompt: example.prompt + ' More text' });
+  await complete(user, app.id);
+  await workspace.generateWorkspaceApp(req, user, { appId: app.id, prompt: example.prompt });
+  await complete(user, app.id);
+  assert.match(workspace.demoPreview(user, app.id), /fixed example template/);
+  const liveWorkspace = live();
+  const liveApp = readyApp(liveWorkspace.db, liveWorkspace.user, { prompt: example.prompt, demoExample: { id: example.id } });
+  assert.throws(() => workspace.demoPreview(liveWorkspace.user, liveApp.id), e => e.code === 'preview_unavailable');
 });
 
 test('a forged payer is rejected and the local demo has no checkout or real balance changes', async () => {

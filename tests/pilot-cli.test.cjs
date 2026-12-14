@@ -302,7 +302,9 @@ test('customer doctor validates existing storage metadata without creating, open
   const dataDirectory = env.OPEN_OVERSKILL_DATA_DIR;
   fs.symlinkSync(dataDirectory, path.join(directory, 'linked-data'));
   const publicDirectory = path.join(directory, 'public-data');
-  fs.mkdirSync(publicDirectory, { mode: 0o755 });
+  fs.mkdirSync(publicDirectory);
+  // Exercise intentionally unsafe metadata even under a restrictive umask.
+  fs.chmodSync(publicDirectory, 0o755);
   for (const value of [path.join(directory, 'absent-data'), 'relative-data', path.join(directory, 'linked-data'), publicDirectory]) {
     const result = run('doctor', directory, { ...env, OPEN_OVERSKILL_DATA_DIR: value }, ['--customer']);
     assert.equal(result.status, 1);
@@ -314,6 +316,7 @@ test('customer doctor validates existing storage metadata without creating, open
   assert.equal(fs.statSync(publicDirectory).mode & 0o777, 0o755);
   const database = path.join(dataDirectory, 'customers-live.sqlite');
   fs.writeFileSync(database, 'not a database: doctor must not open this', { mode: 0o640 });
+  fs.chmodSync(database, 0o640);
   const before = fs.statSync(database);
   const unsafeFile = run('doctor', directory, env, ['--customer']);
   assert.equal(unsafeFile.status, 1);
