@@ -1,13 +1,13 @@
 // Server-only persistence for a single Node instance on private persistent disk.
 // There is intentionally no local credit balance or financial ledger here.
 import { DatabaseSync } from "node:sqlite";
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Settings, Member } from "./white-label";
 import { PilotError } from "./pilot-security";
 import type { ChatMessage, StatusResponse } from "./types";
-import { parseCustomerEncryptionKey } from "./customer-configuration";
+import { decryptCustomerRecord, parseCustomerEncryptionKey } from "./customer-configuration";
 
 export interface CustomerRecord {
   id: string; issuer: string; subject: string; externalCreatorId: string;
@@ -193,13 +193,6 @@ export class CustomerStore {
     const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
     return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), encrypted.toString("base64")].join(".");
   }
-  private decrypt<T>(value: string, aad: string): T {
-    const [version, iv, tag, encrypted] = value.split(".");
-    if (version !== "v1" || !iv || !tag || !encrypted) throw new Error("Invalid encrypted customer record.");
-    const cipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(iv, "base64"));
-    cipher.setAAD(Buffer.from(aad)); cipher.setAuthTag(Buffer.from(tag, "base64"));
-    return JSON.parse(Buffer.concat([cipher.update(Buffer.from(encrypted, "base64")), cipher.final()]).toString("utf8")) as T;
-  }
   private customer(row: Row | undefined): CustomerRecord | undefined {
     if (!row) return;
     return { id: String(row.id), issuer: String(row.issuer), subject: String(row.subject), externalCreatorId: String(row.external_creator_id), email: row.email ? String(row.email) : undefined, emailVerified: row.email_verified === 1, name: String(row.name), mode: row.mode as CustomerRecord["mode"], createdAt: String(row.created_at) };
@@ -251,12 +244,12 @@ export class CustomerStore {
     const stateHash = hashCustomerToken(state);
     // One SQL statement consumes it before any token exchange, across processes.
     const row = this.db.prepare("DELETE FROM oidc_attempts WHERE state_hash=? AND browser_hash=? AND expires_at>? RETURNING encrypted").get(stateHash, hashCustomerToken(browserToken), now);
-    return row ? this.decrypt<OidcAttempt>(String(row.encrypted), `oidc:${stateHash}`) : undefined;
+    return row ? decryptCustomerRecord<OidcAttempt>(this.key, String(row.encrypted), `oidc:${stateHash}`) : undefined;
   }
   getCreator(userId: string): CustomerCreator {
     const row = this.db.prepare("SELECT * FROM customer_creators WHERE user_id=?").get(userId);
     if (!row) return { state: "unprovisioned", updatedAt: isoNow() };
-    const data = row.encrypted ? this.decrypt<Omit<CustomerCreator, "state" | "updatedAt">>(String(row.encrypted), `creator:${userId}`) : {};
+    const data = row.encrypted ? decryptCustomerRecord<Omit<CustomerCreator, "state" | "updatedAt">>(this.key, String(row.encrypted), `creator:${userId}`) : {};
     return { ...data, state: row.state as CreatorState, updatedAt: String(row.updated_at) };
   }
   claimProvisioning(userId: string): boolean {

@@ -2,13 +2,19 @@
 
 An example AI app builder powered by the Overskill partner API. Customize the interface for your agency, integrate it into an existing product, or use it as the starting point for your own branded builder.
 
-**Build software with words.**
+[**Try the interactive demos at openoverskill.com**](https://openoverskill.com/) · [Run your own copy](#run-the-customer-demo) · [Operator handbook](WHITE_LABEL.md)
 
-This repository contains the MIT-licensed original interface, examples and server adapter. The customer workspace MVP runs locally; the hosted paid experience is still in preparation. Overskill's generation pipelines remain a managed service.
+The starter interface, examples, admin console and server adapter are open source under MIT. The full demo runs locally. Overskill manages live generation. Hosted white label requires separate approval.
 
 ## Try three branded builders
 
-[Follow the two-person walkthrough](EXAMPLES.md). Turn a course into a member portal, collect feedback on a brand launch or design a coaching schedule. Try a sample edit, change the builder’s name and then run the full demo as the operator and a separate creator. The public showcase has no sign-in or payment endpoints.
+| Open an example | Try it in your browser |
+| --- | --- |
+| [Baking school](https://openoverskill.com/?example=academy#examples) | Complete a lesson, then add a weekly bake tracker. |
+| [Design agency](https://openoverskill.com/?example=agency#examples) | Approve sample artwork and add a delivery checklist. |
+| [Coaching practice](https://openoverskill.com/?example=coaching#examples) | Pick a time and prepare for the session. |
+
+Select the pencil to try your own name. Shared links contain only the original example. The public demos use sample data and require no account or payment. [Follow the two-person walkthrough](EXAMPLES.md) to configure a brand, manage access and reopen a saved app on your own installation.
 
 ## White label preview
 

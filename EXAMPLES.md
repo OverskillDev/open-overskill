@@ -4,6 +4,8 @@ Try a branded builder from both sides. Alice runs the installation. Bob builds a
 
 ## Pick a use case
 
+Start at [openoverskill.com](https://openoverskill.com/#examples) to preview all three examples without installing anything. To save a brand and try the operator and creator workflows, run the local demo below.
+
 | Builder | What a creator makes | What to try in the app | Suggested edit |
 | --- | --- | --- | --- |
 | [Crumb Studio](http://127.0.0.1:3577/?example=academy#examples) for course creators | The Bread Club member portal | Mark a Sourdough 101 lesson complete and open the Thursday bake-along | Add a weekly bake tracker |

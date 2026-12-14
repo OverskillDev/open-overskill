@@ -38,6 +38,7 @@ export function loadCustomerRules(env, pilotRules = loadPilotRules(env)) {
   vm.runInNewContext(compiled, {
     module, exports: module.exports, process: { env }, URL, Buffer,
     require(name) {
+      if (name === "node:crypto") return createRequire(import.meta.url)(name);
       if (name !== "./pilot-security") throw new Error("Unexpected customer configuration dependency");
       return pilotRules;
     },
