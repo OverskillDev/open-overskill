@@ -1,5 +1,6 @@
 // Pure customer configuration checks shared by runtime code and read-only doctor.
 // No discovery, database, filesystem, credential creation or provider calls.
+import { createDecipheriv } from "node:crypto";
 import { isLoopback, PilotError } from "./pilot-security";
 
 type CustomerEnvironment = Record<string, string | undefined>;
@@ -31,4 +32,13 @@ export function parseCustomerEncryptionKey(configured: string): Buffer {
   const key = Buffer.from(configured, "base64");
   if (key.length !== 32 || key.toString("base64") !== configured) throw new Error("OPEN_OVERSKILL_ENCRYPTION_KEY must be exactly 32 random bytes encoded as base64.");
   return key;
+}
+
+// The offline restore check must authenticate records without opening a writable store.
+export function decryptCustomerRecord<T>(key: Buffer, value: string, aad: string): T {
+  const [version, iv, tag, encrypted] = value.split(".");
+  if (version !== "v1" || !iv || !tag || !encrypted) throw new Error("Invalid encrypted customer record.");
+  const cipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
+  cipher.setAAD(Buffer.from(aad)); cipher.setAuthTag(Buffer.from(tag, "base64"));
+  return JSON.parse(Buffer.concat([cipher.update(Buffer.from(encrypted, "base64")), cipher.final()]).toString("utf8")) as T;
 }

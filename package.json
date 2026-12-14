@@ -11,6 +11,7 @@
     "test:security": "node --test tests/pilot-security.test.cjs tests/creator-credential.test.cjs",
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "check:restore": "node scripts/check-restore.mjs",
     "test:cli": "node --test tests/pilot-cli.test.cjs",
     "test:builder": "node --test tests/builder-client-controller.test.cjs",
     "test:credits": "node --test tests/credit-account.test.cjs",

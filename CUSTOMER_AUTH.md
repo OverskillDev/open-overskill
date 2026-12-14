@@ -129,6 +129,20 @@ Provisioning and mutation locks persist across restart. An ambiguous provider ou
 
 This reference does not include shared multi-instance database support, automated key rotation, account deletion/export operations, or provider-specific account-linking and recovery UX. Configure perimeter rate limits and monitoring before a public pilot. Moving to several instances requires a shared transactional store and retaining the same identity, locking, encryption and ownership invariants.
 
+### Offline restore check
+
+1. Keep the restored instance stopped and isolated. Use the SQLite backup API or another SQLite-aware tool to produce a consistent, standalone snapshot. Restore it into a new private directory. Never copy a running database file alone or discard a WAL to make the check pass. Verify the backup source and timestamp separately. A stale snapshot can still pass.
+2. Use the service account as the owner of the directory (0700) and its files (0600). Use the real absolute path, with no symlinks or hard-linked files. For live storage restore `customers-live.sqlite` and inject the original `OPEN_OVERSKILL_ENCRYPTION_KEY` from separate secret storage into the checker’s environment. Never pass secrets as arguments. Run from a trusted checkout after `npm ci` with the development dependencies available.
+
+```sh
+npm run check:restore -- --live /absolute/private/restore
+```
+
+For a local drill use `--demo` with `customers-demo.sqlite` and its original private `demo-encryption-key` file. An explicitly supplied encryption environment variable takes precedence in either mode. The command never reads dotenv files, generates keys, starts the service or contacts a provider. It opens the database as immutable and rejects adjacent SQLite journals and sidecars.
+
+3. Require exit code 0 and `verified: true`. This checks database integrity, foreign keys, mode and decryption of saved creator records. At least one ready creator is required to prove the key. If verification fails, keep the service isolated and confirm the snapshot and its corresponding key with support.
+4. Review the reported counts before allowing traffic. Write locks, unsettled work and open purchases can overlap. Reconcile against upstream receipts without resending requests. Older backups may revive sessions, renewal grants or stale permissions. Reconcile suspensions and revoke stale access before allowing fresh sign-in. Verify login and reads for an operator and a separate creator on the intended installation. A successful check alone cannot establish production readiness.
+
 ## Verification
 
 Run:
