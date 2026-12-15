@@ -77,6 +77,7 @@ You can ask about hosting before you have an Admin account. Open `/white-label` 
 
 | Admin state | What to do |
 | --- | --- |
+| Check this workspace’s billing | Choose **Review billing**. Select the original workspace and check the subscription and pending payments. If the plan ended, confirm current terms with Sales and use the same workspace. Never reuse a first-purchase link. Once Billing confirms the plan, return to **Admin → Check activation**. Clients can then refresh their access. |
 | Choose an eligible operator plan | Check the workspace and any existing subscription. Review the eligibility request in Admin and confirm terms with Sales before upgrading. |
 | Activation pending | The plan qualifies. Review the activation request in Admin, confirm the approved creator capacity with Sales and check again after approval. Avoid a second purchase. |
 | Builder, Creators and Activity tabs visible | Administration is enabled. Test the separate setup, pack, generation and publication capabilities before inviting customers. |

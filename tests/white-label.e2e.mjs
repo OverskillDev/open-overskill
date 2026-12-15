@@ -983,7 +983,18 @@ async function verifyOperatorOffer(owner,state) {
   assert.doesNotMatch(await owner.locator("main").innerText(),/999|workspace 45|Draft for sales/i);
   state.offer={upgrade_url:"https://www.overskill.com/account/billing"};
   await owner.reload();
-  await owner.getByRole("link",{name:"Review billing"}).waitFor();
+  const billing=owner.getByRole("link",{name:"Review billing"});
+  await billing.waitFor();
+  await owner.getByRole("heading",{name:"Check this workspace’s billing"}).waitFor();
+  const help=owner.locator("summary").filter({hasText:"unsure about your plan"});
+  await help.waitFor();
+  assert.equal(await owner.getByRole("link",{name:"Open email draft"}).count(),0);
+  assert.match(await owner.locator("main").innerText(),/pending payments.*Don’t pay twice.*same workspace.*Check activation/);
+  assert.ok((await billing.boundingBox()).y < (await help.boundingBox()).y);
+  await snapshot(owner,"operator-review-billing-mobile");
+  await help.focus();
+  await help.press("Enter");
+  await verifySalesDraft(owner,false);
   assert.equal(await review.count(),0);
   state.offer={upgrade_url:ultra};
   state.operatorPlan="enterprise";
@@ -1016,7 +1027,7 @@ async function verifyBuilderCheckoutHold(page,owner,state,open) {
   // receipt pending and verify that both the browser and API stop offering it.
   state.status="contact_sales";
   await owner.goto(new URL("/admin",owner.url()).href);
-  await owner.getByText("Choose an eligible operator plan").waitFor();
+  await owner.getByRole("heading",{name:"Check this workspace’s billing"}).waitFor();
   await button(page,"Refresh limits").click();
   await page.getByRole("heading",{name:"This builder is read-only"}).waitFor();
   await page.getByRole("heading",{name:"Checkout on hold"}).waitFor();
@@ -4768,7 +4779,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
     await owner.getByRole("link",{name:"Explore the console"}).click();
     if(fixture) {
       await owner.getByText("Sign in securely").click();
-      await owner.getByText("Choose an eligible operator plan").waitFor();
+      await owner.getByRole("heading",{name:"Check this workspace’s billing"}).waitFor();
       if(hosted) await assertSession(owner,origin);
       assert.equal(await owner.getByText("Review billing").getAttribute("href"),"https://www.overskill.com/account/billing");
       if(!campaign && !operationReceipts) await verifyOperatorOffer(owner,state);
