@@ -246,3 +246,12 @@
 @media (prefers-reduced-motion:no-preference) {
  .guideLink,.editDemo {transition:color var(--duration-quick) ease-out}
 }
+
+.save .agentLink {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; width:100%;
+  min-height:44px; font-size:14px; font-weight:570; color:var(--green);
+}
+@media (prefers-reduced-motion:no-preference) and (hover:hover) {
+  .agentLink svg {transition:transform var(--duration-quick) var(--ease-smooth-out)}
+  .agentLink:hover svg {transform:translateX(3px)}
+}

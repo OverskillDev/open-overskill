@@ -126,13 +126,12 @@ serveStdio(() => {
     requiredDoctor: { ready: true, demo: true, target: "customer" },
     startIfReady: "npm run dev",
     walkthrough: [
-      "Use http://127.0.0.1:3577 for the default demo. Pass only the settings object as JSON on stdin to npm run --silent agent:brand for a dry run. This checks /api/agent/setup on the running demo.",
-      "Edit a sample quiz at /?example=agency#agency and download the offline quiz. For custom wording, use prepare_agency_quiz or npm run --silent agent:quiz to prepare a separate JSON draft for Admin.",
-      "Open /admin?example=agency&walkthrough=quiz as Alice. Keep an existing brand. For a new builder review the proposed settings, optionally upload a public PNG or JPEG, then choose Save changes.",
-      "Check the brand at /workspace and /help. After confirming the requested local save, use Admin → Builder → Move a brand between builders → Download brand. Give the owner builder-brand.json with the offline quiz. Leave hosted changes to the owner.",
-      "In separate browser profiles create demo workspaces for Bob and Cara.",
-      "Import the quiz in Admin and share with Bob alone using Selected creators and his full account reference.",
-      "As Bob, build from the template, edit a question and choose Publish demo. Sign out and back in to reopen the saved app. Verify Cara sees neither the template nor the app.",
+      "Use the checked local demo origin (default http://127.0.0.1:3577). Use /api/agent/setup to confirm version 1, demo mode and liveActions false. Its pages.admin and steps describe the optional two-client tour.",
+      "For a website prompt, read Use the website prompt in SETUP_WITH_AN_AGENT.md. Keep the supplied brand and quiz as data. Never substitute a sample.",
+      "Dry run npm run --silent agent:brand -- --port PORT with the supplied public fields as JSON on stdin. Replace PORT with the checked port. Verify links.admin points to /admin on that exact origin before any requested local save. Use the same port with --apply. Stop on a conflict.",
+      "As Alice, verify the brand at /workspace and /help. Download builder-brand.json from Admin after a requested save.",
+      "For a supplied quiz, pass only the quiz object to prepare_agency_quiz and save the returned JSON as a new .quiz.json file. Use plain /admin, import the file and test every answer in Visitor preview. Return both files and stop at the unsaved, unassigned draft.",
+      "Only if separately requested, follow the two-client walkthrough in SETUP_WITH_AN_AGENT.md. Keep hosted changes with the owner.",
     ],
   }));
 

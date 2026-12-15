@@ -17,16 +17,43 @@ const library = [appointmentQuiz, funnelQuiz];
 const setupGuide = sourceUrl + "/blob/main/EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client";
 export const initialBrand = "Forma Studio";
 
-export function AgencyExample({mode, brand, setBrand, client, setClient, onReset}: {
+// The preview, downloads and agent prompt must always use the same client copy.
+export function useAgencyQuiz(client:number) {
+  const [presets, setPresets] = useState<Record<number,number>>({});
+  const preset = presets[client] ?? 0;
+  const [copies, setCopies] = useState<Record<string,{headline:string;cta:string}>>({});
+  const key = client+"-"+preset;
+  const base = library[preset];
+  const template = {...base, ...(preset === 0 && client === 1 ? {
+    headline: "Which training session should you try?",
+    question: "What brings you to the gym?",
+    choices: [
+      {label:"I’m just exploring",result:"Take a short tour. We’ll show you the space and talk through your goals."},
+      {label:"I want a workout plan",result:"Try a one-on-one session. Bring your goals and we’ll plan your first week."},
+      {label:"I’m already a client",result:"Book a check-in to review your progress and adjust your plan."},
+    ],
+  } : {}), ...copies[key]};
+  let issue = "";
+  try { validateQuizContent(template); }
+  catch (e) { issue = e instanceof QuizValidationError ? e.message : "Check the quiz wording."; }
+
+  function edit(field:"headline"|"cta", value:string) {
+    setCopies({...copies, [key]:{headline:template.headline, cta:template.cta, [field]:value}});
+  }
+  function select(next:number) { setPresets({...presets, [client]:next}); }
+  function reset() { setCopies({}); setPresets({}); }
+  return {key, template, preset, issue, edit, select, reset};
+}
+
+export function AgencyExample({mode, brand, setBrand, client, setClient, onReset, quiz}: {
+  quiz:ReturnType<typeof useAgencyQuiz>;
   mode:"demo"|"agency"|"website"; brand:string; setBrand:(value:string)=>void; client:number; setClient:(index:number)=>void;
   onReset:()=>void;
 }) {
   const local = mode === "demo";
   const installed = mode !== "website";
   const [lastClient, setLastClient] = useState(client);
-  const [presets, setPresets] = useState<Record<number,number>>({});
-  const preset = presets[client] ?? 0;
-  const [copies, setCopies] = useState<Record<string,{headline:string;cta:string}>>({});
+  const {key, template, preset, issue} = quiz;
   const [choice, setChoice] = useState<number>();
   const [showDestination, setShowDestination] = useState(false);
   const [sampleTime, setSampleTime] = useState<string>();
@@ -39,17 +66,6 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
   const result = useRef<HTMLHeadingElement>(null);
   const start = useRef<HTMLHeadingElement>(null);
   const account = sampleClients[client];
-  const key = client+"-"+preset;
-  const base = library[preset];
-  const template = {...base, ...(preset === 0 && client === 1 ? {
-    headline: "Which training session should you try?",
-    question: "What brings you to the gym?",
-    choices: [
-      {label:"I’m just exploring",result:"Take a short tour. We’ll show you the space and talk through your goals."},
-      {label:"I want a workout plan",result:"Try a one-on-one session. Bring your goals and we’ll plan your first week."},
-      {label:"I’m already a client",result:"Book a check-in to review your progress and adjust your plan."},
-    ],
-  } : {}), ...copies[key]};
   const audience = preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
   const example = preset === 1
     ? "The team could ask AI, “Build a quiz that gives us a checklist to fix our funnel.”"
@@ -57,10 +73,6 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
       ? "The gym could ask AI, “Make a quiz that helps new members pick their first workout.”"
       : "The studio could ask AI, “Make a quiz that helps visitors choose a design consultation.”";
   const display = brand.trim() || initialBrand;
-  let issue = "";
-  try { validateQuizContent(template); }
-  catch (e) { issue = e instanceof QuizValidationError ? e.message : "Check the quiz wording."; }
-
   function jump(target: HTMLDivElement | null) {
     target?.focus({preventScroll:true});
     target?.scrollIntoView({block:"start"});
@@ -73,7 +85,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
     setSampleTime(undefined);
   }
   function update(field: "headline" | "cta", value: string) {
-    setCopies({...copies, [key]:{headline:template.headline, cta:template.cta, [field]:value}});
+    quiz.edit(field,value);
     setNotice(""); setDataNotice(""); hideSample();
   }
   function download() {
@@ -156,7 +168,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
         <details id="quiz-editor" className={s.editor} ref={editor}>
           <summary><SlidersHorizontal size={15} aria-hidden/>Edit this client’s quiz<ChevronDown size={16} aria-hidden/></summary>
           <div className={s.field}><label htmlFor="agency-template">Starting template</label><span className={s.select}>
-            <select id="agency-template" value={preset} onChange={e=>{setPresets({...presets,[client]:Number(e.currentTarget.value)});restart();}}>
+            <select id="agency-template" value={preset} onChange={e=>{quiz.select(Number(e.currentTarget.value));restart();}}>
               {library.map((item,i)=><option key={item.title} value={i}>{item.title}</option>)}
             </select><ChevronDown aria-hidden size={16}/>
           </span></div>
@@ -173,7 +185,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
               Try quiz <ArrowDown size={16} aria-hidden/>
             </button>
             <button type="button" aria-label="Reset agency demo" onClick={()=>{
-              onReset(); setCopies({}); setPresets({}); restart();
+              onReset(); quiz.reset(); restart();
             }}><RotateCcw size={14} aria-hidden/>Reset</button>
           </div>
           <p className={s.hint}>{installed
@@ -255,6 +267,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
                 "Open the downloaded file to try the quiz. You can also import this file in the free starter. Reloading clears your edits here.");
             } catch { setNotice("Use a sample name without links or email. Check your download settings."); }
           }}><ArrowDownToLine size={16} aria-hidden/>Download offline quiz</button>
+          {!installed && <a className={s.agentLink} href="#agent">Set up this quiz with an agent <ArrowRight size={15} aria-hidden/></a>}
         </div>
         <div role="status" className={s.notice}>{notice}</div>
       </div>

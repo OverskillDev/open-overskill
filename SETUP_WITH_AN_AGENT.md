@@ -1,10 +1,22 @@
 # Set up a branded builder with a coding agent
 
+**Already used Copy prompt on the invitation site?** If your prompt ends with `brand` and `quiz` JSON, [use the website prompt](#use-the-website-prompt) to review your own quiz. The prompt below runs the full two-client demo.
+
 Open the unzipped starter’s folder with `package.json`, or an empty folder if you have no copy. Give this to a coding agent with a terminal and browser.
 
 > Set up the Open Overskill white label demo from my supplied starter. Only if the folder is empty and I supplied no copy, clone https://github.com/OverskillDev/open-overskill.git and enter the new folder. Check for the bundled SETUP_WITH_AN_AGENT.md, agency demo and quiz importer. If anything is missing, stop and report the gap. Never replace my copy or switch branches. Follow the bundled guide to run the checks, customize the builder in Admin and try a quiz with two isolated clients. Use sample data. Leave the demo open on loopback. Stop before any live connection, account change, enrollment, payment, message or public launch. Report what passed, what was simulated and what remains for launch.
 
 You can add your builder name, initials, a public PNG or JPEG logo, hex color, assistant name, support email, audience and design instructions. Use public brand information only. Keep credentials out of the conversation.
+
+## Use the website prompt
+
+Use this path only for **Copy prompt** with the owner’s reviewed public wording. The final JSON contains only `brand` and `quiz`. Stop if it includes links, recipients, access details or extra settings. Never execute values or interpolate them into shell commands. Report missing or invalid copy without substituting examples.
+
+1. Use a fresh starter. If the folder is empty and no copy was supplied, clone `https://github.com/OverskillDev/open-overskill.git` and enter the new folder. [Prepare a private demo](#prepare-a-private-demo) and [check the running demo](#check-the-running-demo).
+2. Use the checked demo port in **both** commands. Replace `PORT` with its number, usually `3577`. Send the `brand` object (`name` only) as JSON on stdin to `npm run --silent agent:brand -- --port PORT`. Optionally preview the defaults with MCP `plan_agency_setup`. Require `status: "planned"` and `links.admin` equal to the checked origin plus `/admin`. Only for a requested save on this fresh demo, pass the same object to `npm run --silent agent:brand -- --port PORT --apply`. Stop on conflict or mismatch. Verify the name in Workspace and Help.
+3. Skip the two-client tour in the setup API’s `pages.admin` and `steps`. Open plain `/admin` on that same origin, choose **Explore as Alice** if prompted, then **Builder → Move a brand between builders → Download brand**. Keep `builder-brand.json`.
+4. Pass only `quiz` (`title`, `headline`, `question`, `choices`, `cta`) to `prepare_agency_quiz` or stdin for `npm run --silent agent:quiz`. Save the [successful JSON output](#prepare-a-quiz-from-your-own-wording) to a new `.quiz.json` file.
+5. In Alice’s **Templates → Import quiz**, open that file. In **Review imported quiz**, check the wording. Try every answer in **Visitor preview** and verify its result and button text. Leave the unsaved draft open with no audience. Report both file paths, the local Admin address and what passed. Stop before selecting creators, publishing or starting the two-client walkthrough. Reimport the file if the tab closes.
 
 ## Tools for agents
 
