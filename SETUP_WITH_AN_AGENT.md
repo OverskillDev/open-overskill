@@ -41,6 +41,12 @@ printf '%s' "$brand" | npm run --silent agent:brand -- --apply
 
 For a different local port, append `-- --port 3578` to the preview or `--port 3578` after `--apply`. A successful save reports `saved`. A matching saved brand reports `unchanged`. If the installation has other saved changes, `preserve` means leave it intact and review Admin. On `error`, inspect the form before retrying. Both of these last outcomes return a nonzero exit code. The tool never accepts a remote URL. Reopen the returned workspace and Help links. Confirm the name, support link, color and attribution before proceeding to the quiz.
 
+### Give the owner a reusable brand
+
+After confirming the brand in the local demo, open **Admin → Builder → Move a brand between builders → Download brand** as Alice. Keep the resulting `builder-brand.json` with the offline quiz. Give the owner the file locations and list the appearance fields you verified. Use only public text. Keep the original artwork separate.
+
+The owner can [preview that brand in another builder](WHITE_LABEL.md#move-a-brand-between-builders). The file leaves the destination logo, support mailbox, design instructions, limits, client data and access unchanged. Never copy the demo database, configuration or credentials into an installation. Stop before any hosted change.
+
 ### Optional MCP server
 
 A client with local stdio support can start the installed server with `npm run --silent mcp` from the starter folder. Alternatively, replace the example absolute path in the following client configuration. No key, remote connection, shell plugin or paid subscription is needed.

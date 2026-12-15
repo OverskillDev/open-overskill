@@ -146,10 +146,26 @@
   .shell *, .shell *:active { transition:none !important; transform:none !important; }
 }
 
-.shell .presets { padding:6px 0 14px; }
-.shell .presets summary { font-size:13px; color:var(--accent-strong); }
-.presets .buttons { gap:7px; margin-top:12px; }
-.presets .secondary { font-size:12px; padding:9px 10px; }
+.shell .presets, .shell .transfer { padding:6px 0 14px; }
+.shell .presets summary, .shell .transfer summary { font-size:13px; color:var(--accent-strong); }
+.shell .transfer + .presets { padding-top:13px; }
+.presets .buttons, .transfer .buttons { gap:7px; margin-top:12px; }
+.presets .secondary, .transfer .secondary { font-size:12px; padding:9px 10px; }
+.shell .transfer button { min-height:42px; gap:6px; font-size:13px; }
+.transfer :focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
+.shell .transfer [role="alert"] { color:var(--danger); }
+.brandReview { margin-top:16px; padding:16px; background:var(--background); border:1px solid var(--border); border-radius:12px; }
+.brandReview h3 { margin:0; font-size:17px; font-weight:600; }
+.brandReview dl { margin:13px 0; font-size:14px; }
+.brandReview dl > div { padding:8px 0; border-top:1px solid var(--border); }
+.brandReview dt, .brandReview dd > span { color:var(--muted-foreground); }
+.brandReview dt { font-size:12px; }
+.brandReview dd { margin:2px 0 0; }
+.brandReview strong { font-weight:600; }
+.sr { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+@media (prefers-reduced-motion:no-preference) {
+  .brandReview { animation:reveal var(--duration-fast) var(--ease-smooth-out) both; }
+}
 .checks { font-size:13px; margin:14px 0 20px 16px; list-style:disc; }
 .checks li { margin:6px 0; }
 .checks li::marker { color:var(--accent-strong); }

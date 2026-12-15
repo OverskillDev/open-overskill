@@ -269,7 +269,7 @@ async function assertAgencyColor(page,signIn=false) {
     assertContrast(...buttonColors);
   }
 }
-async function verifySavedSignIn(owner,origin,open,logo,managed) {
+async function verifySavedSignIn(owner,origin,open,logo,managed,headline) {
   const handoff=owner.getByRole("region",{name:"Check client sign-in"});
   await handoff.waitFor();
   await owner.waitForFunction(()=>document.activeElement?.id==="client-sign-in");
@@ -304,7 +304,7 @@ async function verifySavedSignIn(owner,origin,open,logo,managed) {
   const guest=await open(390);
   try {
     await guest.goto(copied);
-    await guest.getByText("What will you grow today?").waitFor();
+    await guest.getByRole("heading",{name:headline,exact:true}).waitFor();
     await guest.getByRole("link",{name:"Continue securely"}).waitFor();
     await assertAgencyLogo(guest,logo);
     await snapshot(guest,"agency-client-sign-in");
@@ -3110,6 +3110,148 @@ async function verifySessionRetirement(page,state,origin) {
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,7);
 }
 
+// This same download travels with both packages, including the hosted kit
+// that has no access to the demo server, its accounts or its database.
+const sampleBrandFile=()=>readFileSync(new URL("./fixtures/builder-brand.json",import.meta.url));
+test("local agency brand portability keeps installation settings and requires an explicit save",async t=>{
+  const brand={name:"Juniper Studio",mark:"JS",assistant:"Fern",welcome:"What shall we build today?",color:"iris",customColor:agencyHex};
+  const portable={format:"open-overskill-brand",version:1,...brand};
+  const field=(page,label)=>page.getByLabel(label,{exact:true});
+  const post=req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/operator";
+  async function admin(page,origin) {
+    await page.goto(origin+"/admin");
+    await button(page,"Explore as Alice").click();
+    await field(page,"Builder name").waitFor();
+  }
+  async function save(page,status=200) {
+    const [response]=await Promise.all([
+      page.waitForResponse(res=>post(res.request())),button(page,"Save changes").click(),
+    ]);
+    assert.equal(response.status(),status);
+    if(status===200) await page.getByText(/Saved. Changes apply/).waitFor();
+    else assert.equal((await response.json()).code,"stale_settings");
+  }
+  async function expand(page) {
+    const summary=page.locator("summary").filter({hasText:"Move a brand between builders"});
+    if(!await summary.evaluate(el=>el.parentElement.open)) await summary.click();
+  }
+  async function download(page) {
+    await expand(page);
+    const [file]=await Promise.all([page.waitForEvent("download"),button(page,"Download brand").click()]);
+    const name=file.suggestedFilename();
+    assert.equal(name,"builder-brand.json");
+    const buffer=readFileSync(await file.path());
+    assert.deepEqual(JSON.parse(buffer.toString("utf8")),portable);
+    return {name,mimeType:"application/json",buffer};
+  }
+
+  // Two real local installations with separate databases. Carry only the downloaded bytes.
+  let file;
+  await run(t,{scenario:async (source,_,origin)=>{
+    await admin(source,origin);
+    await field(source,"Builder name").fill(brand.name);
+    await field(source,"Initials").fill(brand.mark);
+    await field(source,"Sign-in headline").fill(brand.welcome);
+    await field(source,"Assistant name").fill(brand.assistant);
+    await button(source,brand.color).click();
+    await field(source,"Brand hex color").fill(brand.customColor);
+    await field(source,"Support email").fill("source@example.invalid");
+    await field(source,"Design instructions").fill("Use sample projects in the source builder.");
+    await save(source);
+    file=await download(source);
+    assert.deepEqual(file.buffer,sampleBrandFile());
+    if(process.env.WHITE_LABEL_SHOTS) writeFileSync(join(process.env.WHITE_LABEL_SHOTS,"brand-source.json"),file.buffer);
+  }});
+
+  await run(t,{scenario:async (owner,client,origin)=>{
+    await admin(owner,origin);
+    const name=field(owner,"Builder name"), use=button(owner,"Use in preview");
+    const read=()=>browserRead(owner,"/api/operator");
+    await name.fill("Cedar Creative");
+    await field(owner,"Support email").fill("cedar@example.invalid");
+    await field(owner,"Design instructions").fill("Keep the Cedar onboarding steps.");
+    await field(owner,"Saved apps").fill("17");
+    await field(owner,"Builds per day").fill("32");
+    await selectAgencyLogo(owner);
+    await save(owner);
+    const target=await read();
+    assert.ok(target.settings.logo);
+    const writes=[];
+    owner.on("request",req=>{ if(post(req)) writes.push(req.postDataJSON().revision); });
+    const choose=async data=>{
+      await expand(owner);
+      const [picker]=await Promise.all([owner.waitForEvent("filechooser"),button(owner,"Import brand").click()]);
+      assert.ok(await field(owner,"Brand file").evaluate((input,selected)=>input===selected,picker.element()));
+      await picker.setFiles(data);
+    };
+    // Even a valid-looking brand must not carry installation-only fields.
+    await choose({...file,buffer:Buffer.from(JSON.stringify({...portable,support:"source@example.invalid"}))});
+    await owner.getByRole("alert").filter({hasText:/read that brand/}).waitFor();
+    assert.equal(await use.count(),0);
+    assert.equal(await name.inputValue(),target.settings.name);
+    await choose(file);
+    await use.waitFor();
+    assert.equal(await owner.getByText(/Saved. Changes apply/).count(),0);
+    const review=owner.getByRole("region",{name:"Review brand"});
+    const comparison=await review.innerText();
+    for(const value of [target.settings.name,brand.name,brand.customColor,brand.welcome,brand.assistant]) {
+      assert.ok(comparison.includes(value),value);
+    }
+    assert.doesNotMatch(comparison,/source@example\.invalid|cedar@example\.invalid|data:image/);
+    await review.scrollIntoViewIfNeeded();
+    await snapshot(owner,"agency-brand-import-review-desktop");
+    assert.equal(await name.inputValue(),target.settings.name);
+    assert.ok(await button(owner,"Save changes").isDisabled());
+    await button(owner,"Cancel import").click();
+    await use.waitFor({state:"hidden"});
+    assert.equal(await name.inputValue(),target.settings.name);
+
+    await owner.setViewportSize({width:390,height:844});
+    await choose(file);
+    await use.scrollIntoViewIfNeeded();
+    await snapshot(owner,"agency-brand-import-review-mobile");
+    await use.click();
+    assert.equal(await name.inputValue(),brand.name);
+    assert.equal(await field(owner,"Support email").inputValue(),target.settings.support);
+    assert.equal(await field(owner,"Design instructions").inputValue(),target.settings.instructions);
+    assert.ok(await owner.getByAltText("Agency logo preview",{exact:true}).getAttribute("src")===target.settings.logo);
+    await expand(owner);
+    for(const label of ["Download brand","Import brand"]) assert.ok(await button(owner,label).isDisabled());
+    await button(owner,"Discard").click();
+    assert.equal(await name.inputValue(),target.settings.name);
+    assert.equal(await field(owner,"Brand hex color").inputValue(),"");
+    assert.deepEqual((await read()).settings,target.settings);
+
+    // An unrelated save in another tab must survive the import and its stale revision.
+    await choose(file);
+    await use.click();
+    assert.deepEqual(writes,[]);
+    assert.equal((await read()).revision,target.revision);
+    const other=await owner.context().newPage();
+    await other.goto(origin+"/admin");
+    await field(other,"Saved apps").fill("18");
+    await save(other);
+    await other.close();
+    await save(owner,409);
+    await owner.locator("#builder-save-review").filter({hasText:"Saved apps"}).waitFor();
+    assert.equal(await name.inputValue(),brand.name);
+    assert.equal(await field(owner,"Saved apps").inputValue(),"18");
+    assert.equal((await read()).settings.name,target.settings.name);
+    assert.deepEqual(writes,[target.revision]);
+    await save(owner);
+    assert.deepEqual(writes,[target.revision,target.revision+1]);
+    await owner.reload();
+    await name.waitFor();
+    assert.deepEqual((await read()).settings,{...target.settings,...brand,appLimit:18});
+    await download(owner);
+    await client.goto(origin+"/workspace");
+    await client.getByRole("heading",{name:brand.welcome,exact:true}).waitFor();
+    await assertAgencyColor(client);
+    await assertAgencyLogo(client,target.settings.logo);
+    await snapshot(client,"agency-brand-import-saved-mobile");
+  }});
+});
+
 test("agency keeps unsaved branding through validation and concurrent saves without replaying writes",t=>run(t,{scenario:verifyBrandRecovery}));
 async function verifyBrandRecovery(owner,_,origin) {
   await owner.goto(origin+"/admin");
@@ -3545,6 +3687,10 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await button(owner,"Explore as Alice").click();
   assert.equal(await appLimit.inputValue(),"100");
   assert.equal(await dailyLimit.inputValue(),"50");
+  await button(owner,"Templates").click();
+  await button(owner,"Customize First appointment").click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit First appointment").waitFor();
   await enter(page,"Bob");
   await button(nav,"Credits & account").click();
   await checkCounts(limits,"0 of 100","0 of 50");
@@ -3552,11 +3698,11 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await page.route("**/api/workspace?view=limits",route=>route.fulfill({status:503,json:{}}),{times:1});
   await button(limits,"Refresh limits").click();
   await restriction.filter({hasText:"Check your workspace limits"}).waitFor();
-  await setLimits(1,2);
+  await setLimits(2,2);
   await button(limits,"Refresh limits").click();
-  await checkCounts(limits,"0 of 1","0 of 2");
+  await checkCounts(limits,"0 of 2","0 of 2");
   await button(owner,"Creators").click();
-  await checkCounts(bob,"0 / 1","0 / 2");
+  await checkCounts(bob,"0 / 2","0 / 2");
   await owner.getByTestId("operator-row").filter({hasText:"Administrator"}).waitFor();
 
   await dashboard();
@@ -3564,11 +3710,44 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await build.click();
   await page.locator("iframe").first().waitFor();
   await dashboard();
+
+  // The agency fills the last available slot by lowering the limit while
+  // Bob edits. He can still save his work without submitting a build.
+  const quiz=page.getByRole("dialog");
+  const business=quiz.getByLabel("Business name");
+  const booking=quiz.getByLabel("Booking or funnel URL");
+  const buildQuiz=button(quiz,"Build from template");
+  const saves=[];
+  const recordWrites=r=>{
+    if (r.method()==="POST" && r.url().startsWith(origin+"/api/workspace/")) {
+      saves.push(r.url().endsWith("/quiz-draft") ? r.postDataJSON().action : new URL(r.url()).pathname);
+    }
+  };
+  page.on("request",recordWrites);
+  await button(page,"Use First appointment").click();
+  await business.fill("Cedar Fitness");
+  await booking.fill("https://book.example.com/start");
+  assert.ok(await buildQuiz.isEnabled());
+  await setLimits(1,2);
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await quiz.getByText("App limit reached. You can still save your quiz for free.").waitFor();
+  assert.ok(await buildQuiz.isDisabled());
+  await button(quiz,"Save for later").click();
+  await button(page,"Resume quiz").waitFor();
+  await page.reload();
+  await button(page,"Resume quiz").click();
+  assert.equal(await business.inputValue(),"Cedar Fitness");
+  assert.equal(await booking.inputValue(),"https://book.example.com/start");
+  assert.ok(await buildQuiz.isDisabled());
+  await button(quiz,"Cancel").click();
+  page.off("request",recordWrites);
+  assert.deepEqual(saves,["save","resume"]);
   await checkRestriction("App limit reached");
   await newPrompt.fill("Consultation booking");
   assert.ok(await build.isDisabled());
   const first=await browserRead(page,"/api/workspace");
   assert.equal(first.apps.length,1);
+  assert.equal(first.limits.builds,1);
   const id=first.apps[0].id;
   await refused(first,429,"workspace_app_limit");
   assert.ok((await firstApp.boundingBox()).y < (await newPrompt.boundingBox()).y);
@@ -3590,8 +3769,25 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await button(nav,"Credits & account").click();
   await checkCounts(limits,"1 of 1","2 of 2");
   assert.equal(await limits.locator("time").getAttribute("datetime"),first.limits.resetsAt);
+  // With space in the library, the daily cap alone still blocks generation.
+  await setLimits(2,2);
+  await button(limits,"Refresh limits").click();
+  await checkCounts(limits,"1 of 2","2 of 2");
+  page.on("request",recordWrites);
+  await button(page,"Resume quiz").click();
+  await quiz.getByText("Daily build limit reached. You can still save your quiz for free.").waitFor();
+  assert.ok(await buildQuiz.isDisabled());
+  await booking.fill("https://book.example.com/revised");
+  await button(quiz,"Save for later").click();
+  await button(page,"Resume quiz").waitFor();
+  page.off("request",recordWrites);
+  assert.deepEqual(saves,["save","resume","resume","save"]);
+  await setLimits(1,2);
+  await button(nav,"Credits & account").click();
+  await checkCounts(limits,"1 of 1","2 of 2");
   await limits.scrollIntoViewIfNeeded();
   await snapshot(page,"agency-usage-mobile");
+  await button(owner,"Creators").click();
   await button(owner,"Refresh creators").click();
   await checkCounts(bob,"1 / 1","2 / 2");
   await bob.filter({hasText:"Ready"}).waitFor();
@@ -3602,6 +3798,8 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await button(limits,"Refresh limits").click();
   await dashboard();
   await checkRestriction("New actions are paused");
+  assert.equal(await button(page,"Resume quiz").count(),0);
+  assert.equal(await button(page,"Discard quiz").count(),0);
   await firstApp.click();
   await page.locator("iframe").first().waitFor();
   await page.getByText("Add a referral field",{exact:true}).first().waitFor();
@@ -3619,6 +3817,7 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await enter(other,"Cara");
   const clean=await browserRead(other,"/api/workspace");
   assert.notEqual(clean.user.id,first.user.id);
+  assert.equal(clean.quizDraft,undefined);
   assert.deepEqual(clean.apps,[]);
   assert.deepEqual(clean.limits,{...paused.limits,apps:0,builds:0,paused:false});
   const view="/api/workspace?view=limits&userId="+encodeURIComponent(first.user.id);
@@ -3645,6 +3844,10 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   await button(bob,"Pause").waitFor();
   await button(restriction,"Refresh limits").click();
   await restriction.waitFor({state:"hidden"});
+  await button(page,"Resume quiz").click();
+  assert.equal(await booking.inputValue(),"https://book.example.com/revised");
+  assert.ok(await buildQuiz.isEnabled());
+  await button(quiz,"Cancel").click();
   await newPrompt.fill("Consultation booking");
   await build.click();
   await page.getByRole("heading",{name:"Consultation booking"}).waitFor();
@@ -3654,6 +3857,10 @@ async function verifyAgencyLimits(owner,page,origin,open) {
   const final=await browserRead(page,"/api/workspace");
   assert.deepEqual(final.apps.map(app=>app.name).sort(),["Client intake portal","Consultation booking"]);
   assert.deepEqual(final.limits,{...paused.limits,apps:2,appLimit:2,builds:3,dailyLimit:3,paused:false});
+  page.once("dialog",d=>d.accept());
+  await button(page,"Discard quiz").click();
+  await button(page,"Resume quiz").waitFor({state:"detached"});
+  assert.equal((await browserRead(page,"/api/workspace")).quizDraft,undefined);
 }
 
 async function verifyUnsentAppDrafts(_owner,page,origin) {
@@ -4816,23 +5023,42 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       }
       await owner.getByText(/Activation is pending/).waitFor();
       await owner.getByText(/No additional purchase is needed/).waitFor();
+      assert.equal(await owner.getByLabel("Brand file",{exact:true}).count(),0);
       assert.equal(await owner.getByRole("link",{name:/Review billing|Review Ultra/}).count(),0);
       state.status="active"; await button(owner,"Check activation").click();
       await owner.getByText(/Check creator checkout separately/).waitFor();
       assert.equal(await owner.getByRole("link",{name:"Open email draft"}).count(),0);
     } else await button(owner,"Explore as Alice").click();
-    await owner.getByText("Start with a template").click();
-    await button(owner,"Creative studio").click();
-    assert.equal(await owner.getByLabel("Assistant name").inputValue(),"Indigo");
-    await owner.getByText("Start with a template").click();
-    await owner.getByLabel("Builder name").fill("Juniper Studio");
-    await owner.getByLabel("Initials").fill("JS");
-    await owner.getByLabel("Assistant name").fill("Fern");
-    await owner.getByLabel("Sign-in headline").fill("What will you grow today?");
+    const headline=hosted && campaign ? "What shall we build today?" : "What will you grow today?";
+    if (hosted && campaign) {
+      const before=await browserRead(owner,"/api/operator");
+      await owner.getByText("Move a brand between builders").click();
+      await owner.getByLabel("Brand file",{exact:true}).setInputFiles({
+        name:"builder-brand.json",mimeType:"application/json",buffer:sampleBrandFile(),
+      });
+      await owner.getByRole("region",{name:"Review brand"}).waitFor();
+      await snapshot(owner,"hosted-review-local-brand");
+      await button(owner,"Use in preview").click();
+      for(const [label,value] of [["Builder name","Juniper Studio"],["Initials","JS"],["Assistant name","Fern"],
+        ["Sign-in headline",headline],["Brand hex color",agencyHex],
+        ["Support email",before.settings.support],["Design instructions",before.settings.instructions]]) {
+        assert.equal(await owner.getByLabel(label,{exact:true}).inputValue(),value);
+      }
+      assert.equal((await browserRead(owner,"/api/operator")).revision,before.revision);
+    } else {
+      await owner.getByText("Start with a template").click();
+      await button(owner,"Creative studio").click();
+      assert.equal(await owner.getByLabel("Assistant name").inputValue(),"Indigo");
+      await owner.getByText("Start with a template").click();
+      await owner.getByLabel("Builder name").fill("Juniper Studio");
+      await owner.getByLabel("Initials").fill("JS");
+      await owner.getByLabel("Assistant name").fill("Fern");
+      await owner.getByLabel("Sign-in headline").fill(headline);
+    }
     await owner.getByLabel("Design instructions").fill("Wide margins");
     assert.ok(!(await owner.locator("body").innerText()).includes("parent-fixture"));
     await owner.getByLabel("Support email").fill("team@example.invalid");
-    await button(owner,"lagoon").click();
+    if (!(hosted && campaign)) await button(owner,"lagoon").click();
     if(hosted) {
       const hex=owner.getByLabel("Brand hex color",{exact:true});
       await hex.fill("#xyz");
@@ -4867,7 +5093,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       });
       const preview=owner.getByAltText("Agency logo preview",{exact:true});
       assert.ok(await preview.getAttribute("src")===logo);
-      await verifySavedSignIn(owner,origin,open,logo,Boolean(report.invitations));
+      await verifySavedSignIn(owner,origin,open,logo,Boolean(report.invitations),headline);
       await owner.getByLabel("Agency logo",{exact:true}).setInputFiles({name:"replacement.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpeg,"base64")});
       await owner.waitForFunction(original=>{
         const src=document.querySelector('img[alt="Agency logo preview"]')?.src;
@@ -4889,7 +5115,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       assert.ok((await page.locator(".wordmark").boundingBox()).height < 38);
       const workspaceResponse=await page.goto(origin+"/workspace");
       assert.doesNotMatch(await workspaceResponse.text(),/Wide margins|child-fixture|parent-fixture/);
-      await page.getByText("What will you grow today?").waitFor();
+      await page.getByRole("heading",{name:headline,exact:true}).waitFor();
       await page.getByRole("heading",{name:"Choose a demo role"}).waitFor();
       await page.getByText("Demo credits are simulated. No purchase is needed.").waitFor();
       assert.doesNotMatch(await page.locator("body").innerText(), /Choose an existing Overskill pack|secure sign-in provider|Start with your account/);
@@ -5098,7 +5324,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         page=await open(1360);
         await page.goto(origin+(hosted?"/":"/workspace"));
         if(hosted) {
-          await page.getByText("What will you grow today?").waitFor();
+          await page.getByRole("heading",{name:headline,exact:true}).waitFor();
           await assertAgencyLogo(page,logo);
           await assertAgencyColor(page,true);
           await page.locator("header").getByText("POWERED BY OVERSKILL").waitFor();

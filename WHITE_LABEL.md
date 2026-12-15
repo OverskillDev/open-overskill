@@ -129,6 +129,17 @@ The builder sends the same label in `partner_attribution.partner` and `metadata.
 
 Use **Discard** to undo unsaved edits. To return to initials, choose **Remove logo → Save changes**. The brand is public across this installation. Managed attribution remains visible. Provider sign-in, checkout, generated apps and service email can retain their own branding. Design instructions travel with new builds and edits. Keep them free of sensitive information. For deeper customization see [components](COMPONENTS.md).
 
+### Move a brand between builders
+
+If your agent set up a demo, keep the brand you liked. Use this method for another local builder or an approved installation where you already have administrator access.
+
+1. In the original builder, open **Admin → Builder → Move a brand between builders**. Save or discard any edits first. Choose **Download brand**. The file contains the saved builder name, initials, headline, assistant name, palette and optional hex color. Read the text before sharing it.
+2. In the destination, check the workspace and choose **Import brand** in the same section. Open `builder-brand.json`. Compare the current and proposed values. **Cancel import** leaves the form alone. **Use in preview** fills in the form for review.
+3. Keep or replace the destination logo. A saved logo takes precedence over initials. Check the support mailbox, limits and design instructions separately. Choose **Save changes** when ready, or **Discard**. If another administrator saved changes, compare their values before continuing.
+4. In a signed-out window, check the sign-in page and Help. Confirm that the destination support link works. Import the [quiz template](#share-agency-templates) separately and choose its audience.
+
+The browser reads the file locally. It carries no logo, support mailbox, design instructions, clients, limits, templates, apps, balances, access or domain settings. Only use public brand copy. If a file is refused, download a fresh copy from the original installation. The file must be at most 4 KB. Keep links, email addresses, markup and private information out of these fields. Older versions may require entering these fields by hand.
+
 ### Who can see a generated app?
 
 Use only fictional projects in the hosted pilot. A builder login and selected audience protect the library and the client's workspace. Anyone with a standard hosted preview link can see the draft. For installations with [private drafts](HOSTED_PILOT.md#private-drafts-for-static-apps), choose **View private draft** in the signed-in client workspace. Check the quiz in both desktop and mobile views. This mode supports static app files. Live integrations and submissions stay off during preview. Other creators may be able to copy the implementation, including code, endpoints and example records. Publishing or withdrawing a template does not close that access. Keep links internal. Never include customer data, proprietary work, credentials or private integration URLs.
