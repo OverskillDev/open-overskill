@@ -6,6 +6,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
 import { brandStyle, palettes, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
 import { TemplateEditor } from "./TemplateEditor";
+import { BrandTransfer } from "./BrandTransfer";
 import { LogoEditor, LogoPreview, type LogoDraft } from "./LogoEditor";
 import brand from "./logo-editor.module.css";
 import s from "./operator.module.css";
@@ -217,6 +218,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const [identity, setIdentity] = useState<Identity>();
   const [report, setReport] = useState<Dashboard>();
   const [draft, setDraft] = useState<Settings>();
+  const builderName = useRef<HTMLInputElement>(null);
   // Undefined preserves the existing logo. Null explicitly clears it.
   const [logoChange, setLogoChange] = useState<LogoDraft | null>();
   const [decoding, setDecoding] = useState(false);
@@ -436,12 +438,19 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </div> : report.settings.name === example.name && !dirty && <p>Open <a className={s.inline} href="/workspace">/workspace</a> in a private window. Continue as Bob and choose <strong>{example.title}</strong>. Try the edit, publish the demo and sign back in.</p>}
             </section>}
             <h2>Brand & experience</h2>
+            <BrandTransfer key={report.revision + "-" + dirty} saved={report.settings} onOpen={()=>setNotice("")}
+              disabled={dirty || !!conflicts.length} onPreview={profile=>{
+                if (busy || decoding || dirty || conflicts.length) return;
+                edit({...profile, customColor:profile.customColor});
+                setNotice("Brand loaded in preview. Review the form, then save or discard your changes.");
+                requestAnimationFrame(()=>builderName.current?.focus());
+              }}/>
             <details className={s.presets}><summary>Start with a template</summary>
               <small>Choose a starting point for the headline, assistant, color and design instructions. Review the preview before saving.</small>
               <div className={s.buttons}>{Object.entries(presets).map(([label,values])=>
                 <button type="button" key={label} className={s.secondary} onClick={()=>edit({...values,customColor:undefined})}>{label}</button>)}</div>
             </details>
-            <div className={s.row}><label>Builder name<input required maxLength={36} value={draft.name} onChange={e=>edit({name:e.target.value})}/></label>
+            <div className={s.row}><label>Builder name<input ref={builderName} required maxLength={36} value={draft.name} onChange={e=>edit({name:e.target.value})}/></label>
             <label>Initials<input placeholder="OS" maxLength={3} value={draft.mark} onChange={e=>edit({mark:e.target.value})}/></label></div>
             {report.plan === "demo" && <small>New demo builds and edits use your saved builder name. A published demo keeps its previous name until the client publishes the updated app.</small>}
             <div data-brand={draft.color} style={brandStyle(draft)}>

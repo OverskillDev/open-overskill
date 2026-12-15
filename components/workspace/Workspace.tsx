@@ -1057,9 +1057,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }
 
   async function quizAction(kind: "save" | "resume" | "discard", details?: CampaignInput, comparison?: QuizComparison) {
-    if (!customerId || writePending.current || busy || activeApp || restricted || reviewRequired || uncertainWrite) return;
+    if (!customerId || writePending.current || busy || !canManageQuiz) return;
     let revision = kind === "save" ? campaign?.saved?.revision ?? null : workspace?.quizDraft?.revision;
-    if ((!comparison && revision === undefined) || (kind === "save" && (!details || !campaign || campaignStale))) return;
+    if ((!comparison && revision === undefined) || (kind === "save" && (!canSaveQuiz || !details || !campaign || campaignStale))) return;
     if (kind === "discard" && !window.confirm("Discard this saved quiz and its links? This won’t change any apps or credits.")) return;
     writePending.current = true;
     setAction(kind); setError("");
@@ -1685,7 +1685,12 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }
 
   const quiz = workspace?.quizDraft;
-  const savedQuiz = quiz && !restricted && !reviewRequired && !uncertainWrite && !unverifiedReturn &&
+  // The private quiz draft uses neither an app slot nor a build request.
+  // Supervised pilots retain their existing limits and approval sequence.
+  const canManageQuiz = showWorkspaceTools && !activeApp && !actionsOnHold && (!supervised || !restricted) &&
+    !reviewRequired && !uncertainWrite && !unverifiedReturn;
+  const canSaveQuiz = canManageQuiz && (!quiz || campaign?.saved);
+  const savedQuiz = quiz && canManageQuiz &&
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
       <div role="status"><strong>{quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
         <p>{!quiz.title ? "This template changed or is no longer shared. Check with your agency or discard this save to start over."
@@ -2136,7 +2141,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
-              {!restricted && <CampaignLibrary demo={demo} templates={templates} refresh={templateRefresh} onSelect={personalize}
+              {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} templates={templates} refresh={templateRefresh} onSelect={personalize}
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
               {!restricted && savedApps}
               </>}
@@ -2146,8 +2151,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
             comparison={campaign.comparison} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
             saved={campaign.saved?.campaign} saving={action === "save"}
-            onSave={!activeApp && !restricted && !reviewRequired && !unverifiedReturn && (!quiz || campaign.saved) ? details => void quizAction("save", details) : undefined}
-            busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate} error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access." : restricted ? "Close this form to check your workspace limits before sending another request." : "")} stale={!!campaignStale || uncertainWrite}
+            onSave={canSaveQuiz ? details => void quizAction("save", details) : undefined}
+            busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate}
+            error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access."
+              : restricted && canSaveQuiz ? dailyFull ? "Daily build limit reached. You can still save your quiz for free."
+                : "App limit reached. You can still save your quiz for free."
+              : restricted ? "Close this form to check your workspace limits before sending another request." : "")}
+            stale={!!campaignStale || uncertainWrite}
             funding={restricted || reviewRequired ? undefined : funding} onRefreshCredits={() => { setError(""); void refreshCredits(); }}
             onDismiss={() => { setCampaign(null); if (!uncertainWrite) setError(""); }}
             onRefresh={() => void refreshQuiz()} />}

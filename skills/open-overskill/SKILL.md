@@ -27,6 +27,8 @@ Use public brand details from the request. If none were provided, use Forma Stud
 
 An optional local MCP client can start `node scripts/agency-mcp.mjs` from the installed starter. Use `agency_capabilities`, `read_agency_guide` or `plan_agency_setup`. MCP alone cannot save a brand. Keep the settings object separate from the rest of the response.
 
+Once the owner’s requested brand is saved, choose **Admin → Builder → Move a brand between builders → Download brand**. Give the owner the path to `builder-brand.json`. Inspect the file for public appearance fields only. Keep logo artwork, support details, design instructions, limits and client work separate. A brand file grants no hosted access. If the existing brand conflicted with the request, report it and leave it alone.
+
 ## 4. Prove the client outcome
 
 Follow `EXAMPLES.md`. Edit a sample quiz, download the original offline file and try it without a connection. Import that file in Alice's Admin. Match Bob's full sample account reference before sharing. In separate browser contexts check that Bob gets the quiz and Cara cannot access his template or saved app. Give Cara her own quiz. Check that changes stay separate after reload. Keep any demo publish action inside the local simulation.

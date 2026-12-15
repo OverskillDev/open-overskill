@@ -1,0 +1,10 @@
+{
+  "format": "open-overskill-brand",
+  "version": 1,
+  "name": "Juniper Studio",
+  "mark": "JS",
+  "assistant": "Fern",
+  "welcome": "What shall we build today?",
+  "color": "iris",
+  "customColor": "#341c72"
+}
