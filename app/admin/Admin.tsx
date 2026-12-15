@@ -143,6 +143,8 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
 }
 
 class InvalidTemplate extends Error {}
+class InvalidSettings extends Error {}
+class StaleSettings extends Error {}
 async function request(path: string, id?: string, data?: object) {
   const response = await fetch(path, {
     method: data ? "POST" : "GET", cache: "no-store", redirect: "error",
@@ -150,6 +152,18 @@ async function request(path: string, id?: string, data?: object) {
     body: data ? JSON.stringify(data) : undefined,
   });
   const body = await response.json();
+  if (!response.ok && data && "action" in data && data.action === "settings") {
+    // Only these explicit pre-write failures leave an editable form. Access
+    // errors and uncertain responses must still clear the dashboard.
+    if (response.status === 409 && body.code === "stale_settings") throw new StaleSettings();
+    if (response.status === 400 && ["invalid_setting","invalid_settings","invalid_limit","invalid_brand","invalid_logo"].includes(body.code)) {
+      const field = body.code === "invalid_setting" && fields.find(key=>body.error?.startsWith("Check "+key+"."));
+      const message = field
+        ? "Check "+settingLabels[field]+". Use plain text on one line and remove tabs or extra spaces."
+        : body.error || "Review the builder settings.";
+      throw new InvalidSettings(message+" Your changes are still in this tab.");
+    }
+  }
   if (!response.ok && data && "action" in data && data.action === "template") {
     if (response.status === 400 && body.code === "invalid_audience") {
       throw new InvalidTemplate("This quiz wasn’t published. Refresh accounts, check each reference and remove unavailable recipients. Your wording is still in this tab.");
@@ -164,6 +178,28 @@ async function request(path: string, id?: string, data?: object) {
   if (!response.ok) throw new Error(body.error || "Unable to confirm access. Reload to check your session.");
   return body;
 }
+
+// A color preset and its optional hex override are a single choice. Logo
+// uploads stay in memory separately from the server's saved image.
+const settingLabels = {
+  name:"Builder name", mark:"Initials", logo:"Agency logo", welcome:"Sign-in headline",
+  color:"Brand color", assistant:"Assistant name", instructions:"Design instructions",
+  support:"Support email", appLimit:"Saved apps", dailyLimit:"Builds per day",
+} satisfies Record<Exclude<keyof Settings,"customColor">, string>;
+type Setting = keyof typeof settingLabels;
+const fields = Object.keys(settingLabels) as Setting[];
+function settingValue(settings: Settings, key: Setting) {
+  return key === "color" && settings.customColor ? settings.color+" · "+settings.customColor : settings[key];
+}
+function takeSavedValues(draft: Settings, saved: Settings, keys: Setting[]) {
+  const next = {...draft};
+  for (const key of keys) {
+    Object.assign(next, {[key]:saved[key]});
+    if (key === "color") next.customColor = saved.customColor;
+  }
+  return next;
+}
+type SaveReview = { message:string; changed?:Setting[]; conflicts?:Setting[] };
 
 function ActivationDraft({teamId, pending}: {teamId: number; pending: boolean}) {
   const subject = pending ? "White label activation" : "White label eligibility";
@@ -244,6 +280,12 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [review, setReview] = useState<SaveReview>();
+  const reviewPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (review) reviewPanel.current?.focus();
+  }, [review]);
+  const conflicts = review?.conflicts ?? [];
   const nextStep = useRef<HTMLHeadingElement>(null);
   const [focusNextStep, setFocusNextStep] = useState(false);
   useEffect(() => {
@@ -252,22 +294,51 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
     nextStep.current?.parentElement?.scrollIntoView({block:"center", behavior:"instant"});
     setFocusNextStep(false);
   }, [focusNextStep]);
-  const dirty = logoChange !== undefined || JSON.stringify(draft) !== JSON.stringify(report?.settings);
+  const dirty = logoChange !== undefined || !!(draft && report?.settings && fields.some(key=>settingValue(draft,key)!==settingValue(report.settings,key)));
   const invalidColor = !!draft?.customColor && !/^#[0-9a-f]{6}$/i.test(draft.customColor);
 
   async function refresh(action?: object, targetPage = 0, message = "Saved. Changes apply to new requests.") {
-    setBusy(true); setNotice(""); setError("");
+    setBusy(true); setNotice(""); setError(""); setReview(undefined);
     try {
       if (action && "persona" in action) await request("/api/customer/demo", undefined, action);
       const me: Identity = await request("/api/customer/me");
       setIdentity(me);
       if (!me.user || (identity?.user && me.user.id !== identity.user.id)) {
-        setReport(undefined); setDraft(undefined);
+        setReport(undefined); setDraft(undefined); setLogoChange(undefined);
         if (identity?.user) throw new Error("Account changed. Reload to continue.");
         return;
       }
       const change = action && !("persona" in action) ? {...action, revision:report?.revision} : undefined;
-      const data: Dashboard = await request("/api/operator?page="+targetPage, me.user.id, change);
+      const endpoint = "/api/operator?page="+targetPage;
+      let data: Dashboard;
+      try {
+        data = await request(endpoint, me.user.id, change);
+      } catch (error) {
+        if (error instanceof InvalidSettings) { setReview({message:error.message}); return; }
+        if (!(error instanceof StaleSettings) || !report || !draft) throw error;
+        // First sign-in can bind a quiz invitation and advance the shared
+        // revision, even when no builder setting changed. Never retry a write.
+        const current: Identity = await request("/api/customer/me");
+        if (current.user?.id !== me.user.id) throw new Error("Account changed. Reload to continue.");
+        const latest: Dashboard = await request(endpoint, me.user.id);
+        if (latest.status !== "active" || latest.teamId !== report.teamId ||
+            latest.restoredPilot !== report.restoredPilot || !Number.isSafeInteger(latest.revision) || latest.revision <= report.revision) {
+          throw new Error("Couldn’t confirm the latest builder settings. Reload to check access.");
+        }
+        const changed = fields.filter(key=>settingValue(report.settings,key)!==settingValue(latest.settings,key));
+        const overlap = changed.filter(key=>key === "logo"
+          ? logoChange !== undefined && (logoChange?.preview !== latest.settings.logo)
+          : settingValue(draft,key)!==settingValue(report.settings,key) && settingValue(draft,key)!==settingValue(latest.settings,key));
+        setReport(latest); setPage(targetPage); setLoadedAt(new Date());
+        setDraft(takeSavedValues(draft,latest.settings,changed.filter(key=>key==="logo" || !overlap.includes(key))));
+        if (changed.includes("logo") && !overlap.includes("logo")) setLogoChange(undefined);
+        setReview({changed, conflicts:overlap, message: !changed.length
+          ? "Your changes weren’t saved. We refreshed the client and template list. Review your edits and choose Save changes again."
+          : overlap.length
+            ? "Choose which values to use where both versions changed. Your other edits stay in this tab."
+            : "We kept the newer settings alongside your edits. Review the form before saving."});
+        return;
+      }
       setReport(data); setDraft(data.settings); setPage(targetPage);
       setLoadedAt(new Date());
       setLogoChange(undefined);
@@ -276,15 +347,17 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       if (change || tab === "Creators") setNotice(message);
     } catch (e) {
       if (e instanceof InvalidTemplate) return e.message;
-      setReport(undefined); setDraft(undefined);
+      setReport(undefined); setDraft(undefined); setLogoChange(undefined);
       setError(e instanceof Error ? e.message : "Could not load the dashboard.");
     } finally { setBusy(false); }
   }
   useEffect(() => { void refresh(); }, []);
   const edit = (update: Partial<Settings>) => {
+    if (!conflicts.length) setReview(undefined);
     setNotice(""); setDraft(d => d && {...d, ...update});
   };
   function updateLogo(next: LogoDraft | null) {
+    if (!conflicts.length) setReview(undefined);
     setNotice("");
     setLogoChange(next === null && !report?.settings.logo ? undefined : next);
   }
@@ -340,7 +413,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
         <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
         {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{
           e.preventDefault();
-          if (busy || decoding || !dirty || invalidColor) return;
+          if (busy || decoding || !dirty || invalidColor || conflicts.length) return;
           const {logo: _saved, ...settings} = draft;
           const logoPixels = logoChange === null ? null : logoChange?.pixels;
           void refresh({action:"settings", settings, logoPixels});
@@ -411,14 +484,35 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             </div>
             <label>Assistant name<input required maxLength={28} value={draft.assistant} onChange={e=>edit({assistant:e.target.value})}/></label>
             <label>Design instructions<input placeholder="Use clear headings and generous spacing." maxLength={500} value={draft.instructions} onChange={e=>edit({instructions:e.target.value})}/></label>
-            <small>Sent with each new build and edit. Keep private data and credentials out.</small>
+            <small>Use one line. Sent with each new build and edit. Keep private data and credentials out.</small>
             <label>Support email<input required type="email" pattern="[a-zA-Z0-9._+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}" maxLength={160} value={draft.support} onChange={e=>edit({support:e.target.value})}/></label>
             <hr/><h2>Per-creator limits</h2>
             <div className={s.pair}><label>Saved apps<input required type="number" min="1" max="100" value={draft.appLimit || ""} onChange={e=>edit({appLimit:Number(e.target.value)})}/></label>
             <label>Builds per day<input required type="number" min="1" max="1000" value={draft.dailyLimit || ""} onChange={e=>edit({dailyLimit:Number(e.target.value)})}/></label></div>
             <small>Each build or edit counts once. The daily count resets at midnight UTC. Lowering limits keeps existing apps and credits.</small>
-            <div className={s.buttons}><button className={s.cta} disabled={!dirty || invalidColor}>Save changes</button><button type="button" disabled={!dirty} onClick={()=>{
-              setDraft(report.settings); setLogoChange(undefined); setLogoReset(value => value + 1); setNotice("");
+            {review && <div id="builder-save-review" ref={reviewPanel} tabIndex={-1} role="alert" className={s.saveReview}>
+              {!!review.changed?.length && <h3>Review newer settings</h3>}
+              <p>{review.message}</p>
+              {review.changed?.map(key=><div key={key} className={s.reviewField}>
+                <strong>{settingLabels[key]}</strong>
+                <span>Saved · {key !== "logo" ? settingValue(report.settings,key) || "None" : report.settings.logo
+                  ? <img src={report.settings.logo} width={36} height={36} alt="Saved agency logo"/>
+                  : "No logo"}</span>
+                {conflicts.includes(key) && <span>Your edit · {key !== "logo" ? settingValue(draft,key) || "None" : logo
+                  ? <img src={logo} width={36} height={36} alt="Unsaved agency logo"/>
+                  : "No logo"}</span>}
+              </div>)}
+              {!!conflicts.length && <div className={s.buttons}>
+                <button type="button" className={s.secondary} onClick={()=>setReview(undefined)}>Keep my edits</button>
+                <button type="button" className={s.secondary} onClick={()=>{
+                  setDraft(takeSavedValues(draft,report.settings,conflicts));
+                  if (conflicts.includes("logo")) setLogoChange(undefined);
+                  setReview(undefined);
+                }}>Use saved values</button>
+              </div>}
+            </div>}
+            <div className={s.buttons}><button className={s.cta} disabled={!dirty || invalidColor || !!conflicts.length}>Save changes</button><button type="button" disabled={!dirty && !review} onClick={()=>{
+              setDraft(report.settings); setLogoChange(undefined); setLogoReset(value => value + 1); setNotice(""); setReview(undefined);
             }}>Discard</button></div>
           </fieldset>
           <aside className={s.side} data-brand={draft.color} style={brandStyle(draft)}>

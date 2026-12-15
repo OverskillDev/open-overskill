@@ -226,6 +226,12 @@ export function hasUsableCreditSnapshot(snapshot: CreditAccountSnapshot | null):
     typeof snapshot.balance?.credits === "number" && Number.isFinite(snapshot.balance.credits);
 }
 
+// The default three decimal places can show an available balance or debt as zero.
+// Use the same precision as the usage meter on every balance surface.
+export function formatCredits(value: number) {
+  return (value === 0 ? 0 : value).toLocaleString(undefined, { maximumSignificantDigits: 15 });
+}
+
 export type WorkspaceFundingState = "unknown" | "negative" | "empty" | "reserved" | "ready";
 
 /** Customer onboarding/preflight only. Core still authorizes every real spend. */

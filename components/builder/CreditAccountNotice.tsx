@@ -1,5 +1,5 @@
 "use client";
-import type { CreditAccountSnapshot, CreditMetric } from "@/lib/credit-account";
+import { formatCredits, type CreditAccountSnapshot, type CreditMetric } from "@/lib/credit-account";
 
 export interface CreditAccountNoticeProps {
   account: CreditAccountSnapshot | null;
@@ -17,7 +17,7 @@ export function CreditAccountNotice({ account, loading, error, demo, provisioned
   const balance = account?.balance;
   const meter = account?.meter;
   const readable = provisioned && !needsKeyRecovery && !error && !loading;
-  const credits = (value: CreditMetric) => value.status === "known" && value.value !== null ? `${value.value.toLocaleString(undefined, { maximumSignificantDigits: 15 })} credits` : "Unknown";
+  const credits = (value: CreditMetric) => value.status === "known" && value.value !== null ? `${formatCredits(value.value)} credits` : "Unknown";
   const date = (value: string) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   const setting = (value: boolean | null) => value === null ? "Not reported" : value ? "Enabled" : "Disabled";
   return (
@@ -36,7 +36,7 @@ export function CreditAccountNotice({ account, loading, error, demo, provisioned
             : error || (meter
               ? `Workspace ${account?.creditAccount.teamId} · ${meter.status === "ready" ? "Reported snapshot" : meter.status === "partial" ? "Partial snapshot" : "Usage unavailable · Builds paused"}`
               : balance?.credits !== null && balance?.credits !== undefined
-                ? `${balance.status === "simulated" ? "Example" : "Partial legacy"} balance: ${balance.credits.toLocaleString()} credits · Workspace ${account?.creditAccount.teamId}`
+                ? `${balance.status === "simulated" ? "Example" : "Partial legacy"} balance: ${formatCredits(balance.credits)} credits · Workspace ${account?.creditAccount.teamId}`
                 : "Usage and balance unavailable. Builds are paused until a successful refresh. Unknown does not mean zero.")}
         </p>
         {readable && meter && (

@@ -10,14 +10,14 @@ import {
 import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
 import { brandStyle, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
-import { CampaignEditor, CampaignLibrary, CampaignReview, generationCostNotice, type CampaignInput } from "./CampaignEditor";
+import { CampaignEditor, CampaignLibrary, CampaignReview, generationCostNotice, type CampaignInput, type QuizComparison } from "./CampaignEditor";
 import { BillingSupport, BuildActivity, PreviousPurchases } from "./AccountActivity";
 import { AppDomains, PreviousRelease } from "./AppDomains";
 import { PrivateDraft, remainingReviewTime, type PublicationReview } from "./PrivateDraft";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PreviewPanel, safePreviewUrl } from "@/components/builder/PreviewPanel";
 import { CreditAccountNotice } from "@/components/builder/CreditAccountNotice";
-import { purchaseReturnId, workspaceFundingState, type CreditAccountSnapshot } from "@/lib/credit-account";
+import { formatCredits, purchaseReturnId, workspaceFundingState, type CreditAccountSnapshot } from "@/lib/credit-account";
 import type { ChatMessage, StatusResponse } from "@/lib/types";
 import styles from "./workspace.module.css";
 
@@ -368,9 +368,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       document.removeEventListener("visibilitychange",check);
     };
   },[review]);
-  const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; saved?: QuizDraft }) | null>(null);
+  const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; saved?: QuizDraft; comparison?: QuizComparison }) | null>(null);
   const draftPanel = useRef<HTMLElement>(null);
-  const [campaignStale, setCampaignStale] = useState(false);
+  const [campaignStale, setCampaignStale] = useState<boolean | QuizComparison>(false);
   const [prompt, setPrompt] = useState("");
   // This component is remounted on sign-out or identity change. Keep unsent
   // text here only, never in a checkout URL, browser storage or an API read.
@@ -748,6 +748,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           void refreshPacks();
         }
       }
+      if (library && !held) return data.quizDraft;
     } catch {
       if (current()) {
         if (library) setTemplateCheck("failed");
@@ -934,6 +935,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         }
         if (uncertainPublication === app.id && confirmed(result.app, app.id) && result.app.jobId === app.jobId &&
           ["queued", "published", "demo"].includes(result.app.deployState)) setUncertainPublication(undefined);
+        return result.app;
       }
     } catch (error) { if (selectionRef.current === selection) setPollError(problem(error)); }
     finally { if (selectionRef.current === selection) setAppLoading(false); }
@@ -944,14 +946,66 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     setCampaign({ ...template, appId: activeApp?.id, expectedJobId: activeApp?.jobId });
   }
 
-  async function quizAction(kind: "save" | "resume" | "discard", details?: CampaignInput) {
+  // Only a definite version refusal can carry edits into a comparison. A lost
+  // response still follows receipt recovery and never creates a second write.
+  function rememberQuizConflict(error: RequestError, attempted: CampaignInput) {
+    const original = activeApp?.campaign ?? campaign?.saved?.campaign ?? (!activeApp && campaign ? {
+      id:campaign.id, version:campaign.version, business:"", color:brand.color, destination:"", question:campaign.question,
+    } : undefined);
+    const changed = activeApp ? "stale_campaign" : "draft_changed";
+    if (original && error.status === 409 && error.code === changed) {
+      setCampaignStale({ original, attempted });
+      setError("A newer version was saved. Refresh to compare your edits. Nothing was submitted.");
+    } else {
+      setCampaignStale(true);
+      setError(problem(error));
+    }
+  }
+
+  async function refreshQuiz() {
+    if (!customerId || busy || writePending.current) return;
+    if (typeof campaignStale !== "object" || uncertainWrite) {
+      setCampaign(null);
+      if (activeApp) await openApp(activeApp);
+      else await load();
+      return;
+    }
+    if (!activeApp) {
+      await quizAction("resume", undefined, campaignStale);
+      return;
+    }
+    setAction("compare");
+    try {
+      const latest = await openApp(activeApp);
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      const copy = latest?.campaign;
+      if (!confirmed(latest, activeApp.id) || !copy || copy.id !== campaign?.id || copy.version !== campaign.version ||
+          latest.jobId === campaign.expectedJobId || latest.status?.status !== "completed") {
+        setError("Couldn’t confirm a newer finished quiz. Your edits are still here. Check the build and refresh again.");
+        return;
+      }
+      setCampaign({ ...copy, appId:latest.id, expectedJobId:latest.jobId, comparison:campaignStale });
+      setCampaignStale(false);
+    } finally { setAction(""); }
+  }
+
+  async function quizAction(kind: "save" | "resume" | "discard", details?: CampaignInput, comparison?: QuizComparison) {
     if (!customerId || writePending.current || busy || activeApp || restricted || reviewRequired || uncertainWrite) return;
-    const revision = kind === "save" ? campaign?.saved?.revision ?? null : workspace?.quizDraft?.revision;
-    if (revision === undefined || (kind === "save" && (!details || !campaign || campaignStale))) return;
+    let revision = kind === "save" ? campaign?.saved?.revision ?? null : workspace?.quizDraft?.revision;
+    if ((!comparison && revision === undefined) || (kind === "save" && (!details || !campaign || campaignStale))) return;
     if (kind === "discard" && !window.confirm("Discard this saved quiz and its links? This won’t change any apps or credits.")) return;
     writePending.current = true;
     setAction(kind); setError("");
     try {
+      if (comparison) {
+        const latest = await refreshLimits("templates");
+        if (!mounted.current || customerIdRef.current !== customerId) return;
+        if (!latest?.title || latest.revision === campaign?.saved?.revision) {
+          setError("Couldn’t find a newer copy of this quiz. Your edits are still here. Check the saved quiz before continuing.");
+          return;
+        }
+        revision = latest.revision;
+      }
       const { draft } = await request<{ draft: QuizDraft | null }>("/api/workspace/quiz-draft",
         { action: kind, revision, campaign: details }, AbortSignal.timeout(15000), customerId);
       if (!mounted.current || customerIdRef.current !== customerId) return;
@@ -959,8 +1013,12 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           !draft.template?.title || draft.template.id !== draft.campaign?.id || draft.template.version !== draft.campaign.version ||
           (kind === "resume" && draft.revision !== revision)) throw new Error();
       if (kind === "resume" && draft) {
+        if (comparison && (draft.template.id !== campaign?.id || draft.template.version !== campaign.version)) {
+          setError("You saved a different quiz. Your edits are still here. Cancel to return to the saved quiz.");
+          return;
+        }
         setCampaignStale(false);
-        setCampaign({ ...draft.template, saved: draft });
+        setCampaign({ ...draft.template, saved: draft, comparison });
         return;
       }
       setWorkspace(current => current?.user.id === customerId ? { ...current,
@@ -975,7 +1033,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     } catch (error) {
       if (!mounted.current || customerIdRef.current !== customerId) return;
       if (accessRefusal(error)) void refreshLimits();
-      if (error instanceof RequestError && ["draft_changed","stale_template"].includes(error.code || "")) setCampaignStale(true);
+      if (comparison) {
+        setError("Couldn’t open the latest quiz. Your edits are still here. Refresh again to check.");
+        return;
+      }
+      if (details && error instanceof RequestError && ["draft_changed","stale_template"].includes(error.code || "")) {
+        return rememberQuizConflict(error, details);
+      }
       setError(error instanceof RequestError ? problem(error) : "Couldn’t confirm your saved quiz. Reload the workspace to check the last save. Unsaved changes will be lost.");
     } finally {
       writePending.current = false;
@@ -1157,7 +1221,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         setError("This build didn’t start. Review your workspace credits before submitting again.");
         return;
       }
-      if (details && error instanceof RequestError && [403,404,409,410].includes(error.status)) setCampaignStale(true);
+      if (details && error instanceof RequestError && [403,404,409,410].includes(error.status)) return rememberQuizConflict(error, details);
       setError(problem(error));
     }
     finally { setAction(""); writePending.current = false; }
@@ -1296,9 +1360,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const splitBalance = metrics && (metrics.available_for_admission.status !== "known" ||
     metrics.available_for_admission.value !== metrics.spendable.value);
   const balance = splitBalance ? metrics.available_for_admission.value : account?.balance.credits;
-  const formatCredits = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 15 });
   const balanceValue = creditLoading ? "Reading…" : funding === "unknown" || balance == null ? "Unavailable" :
-    <>{splitBalance ? formatCredits(balance) : balance.toLocaleString()} <small>credits</small></>;
+    <>{formatCredits(balance)} <small>credits</small></>;
   const breakdown = splitBalance && [
     metrics.spendable.value == null ? "Spendable unknown" : formatCredits(metrics.spendable.value) + " spendable",
     metrics.reservations.value == null ? "Holds unknown" : formatCredits(metrics.reservations.value) + " on hold",
@@ -1932,13 +1995,14 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
           </section>
-          {campaign && !workspace.credential?.expired && <CampaignEditor privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
+          {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
+            comparison={campaign.comparison} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
             saved={campaign.saved?.campaign} saving={action === "save"}
             onSave={!activeApp && !restricted && !reviewRequired && !unverifiedReturn && (!quiz || campaign.saved) ? details => void quizAction("save", details) : undefined}
-            busy={busy} canGenerate={canGenerate} onSubmit={generate} error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access." : restricted ? "Close this form to check your workspace limits before sending another request." : "")} stale={campaignStale || uncertainWrite}
+            busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate} error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access." : restricted ? "Close this form to check your workspace limits before sending another request." : "")} stale={!!campaignStale || uncertainWrite}
             funding={restricted || reviewRequired ? undefined : funding} onRefreshCredits={() => { setError(""); void refreshCredits(); }}
             onDismiss={() => { setCampaign(null); if (!uncertainWrite) setError(""); }}
-            onRefresh={() => { setCampaign(null); if (activeApp) void openApp(activeApp); else void load(); }} />}
+            onRefresh={() => void refreshQuiz()} />}
         </div>
       </>}
   </main>;

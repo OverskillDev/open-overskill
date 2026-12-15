@@ -17,7 +17,7 @@ for (const file of ['lib/credit-account.ts', 'lib/pilot-security.ts', 'app/api/c
   fs.writeFileSync(destination, compiled.outputText);
 }
 fs.writeFileSync(path.join(output, 'lib/overskill.js'), 'exports.getUsage = async () => { throw new Error("No simulated usage response configured"); };');
-const { normalizeCreditAccountUsage, normalizeCreatorUsage, unavailableCreditAccount, creatorCreditTeamId, workspaceFundingState } = require(path.join(output, 'lib/credit-account.js'));
+const { formatCredits, normalizeCreditAccountUsage, normalizeCreatorUsage, unavailableCreditAccount, creatorCreditTeamId, workspaceFundingState } = require(path.join(output, 'lib/credit-account.js'));
 const security = require(path.join(output, 'lib/pilot-security.js'));
 const adapter = require(path.join(output, 'lib/overskill.js'));
 const route = require(path.join(output, 'app/api/credit-account/route.js'));
@@ -44,6 +44,12 @@ after(() => {
   for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name];
   Object.assign(process.env, originalEnv);
   fs.rmSync(output, { recursive: true, force: true });
+});
+
+test('the visible credit balance preserves small credits and debts and normalizes negative zero', () => {
+  for (const value of [0.0004, -0.0004, 0, -0, 1000.25]) {
+    assert.equal(formatCredits(value), (value || 0).toLocaleString(undefined, {maximumFractionDigits: 5}));
+  }
 });
 
 test('normalizer retains zero, fractional and negative balances with explicit partial provenance', () => {

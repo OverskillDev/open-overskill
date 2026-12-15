@@ -146,6 +146,8 @@ For a new app, omit both `appId` and `expectedJobId` from `POST /api/workspace/g
 
 An older text edit receives `409 workspace_changed`. A campaign form receives `409 stale_campaign`. The server checks the client’s saved revision before reading credits and checks the snapshot again when reserving the edit. A rejected stale edit never reaches generation. Keep the client's text in the editor, refresh the app, and let the client review the result and decide whether to submit a new request. A lost response requires receipt recovery instead.
 
+An explicit version conflict lets the editor compare changes in memory. For an existing app, **Refresh app** checks the same app, a newer completed job and the same template version. For a saved quiz, **Refresh workspace** reads the current library and resumes the current saved revision under the signed-in creator. Both start from the latest saved values. Only edits the creator selects return to the form. A custom button and its destination stay together. Closing the editor or reloading the page loses unsent edits. Comparison never resumes an uncertain write.
+
 Ship the workspace UI with its server. After an upgrade, clients with the old UI open should copy unsent text before reloading that tab.
 
 ## Agency limits and access
