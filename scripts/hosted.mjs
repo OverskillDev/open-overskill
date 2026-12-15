@@ -143,10 +143,13 @@ async function listen(store, config, port, bind) {
 
 try {
   const snapshot = ["backup", "restore", "upgrade-attribution", "trace-purchase", "trace-operation"].includes(command);
-  const checkedInit = command === "init" && process.argv.length === 4 && process.argv[3] === "--verify";
-  const inspectOffer = command === "check" && process.argv.length === 4 && process.argv[3] === "--offer";
-  check(snapshot ? process.argv.length === 4 : checkedInit || inspectOffer ||
-    process.argv.length === 3 && ["verify", "init", "check", "start"].includes(command), reason);
+  const args = process.argv.slice(3);
+  const agencySetup = args.at(-1) === "--agency-pilot";
+  const checkedInit = command === "init" && args[0] === "--verify" && args.length === (agencySetup ? 2 : 1);
+  const inspectOffer = command === "check" && args.length === 1 && args[0] === "--offer";
+  check(snapshot ? args.length === 1 && !agencySetup : checkedInit || inspectOffer ||
+    (agencySetup && args.length === 1 && ["verify", "check"].includes(command)) ||
+    (!args.length && ["verify", "init", "check", "start"].includes(command)), reason);
   const [major, minor] = process.versions.node.split(".").map(Number);
   check((major > 22 || (major === 22 && minor >= 23)) && process.getuid, "unsupported_runtime");
   check(realpathSync(process.cwd()) === root && !env.OPEN_OVERSKILL_BUILD_DIR &&
@@ -164,8 +167,11 @@ try {
   const pilot = loadPilotRules(env);
   const customer = loadCustomerRules(env, pilot);
   reason = "invalid_hosted_configuration";
-  let config;
-  try { config = customer.hostedConfiguration(); }
+  let config, setup;
+  try {
+    config = customer.hostedConfiguration();
+    if (agencySetup) setup = customer.agencyPilotSetup(config);
+  }
   catch (error) {
     if (error instanceof pilot.PilotError) reason = error.code;
     throw error;
@@ -174,7 +180,7 @@ try {
   check(directory && isAbsolute(directory) && directory !== root && !directory.startsWith(root + "/"), "private_volume_required");
   if (command === "verify" || checkedInit) await verifyOperator(customer, config);
   if (command === "verify") {
-    console.log(JSON.stringify({ ok:true, command, operatorVerified:true }));
+    console.log(JSON.stringify({ ok:true, command, operatorVerified:true, ...setup }));
   } else if (snapshot) {
     const CustomerStore = command === "backup" ? loadHostedStore(pilot, customer) : undefined;
     reason = command === "trace-operation" ? "operation_trace_unavailable" :
@@ -201,7 +207,7 @@ try {
       if (command !== "start") store.close();
     }
     if (command !== "start") console.log(JSON.stringify({ ok:true, command,
-      ...(checkedInit && {operatorVerified:true}), ...(offer && {offer}) }));
+      ...(checkedInit && {operatorVerified:true}), ...setup, ...(offer && {offer}) }));
   }
 } catch {
   console.log(JSON.stringify({ ok:false, reason }));

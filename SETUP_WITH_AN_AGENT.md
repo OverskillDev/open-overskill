@@ -47,6 +47,8 @@ After confirming the brand in the local demo, open **Admin → Builder → Move 
 
 The owner can [preview that brand in another builder](WHITE_LABEL.md#move-a-brand-between-builders). The file leaves the destination logo, support mailbox, design instructions, limits, client data and access unchanged. Never copy the demo database, configuration or credentials into an installation. Stop before any hosted change.
 
+For an approved private agency pilot, give the owner the [host’s first installation checklist](HOSTED_PILOT.md#first-installation-only). The service operator runs the four agency checks. Ask them to confirm that the two named clients and supervised buyer are configured with no offer. A managed invitation alone does not confirm a spending limit. Leave the runtime settings, customer identifiers and credentials with the host.
+
 ### Optional MCP server
 
 A client with local stdio support can start the installed server with `npm run --silent mcp` from the starter folder. Alternatively, replace the example absolute path in the following client configuration. No key, remote connection, shell plugin or paid subscription is needed.

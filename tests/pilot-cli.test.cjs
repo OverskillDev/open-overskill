@@ -259,6 +259,42 @@ test('hosted doctor explains direct and managed admission without exposing accou
   assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
 });
 
+test('agency doctor distinguishes a two-client first install from ordinary invitations and an existing offer', () => {
+  const directory = fixture();
+  const roster = [{subject:'buyer-private',label:'Cedar'}, {subject:'peer-private',label:'Northwind'}];
+  const env = customerLive(directory, {
+    OPEN_OVERSKILL_CREATOR_SUBJECTS: JSON.stringify(roster),
+    OPEN_OVERSKILL_LITE_PILOT:'1', OPEN_OVERSKILL_OPERATION_RECEIPTS:'1',
+    OPEN_OVERSKILL_DRAFT_ZONE:'preview.example.invalid',
+  });
+  const flags = ['--customer','--production','--agency-pilot'];
+  const inspect = (settings, success, args = flags) => {
+    const result = run('doctor', directory, settings, args);
+    assert.equal(result.status, success ? 0 : 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready, success);
+    assert.ok(!('operatorVerified' in report));
+    noCustomerSecrets(result, [env.OPEN_OVERSKILL_DATA_DIR,'buyer-private','peer-private','Cedar','Northwind','private-pack']);
+    assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
+    return report;
+  };
+  const agency = {...env,OPEN_OVERSKILL_AGENCY_PILOT_BUYER:roster[0].subject};
+  const regular = inspect(env, true, flags.slice(0,2));
+  assert.equal(regular.agencyPilot, undefined);
+  assert.match(regular.hints.join(' '), /npm run agency:doctor/);
+  assert.deepEqual(inspect(env,false).invalid, ['agency_pilot_required']);
+  assert.ok(inspect({},false).invalid.includes('agency_pilot_required'));
+  assert.deepEqual(inspect(agency,false,['--agency-pilot']).invalid, ['doctor_environment']);
+  const offer = {teamId:21,packId:'private-pack',credits:5000,priceCents:4950,expiresAt:'2030-01-02T03:04:05.000Z'};
+  const priced = inspect({...agency,OPEN_OVERSKILL_AGENCY_PILOT_OFFER:JSON.stringify(offer)},false);
+  assert.deepEqual(priced.invalid, ['agency_pilot_offer_must_be_unset']);
+  assert.equal(priced.agencyPilot,undefined);
+  const valid = inspect(agency,true);
+  assert.equal(valid.agencyPilot,true);
+  assert.equal(valid.offerConfigured,false);
+  assert.match(valid.hints.join(' '), /Managed invitations/);
+});
+
 test('hosted doctor requires an explicit operator label and never echoes it', () => {
   const directory = fixture();
   for (const slug of ['', 'private@example.invalid', 'bad label', 'open-overskill', 'bad--label', 'x'.repeat(65)]) {

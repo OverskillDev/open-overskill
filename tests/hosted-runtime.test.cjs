@@ -73,7 +73,7 @@ function fixture(t) {
   return { home, root, config, dir, file, sensitive, assertRedacted, run, query };
 }
 
-test("operator verification checks the intended workspace before writing a new volume and never prints remote data", t => {
+function verificationFixture(t) {
   const { home, run, dir, file } = fixture(t);
   const transport = join(home, "transport.mjs");
   const log = join(home, "reads");
@@ -98,7 +98,7 @@ test("operator verification checks the intended workspace before writing a new v
       return Response.json(which === "A" ? access : {creator_identity:identity});
     };
   `);
-  function invoke(action, expected, reads, { access, identity, fault, env, args } = {}) {
+  function request(action, expected, reads, { access, identity, fault, env, args } = {}) {
     fs.writeFileSync(log, "");
     const report = run(action, expected === true, {
       NODE_OPTIONS: "--import=" + pathToFileURL(transport).href, LOG_PATH: log,
@@ -111,8 +111,17 @@ test("operator verification checks the intended workspace before writing a new v
       }), ...env,
     }, ...(args || []));
     assert.equal(fs.readFileSync(log, "utf8"), reads);
-    if (expected !== true) assert.equal(report.reason, expected);
-    else if (action !== "check") assert.deepEqual(report, {ok:true, command:action, operatorVerified:true});
+    if (typeof expected === "string") assert.equal(report.reason, expected);
+    return report;
+  }
+  return { request, dir, file };
+}
+
+test("operator verification checks the intended workspace before writing a new volume and never prints remote data", t => {
+  const { request, dir, file } = verificationFixture(t);
+  function invoke(action, expected, reads, options) {
+    const report = request(action, expected, reads, options);
+    if (expected === true && action !== "check") assert.deepEqual(report, {ok:true, command:action, operatorVerified:true});
     if (action !== "check" && !(action === "init" && expected === true)) assert.deepEqual(fs.readdirSync(dir), []);
   }
   invoke("verify", "hosted_api_origin_invalid", "", {env:{OVERSKILL_API_BASE:"https://other.invalid"}});
@@ -292,6 +301,54 @@ const agencyApproval = (offer = pilotQuote) => ({OPEN_OVERSKILL_AGENCY_PILOT_OFF
 const reviewedStage = stage => ({...pilotQuote,receiptId:randomUUID(),stage,appId:"reviewed-app",
   expectedJobId:stage==="edit" ? "first-job" : "second-job",previewReviewed:true,
   ...(stage==="publish" ? {expectedPreviewVerificationId:81,expectedSourceDigest:"ab".repeat(32)} : {})});
+
+test("explicit agency pilot setup rejects an ordinary or legacy installation and any offer before reads or writes", t => {
+  const { request, dir, file } = verificationFixture(t);
+  const named = {OPEN_OVERSKILL_CREATOR_SUBJECTS:JSON.stringify(pilotRoster)};
+  const ordinary = {...named,...privateDeployment};
+  const legacy = {...named,OPEN_OVERSKILL_LITE_PILOT:"1",OPEN_OVERSKILL_SUPERVISED_BUYER:"fixture-first"};
+  const env = {...named,...agencyPilot};
+  for (const action of ["verify","init","check"]) {
+    const args = action === "init" ? ["--verify","--agency-pilot"] : ["--agency-pilot"];
+    for (const other of [{},ordinary,legacy]) {
+      request(action,"agency_pilot_required","",{env:other,args});
+    }
+    request(action,"agency_pilot_offer_must_be_unset","",{env:{...env,...agencyApproval()},args});
+    assert.deepEqual(fs.readdirSync(dir),[]);
+  }
+  for (const args of [["--agency-pilot"],["--agency-pilot","--verify"],["--verify","--agency-pilot","--offer"]]) {
+    assert.match(request("init",false,"",{env,args}).reason,/^usage_/);
+  }
+  assert.deepEqual(fs.readdirSync(dir),[]);
+  // An ordinary installation with private drafts remains valid in its own right.
+  assert.deepEqual(request("verify",true,"AC",{env:ordinary}),{ok:true,command:"verify",operatorVerified:true});
+  assert.deepEqual(request("init",true,"AC",{env:ordinary,args:["--verify"]}),{ok:true,command:"init",operatorVerified:true});
+  const before = fs.readFileSync(file);
+  request("check","original_volume_required","",{env,args:["--agency-pilot"]});
+  assert.deepEqual(fs.readFileSync(file),before);
+  assert.deepEqual(request("check",true,"",{env:ordinary}),{ok:true,command:"check"});
+});
+
+test("explicit agency pilot setup verifies the operator twice and checks the original closed volume locally", t => {
+  const { request, dir, file } = verificationFixture(t);
+  const env = {...agencyPilot,OPEN_OVERSKILL_CREATOR_SUBJECTS:JSON.stringify(pilotRoster)};
+  const args = ["--agency-pilot"];
+  const init = {env,args:["--verify",...args]};
+  const flags = {agencyPilot:true,offerConfigured:false};
+  request("check","original_volume_required","",{env,args});
+  assert.deepEqual(request("verify",true,"AC",{env,args}),{ok:true,command:"verify",operatorVerified:true,...flags});
+  request("init","operator_workspace_mismatch","A",{...init,access:{team_id:712345679}});
+  request("init","creator_onboarding_unavailable","AC",{...init,identity:{onboarding_profile:"default"}});
+  assert.deepEqual(fs.readdirSync(dir),[]);
+  assert.deepEqual(request("init",true,"AC",init),{ok:true,command:"init",operatorVerified:true,...flags});
+  const before = fs.readFileSync(file);
+  request("init","empty_private_volume_required","AC",init);
+  request("check","agency_pilot_offer_must_be_unset","",{env:{...env,...agencyApproval(reviewedStage("edit"))},args});
+  request("check","agency_pilot_required","",{env:{...env,OPEN_OVERSKILL_AGENCY_PILOT_BUYER:undefined},args});
+  assert.deepEqual(fs.readFileSync(file),before);
+  assert.deepEqual(request("check",true,"",{env,args}),{ok:true,command:"check",...flags});
+  assert.deepEqual(request("check",true,"",{env}),{ok:true,command:"check"});
+});
 
 test("offline offer check reads the designated buyer without writing, contacting a provider or revealing the offer", t => {
   const {dir, home, file, run, query, sensitive} = recoveryFixture(t,true,false,agencyPilot);
