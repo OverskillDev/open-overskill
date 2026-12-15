@@ -89,6 +89,8 @@ function publicationRef(app: CustomerApp) {
 
 export function publicWorkspaceApp(app: CustomerApp) {
   const { campaign } = app;
+  // A failed edit may still carry the app's previous preview address.
+  const hidePreview = privateDrafts() || app.status?.status === "failed" || app.status?.status === "cancelled";
   const messages = campaign ? app.messages.map(message =>
     message.role === "user" && message.content
       ? { ...message, content: campaignRequestText(message.content, campaign) }
@@ -96,7 +98,7 @@ export function publicWorkspaceApp(app: CustomerApp) {
   const payload = { id: app.id, name: app.name, prompt: app.prompt, jobId: app.jobId,
     ...(app.campaign ? { campaign: app.campaign } : {}),
     ...(privateDrafts() ? {privatePreview:true} : {}),
-    status: privateDrafts() && app.status?.app ? {...app.status,app:{...app.status.app,preview_url:null}} : app.status,
+    status: hidePreview && app.status?.app ? {...app.status,app:{...app.status.app,preview_url:null}} : app.status,
     messages, publishedUrl: privateDrafts() && app.publishedUrl && hideDraftOrigins(app.publishedUrl)!==app.publishedUrl
       ? null : app.publishedUrl, deployState: app.deployState, deployIssue: app.deployIssue,
     ...(app.deployState === "published" && {publicationRef:publicationRef(app)}),
