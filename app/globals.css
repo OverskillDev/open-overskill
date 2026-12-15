@@ -99,7 +99,7 @@ p {
 }
 ::selection {
   background: var(--accent);
-  color: #17191a;
+  color: var(--on-accent, #17191a);
 }
 .muted {
   color: var(--muted-foreground);
@@ -136,7 +136,7 @@ p {
   align-items: center;
   justify-content: center;
   background: var(--accent);
-  color: #17241a;
+  color: var(--on-accent, #17241a);
   border-radius: 9px;
   flex-shrink: 0;
 }
@@ -1746,11 +1746,13 @@ p {
 }
 
 /* High contrast text on the selected fill, darker accent text in light mode. */
-[data-brand="lagoon"] { --accent:#5de3ce; --accent-strong:#006d66; }
-[data-brand="iris"] { --accent:#bea9ff; --accent-strong:#6140b3; }
-[data-brand="peach"] { --accent:#ffb58a; --accent-strong:#a14315; }
-[data-brand="sky"] { --accent:#88cdff; --accent-strong:#155e99; }
-.dark [data-brand] { --accent-strong:var(--accent); }
+[data-brand="grass"] { --accent-strong:var(--brand-ink-light,#1e7a2b); }
+[data-brand="lagoon"] { --accent:#5de3ce; --accent-strong:var(--brand-ink-light,#006d66); }
+[data-brand="iris"] { --accent:#bea9ff; --accent-strong:var(--brand-ink-light,#6140b3); }
+[data-brand="peach"] { --accent:#ffb58a; --accent-strong:var(--brand-ink-light,#a14315); }
+[data-brand="sky"] { --accent:#88cdff; --accent-strong:var(--brand-ink-light,#155e99); }
+.dark [data-brand] { --accent-strong:var(--brand-ink-dark,var(--accent)); }
+[data-brand] :is(button,a,input,textarea):focus-visible { outline-color:var(--accent-strong); }
 
 @media (max-width:650px) {
   .site-header { flex-wrap:wrap; gap:14px; padding:18px 5vw; }

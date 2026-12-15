@@ -42,17 +42,23 @@ export default function GuidePage() {
         <section>
           <h2>01 / Run the starter</h2>
           <p>
-            Use Node 22.23 or newer. Install the dependencies and start the
-            local server. Demo mode uses fictional customers and simulates
-            generation, credits and publication without provider calls.
+            Use Node 22.23 or newer. Run these commands from the root of the
+            starter version that includes this guide. Demo mode uses fictional
+            customers and simulates generation, credits and publication without
+            provider calls.
           </p>
           <pre>
-            <code>{"git clone https://github.com/OverskillDev/open-overskill.git\ncd open-overskill\nnpm ci\nnpm run setup\nnpm run doctor -- --customer\nnpm run dev\n# Open http://127.0.0.1:3577/workspace"}</code>
+            <code>{"npm ci --include=dev\nnpm run setup\nnpm run doctor -- --customer"}</code>
           </pre>
           <p>
-            Continue as Alice, create an app, edit it, and reopen it after
-            signing out. Bob has a separate workspace. App records persist in
-            the local SQLite store; previews use a fixed template. Use the exact
+            Check for <code>ready: true</code>, <code>demo: true</code> and{" "}
+            <code>target: &quot;customer&quot;</code> before running <code>npm run dev</code>.
+            Open <code>http://127.0.0.1:3577/workspace</code> in your browser.
+          </p>
+          <p>
+            Continue as Bob, create a demo workspace, build an app, edit it and
+            reopen it after signing out and back in. Cara has a separate workspace.
+            The local SQLite store keeps app records. Use the exact
             configured origin: localhost and 127.0.0.1 are different origins.
           </p>
           <Link className="text-link" href="/workspace">
@@ -112,13 +118,23 @@ export default function GuidePage() {
             merge accounts. See CUSTOMER_AUTH.md and .env.example for the
             server configuration.
           </p>
-          <pre>
-            <code>
-              {
-                "npm run doctor -- --customer --production\nnpm run build"
-              }
-            </code>
-          </pre>
+          <p>
+            Build and rehearse first in a clean checkout without service credentials.
+            The rehearsal uses test clients and simulated purchases.
+          </p>
+          <pre><code>{"npm run build\nnpm run test:hosted"}</code></pre>
+          <p>
+            For an approved pilot, have the host supply secrets at runtime. The
+            doctor checks local settings. The second command asks Overskill to
+            confirm the agency workspace, activation and support for client accounts.
+            Neither command creates a client or buys anything.
+          </p>
+          <pre><code>{"npm run doctor -- --customer --production\nnpm run hosted:verify"}</code></pre>
+          <p>
+            Stop if either check fails. Follow the first installation steps in
+            HOSTED_PILOT.md before accepting traffic. Never initialize a second
+            database to repair an existing installation.
+          </p>
           <p>
             Customer identity, app ownership and pending operations persist
             across restart. The browser cannot select another customer’s
@@ -131,8 +147,10 @@ export default function GuidePage() {
             The local doctor checks configuration and existing storage
             permissions without contacting providers. It cannot verify a real
             sign-in, payment or deployment. Preview embedding requires an
-            approved HTTPS partner origin; the external preview link is also
-            available.
+            approved HTTPS partner origin. Anyone with a standard hosted
+            preview link may be able to open it. For private static drafts,
+            sign in and choose <strong>View private draft</strong> on the
+            latest completed build. A copied link alone does not grant access.
           </p>
           <a
             className="text-link"
@@ -181,12 +199,11 @@ export default function BuilderPage() {
         <section id="credits">
           <h2>Know which workspace uses credits</h2>
           <p>
-            Stage one uses existing Overskill packs. Each customer’s builds use
-            that customer’s creator-workspace balance and existing billing
-            settings. New Open Overskill workspaces start with zero free credits;
-            existing balances are preserved. Model access is managed by Overskill; customers do not
-            supply model API keys. Operator-funded usage, custom packs and
-            partner commissions are future possibilities.
+            Each new client workspace starts at zero. The client buys existing
+            Overskill credit packs for that workspace. Builds and edits draw
+            from the same balance. Other clients and the agency keep their own
+            credits. Overskill manages model access. Clients never need to
+            supply a model API key.
           </p>
           <p>
             On a compatible, explicitly enabled core backend, the account view
@@ -199,12 +216,11 @@ export default function BuilderPage() {
           <p>
             On a compatible backend, the read-only notice shows recorded gross
             generation usage for a dated window, spendable credits and pending
-            holds. Details distinguish cached Whop data and reported billing
-            settings. The versioned meter is a draft backend dependency; an older
-            API can show a labeled partial legacy balance instead. Refunds, net
-            charges and app-specific trial coverage are not included. Unknown
-            stays unknown. This is not a spending cap or a funding guarantee;
-            credit enforcement stays in Overskill.
+            holds. The pack-funded view shows available credits after holds.
+            It leaves out provider balances and automatic billing settings.
+            Older servers show only a partial balance. Gross usage excludes
+            refunds and non-generation activity. Missing readings stay unknown.
+            The service checks available funding again for each build.
           </p>
         </section>
         <section>

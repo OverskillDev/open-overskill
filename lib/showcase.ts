@@ -1,5 +1,6 @@
 // These fictional examples are public. A URL can select an example, never a
 // workspace, credential, custom prompt or saved operator configuration.
+export const quizAdmin = "/admin?example=agency&walkthrough=quiz";
 export const examples = [
   {
     id: "academy", audience: "Course creators", name: "Crumb Studio", mark: "CS",

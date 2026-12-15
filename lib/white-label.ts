@@ -8,15 +8,85 @@ export const palettes = {
 } as const;
 export type Brand = {
   name: string; assistant: string; welcome: string; support: string;
-  color: keyof typeof palettes; mark: string;
+  color: keyof typeof palettes; mark: string; logo?: string; customColor?: string;
 };
 export type Settings = Brand & { instructions: string; appLimit: number; dailyLimit: number };
-export type Member = { id: string; name: string; apps: number; builds: number; paused: number; state: string; expiresAt?: string | null; recovery?: "lookup" | "recover" };
-export type Dashboard = {
-  status: "active" | "approval_required" | "contact_sales"; plan: "ultra" | "enterprise" | "demo" | null;
-  teamId?: number; upgradeUrl?: string; revision: number; settings: Settings;
-  members: Member[]; total: number; history: { action: string; target: string | null; at: string }[];
+export type WorkspaceLimits = {
+  paused: boolean; apps: number; appLimit: number; builds: number; dailyLimit: number; resetsAt: string;
+  supervised?: {
+    restored?: true;
+    checkout: "closed" | "one" | "used"; build: "closed" | "one" | "used";
+    continuation?: {stage: "edit" | "publish"; appId: string; expectedJobId: string; state: "one" | "used"};
+  };
 };
-export function publicBrand({name, assistant, welcome, support, color, mark}: Settings): Brand {
-  return {name, assistant, welcome, support, color, mark};
+export type CampaignContent = {
+  title: string; headline: string; question: string;
+  choices: { label: string; result: string }[]; cta: string;
+};
+export type CampaignTemplate = CampaignContent & { id: string; version: number };
+export type ManagedCampaign = CampaignTemplate & { recipients: string[] | null };
+export type CampaignCopy = CampaignTemplate & {
+  business: string; color: Brand["color"]; destination: string;
+  // Indexed by the immutable choices on this creator's copy. Null means
+  // use the shared button text and the creator's default destination.
+  routes?: ({ cta: string; destination: string } | null)[];
+};
+
+// A public booking or funnel link, never an endpoint for this server to fetch.
+// Keep credentials, query strings, fragments and ambiguous URL encodings out.
+export function validDestination(value: string): boolean {
+  if (value.length > 300 || !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~/-]*)?$/i.test(value)) return false;
+  try {
+    const host = new URL(value).hostname;
+    const labels = host.split(".");
+    return labels.length >= 2 && host.length <= 253 && /^[a-z]{2,63}$/.test(labels.at(-1)!) &&
+      !/\.(?:local|localhost|internal|lan|home|onion)$/.test(host) &&
+      labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) &&
+      !/\/\.{1,2}(?:\/|$)/.test(value);
+  } catch { return false; }
+}
+export type Member = { id: string; name: string; apps: number; builds: number; paused: number; state: string; expiresAt?: string | null; recovery?: "lookup" | "recover" };
+export type ClientInvitation = {
+  ref: string; label: string; active: boolean; memberId?: string; previouslyInvited?: boolean;
+  // A template selection only. This is never a credential or an account ID.
+  pendingRecipient?: string;
+};
+export type Dashboard = {
+  restoredPilot?: true;
+  status: "active" | "approval_required" | "contact_sales" | "unavailable"; plan: "ultra" | "enterprise" | "demo" | null;
+  teamId?: number; upgradeUrl?: string; revision: number; settings: Settings; templates: ManagedCampaign[];
+  invitations?: ClientInvitation[]; members: Member[]; total: number; history: { action: string; target: string | null; at: string }[];
+};
+export function publicBrand({name, assistant, welcome, support, color, mark, logo, customColor}: Settings): Brand {
+  return {name, assistant, welcome, support, color, mark, ...(logo ? {logo} : {}), ...(customColor ? {customColor} : {})};
+}
+
+export const validBrandColor = (value: unknown): value is string =>
+  typeof value === "string" && /^#[a-fA-F0-9]{6}$/.test(value);
+
+// Keep the operator's exact fill. Pick label and hover colors together and
+// adjust the link tone for the surface in each theme. Reach the threshold by
+// mixing only as far as needed toward black or white, preserving the hue.
+export function brandStyle({customColor}: Pick<Brand,"customColor">): import("react").CSSProperties | undefined {
+  if (!validBrandColor(customColor)) return;
+  const rgb = [1,3,5].map(offset => parseInt(customColor.slice(offset,offset+2),16));
+  const hex = (values: number[]) => "#" + values.map(c => c.toString(16).padStart(2,"0")).join("");
+  const mix = (target: number, amount: number) => rgb.map(c => Math.round(c + (target - c)*amount));
+  const luminance = (values: number[]) => {
+    const [r,g,b] = values.map(c => c/255).map(c => c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+    return 0.2126*r + 0.7152*g + 0.0722*b;
+  };
+  function tone(dark: boolean) {
+    for (let i=0; i<=20; i++) {
+      const color = mix(dark ? 255 : 0,i/20);
+      if (dark ? luminance(color) >= 0.49 : luminance(color) <= 0.095) return hex(color);
+    }
+  }
+  const whiteLabel = luminance(rgb) < Math.sqrt(1.05 * 0.05) - 0.05;
+  return {
+    "--accent": customColor,
+    "--on-accent": whiteLabel ? "#ffffff" : "#000000",
+    "--accent-hover": hex(mix(whiteLabel ? 0 : 255,0.12)),
+    "--brand-ink-light": tone(false), "--brand-ink-dark": tone(true),
+  } as import("react").CSSProperties;
 }

@@ -1,0 +1,304 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, CalendarDays, Check, ChevronRight, Download, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
+import { brandStyle, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
+import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
+import s from "./operator.module.css";
+
+type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: boolean };
+type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
+type Props = {
+  report: Dashboard;
+  quizGuide?: boolean;
+  busy: boolean;
+  onDirty: (dirty: boolean) => void;
+  onOpen: () => void;
+  onBrowse: (index: number) => Promise<Accounts>;
+  onChange: (change: object, message: string) => Promise<string | undefined>;
+};
+
+const example: CampaignContent = {
+  title: "Project fit quiz",
+  headline: "Find your next marketing move",
+  question: "What would you like to achieve first?",
+  choices: [
+    { label: "Get more leads", result: "Start with a landing page that offers a useful guide in exchange for an email address." },
+    { label: "Book more calls", result: "Give interested visitors a short path from your offer to an open time on your calendar." },
+    { label: "Bring customers back", result: "Invite past customers to a preview of your next offer with a personal follow-up." },
+  ],
+  cta: "Book a strategy call",
+};
+
+const starters = [
+  {
+    icon: CalendarDays,
+    description: "Help a new lead choose a visit before they book.",
+    content: appointmentQuiz,
+  },
+  {
+    icon: ListChecks,
+    description: "Guide a prospect to the right part of your offer.",
+    content: funnelQuiz,
+  },
+];
+
+function QuizPreview({ content }: { content: CampaignContent }) {
+  const [selected, select] = useState<number>();
+  const answer = selected === undefined ? undefined : content.choices[selected];
+  return <aside className={s.side} aria-label="Visitor preview">
+    <div className={s.card}>
+      <div className={s.kicker}>Visitor preview · {content.title || "Untitled"}</div>
+      <div className={s.quiz}>
+        <h2>{content.headline || "Your headline"}</h2>
+        <p>{content.question || "Ask a question"}</p>
+        {content.choices.map(({label}, index) =>
+          <button type="button" key={index} aria-pressed={index === selected} onClick={()=>select(index)}>
+            {label || "Answer "+(index+1)}
+            {index === selected ? <Check size={16}/> : <ChevronRight size={16}/>}
+          </button>)}
+        <div aria-live="polite">{answer && <div key={selected} className={s.outcome}>
+          <p>{answer.result || "Your recommendation"}</p>
+          <span>{content.cta || "Button text"} <ArrowRight size={15}/></span>
+        </div>}</div>
+      </div>
+      <small>Choose an answer to see its result. Each creator adds their own business name, colors and booking or funnel link.</small>
+    </div>
+  </aside>;
+}
+
+export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onOpen, onBrowse }: Props) {
+  const [draft, setDraft] = useState<Draft>();
+  const [preview, showPreview] = useState(report.templates[0]);
+  const [error, setError] = useState("");
+  const [accounts, setAccounts] = useState<Accounts & {page:number}>({
+    members:report.members, total:report.total, invitations:report.invitations, revision:report.revision, page:0,
+  });
+  const [rosterError, setRosterError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [reading, setReading] = useState(false);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const inFlight = useRef<File | null>(null);
+  useEffect(() => () => { inFlight.current = null; }, []);
+  async function browse(page: number) {
+    if (loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const latest = await onBrowse(page);
+      setAccounts({ ...latest, page });
+      setRosterError("");
+    } catch (e) {
+      if (report.invitations) setRosterError("Couldn’t confirm the client list. Refresh accounts before publishing or download your draft to keep its wording.");
+      else setError(e instanceof Error ? e.message : "Unable to load creator accounts.");
+    }
+    finally { setLoading(false); }
+  }
+  const heading = useRef<HTMLHeadingElement>(null);
+  const editing = !!draft;
+  useEffect(() => {
+    heading.current?.focus({preventScroll:true});
+    heading.current?.scrollIntoView({block:"nearest", behavior:"instant"});
+  }, [editing]);
+
+  function open(source?: ManagedCampaign, initial = example, imported = false) {
+    const { title:original, headline, choices, question, cta } = source || initial;
+    let title = original;
+    if (!source) {
+      const key = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
+      const names = new Set(report.templates.map(t => key(t.title)));
+      for (let n = 1; names.has(key(title)); n++) {
+        const label = n === 1 ? "Copy of " : "Copy " + n + " of ";
+        title = label + original.slice(0,56-label.length).replace(/[\uD800-\uDBFF]$/u,"").trimEnd();
+      }
+    }
+    setError("");
+    const needsAudience = imported || (!source && !!report.invitations);
+    setDraft({ source, content:{ title, headline, choices, question, cta }, recipients:needsAudience ? undefined : source?.recipients ?? null, imported });
+    if (source?.recipients) void browse(0);
+    if (imported) onDirty(true);
+    onOpen();
+  }
+  async function importQuiz(file: File) {
+    if (inFlight.current || busy || report.templates.length >= 25) return;
+    setError("");
+    if (file.size > QUIZ_FILE_LIMIT) {
+      setError("Choose a quiz file of 16 KB or less.");
+      return;
+    }
+    inFlight.current = file;
+    setReading(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (inFlight.current !== file) return;
+      const offline = bytes[0] === 0x3c; // Our offline download starts with <!doctype html>.
+      // Read text locally. The file never becomes a page, an attachment or a template permission.
+      const content = offline ? readOfflineQuizV1(bytes) : parseQuizFile(bytes);
+      open(undefined, content, true);
+    } catch (e) {
+      if (inFlight.current === file) setError(e instanceof QuizValidationError ? e.message : "Couldn’t open this file. Try downloading a fresh copy from Templates.");
+    } finally {
+      if (inFlight.current === file) { inFlight.current = null; setReading(false); }
+    }
+  }
+  function close() {
+    setError(""); setDraft(undefined); onDirty(false);
+  }
+
+  if (!draft) return <section className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)}>
+    <div className={s.card}>
+      <h2 tabIndex={-1} ref={heading}>Campaign templates</h2>
+      {quizGuide ? <p>{report.templates.length === 0
+        ? <>Choose <strong>Import quiz</strong> and select the file you saved with <strong>Download offline quiz</strong>. Check the headline before sharing it with Bob.</>
+        : <>Only clients in a template’s audience can use it. In the client window, choose <strong>Your apps → Refresh templates</strong>. Find the quiz under <strong>Campaign templates</strong>. Publishing a template doesn’t put an app online.</>}
+      </p> : <p>Create a quiz once. Each client adds their own brand and booking or funnel link.</p>}
+      <div className={s.buttons+" "+s.fileButtons}>
+        <button type="button" disabled={busy || reading || report.templates.length>=25} className={s.cta} onClick={()=>open()}><Plus size={16}/> New template</button>
+        <button type="button" className={s.secondary} disabled={busy || reading || report.templates.length>=25}
+          onClick={()=>filePicker.current?.click()} aria-describedby="import-hint">
+          <Upload size={16}/>{reading ? "Checking file…" : "Import quiz"}
+        </button>
+        <input ref={filePicker} type="file" hidden className={s.filePicker}
+          accept=".html,text/html,.json,application/json"
+          aria-label="Offline quiz or quiz JSON file"
+          onChange={e=>{
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (file) void importQuiz(file);
+          }}/>
+      </div>
+      <small id="import-hint">Use the original offline quiz (.html) or quiz data (.json), up to 16 KB. Only the wording carries over.</small>
+      {error && <p role="alert" className={s.templateError}>{error}</p>}
+      {report.templates.length>=25 && <small>Library full. Withdraw one of your 25 templates before adding another.</small>}
+      {report.templates.length>0 && <h3 className={s.libraryHeading}>Your library · {report.templates.length}</h3>}
+      {report.templates.map(template => <article key={template.id} className={s.libraryEntry}>
+        <strong>{template.title}</strong>
+        <small>Version {template.version} · {template.recipients ? template.recipients.length+" selected" : "All active creators"}</small>
+        <div className={s.buttons}>
+          <button type="button" className={s.secondary} disabled={busy || reading} aria-label={"Edit "+template.title}
+            onClick={()=>open(template)}><Pencil size={14}/> Edit</button>
+          {report.templates.length>1 && <button type="button" aria-label={"Preview "+template.title} aria-pressed={template.id===preview?.id}
+            onClick={()=>showPreview(template)}>Preview</button>}
+          <button type="button" className={s.fileAction} disabled={busy || reading} aria-label={"Download "+template.title}
+            onClick={()=>{
+              setError("");
+              try { downloadQuiz(template); }
+              catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t prepare this quiz. Check its fields and try again."); }
+            }}><Download size={15}/>Download</button>
+          <button type="button" disabled={busy || reading} aria-label={"Withdraw "+template.title} onClick={()=>{
+            if (window.confirm("Withdraw “"+template.title+"” from the library? Existing client copies stay available."))
+              void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Existing copies are unchanged.");
+          }}>Withdraw</button>
+        </div>
+      </article>)}
+      {report.templates.length < 25 && <>
+        <h3 className={s.libraryHeading}>Create a new template from an example</h3>
+        {starters.map(({icon:Icon, content, description}) => <button key={content.title} type="button" disabled={busy || reading}
+          className={s.starter} aria-label={"Customize "+content.title} onClick={()=>open(undefined,content)}>
+          <Icon size={19}/><span><strong>Example · {content.title}</strong><small>{description}</small></span><ChevronRight size={16}/>
+        </button>)}
+      </>}
+    </div>
+    <QuizPreview key={preview?.id} content={preview ?? example}/>
+  </section>;
+
+  const { source, content, recipients } = draft;
+  const update = (next: Partial<Draft>) => { setError(""); setDraft({...draft,...next}); onDirty(true); };
+  const edit = (next: Partial<CampaignContent>) => update({content:{...content,...next}});
+  function choose(id: string) {
+    if (recipients) update({recipients:recipients.includes(id) ? recipients.filter(r=>r!==id) : [...recipients,id]});
+  }
+  // A hosted roster spans every page. An untrusted profile name or a visible
+  // member row alone never makes someone a new recipient.
+  const roster = accounts.invitations;
+  const eligible = roster?.flatMap(slot=>{
+    const id = slot.memberId ?? slot.pendingRecipient;
+    return slot.active && id ? [{id,name:slot.label}] : [];
+  }) ?? accounts.members;
+  const missing = (recipients || []).filter(id=>!eligible.some(m=>m.id===id));
+  const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
+  const unavailable = roster ? missing : [];
+  const conflict = accounts.revision !== report.revision
+    ? "Builder settings changed. Download draft before reloading to keep your wording. Review the latest template and audience before publishing."
+    : recipients && rosterError ? rosterError
+    : unavailable.length ? "Remove unavailable recipients before publishing. Existing client copies stay unchanged." : "";
+  const version = (source?.version ?? 0)+1;
+  return <form className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)} onSubmit={async event=>{
+    event.preventDefault();
+    if (busy || loading || conflict) return;
+    if (new Set(content.choices.map(c=>c.label.trim().toLowerCase())).size !== content.choices.length) {
+      setError("Give each answer a different label."); return;
+    }
+    if (recipients === undefined) { setError("Choose who can use this quiz before publishing."); return; }
+    if (recipients && !recipients.length) { setError("Choose at least one creator."); return; }
+    const problem = await onChange({
+      action:"template", content, recipients,
+      ...(source && {id:source.id, version:source.version}),
+    },"Version "+version+" published. Existing copies are unchanged.");
+    if (problem) setError(problem);
+  }}>
+    <fieldset className={s.card} disabled={busy}>
+      <h2 tabIndex={-1} ref={heading}>{source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      {draft.imported && <p className={s.importStatus}>Only the quiz wording came over. Your saved brand stays the same. Review each answer for private information and choose an audience. Publishing adds a new template and leaves existing copies alone.
+        {quizGuide && <> Match the headline to the quiz in your other tab. For this demo, choose <strong>Selected creators</strong>. Match Bob’s account reference and check only his name. If he just signed in, choose <strong>Refresh accounts</strong>.</>}
+      </p>}
+      <small>Use plain text you can share. Leave out private data, credentials, email addresses, links and code.</small>
+      <label>Template name<input autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
+      <label>Headline<input required maxLength={92} value={content.headline} onChange={e=>edit({headline:e.target.value})}/></label>
+      <label>Question<input required maxLength={130} value={content.question} onChange={e=>edit({question:e.target.value})}/></label>
+      {content.choices.map(({label,result},index)=>{
+        const change = (patch: Partial<typeof content.choices[number]>)=>edit({choices:content.choices.map((choice,i)=>i===index ? {...choice,...patch} : choice)});
+        return <div key={index} className={s.quizRow}>
+          <label>Answer {index+1}<input required maxLength={50} value={label} onChange={e=>change({label:e.target.value})}/></label>
+          {content.choices.length>2 && <button type="button" aria-label={"Remove answer "+(index+1)} onClick={()=>{
+            edit({choices:content.choices.filter((_,i)=>i!==index)});
+          }}><Trash2 size={15}/></button>}
+          <label>Result {index+1}<textarea required maxLength={200} rows={3} value={result}
+            onChange={e=>change({result:e.target.value.replace(/[\r\n]+/g," ")})}/></label>
+        </div>;
+      })}
+      {content.choices.length<5 && <button type="button" className={s.inline}
+        onClick={()=>edit({choices:[...content.choices,{label:"",result:""}]})}><Plus size={15}/> Add answer</button>}
+      <label>Button text<input required maxLength={42} value={content.cta} onChange={e=>edit({cta:e.target.value})}/></label>
+      <hr/>
+      <fieldset className={s.audience}>
+        <legend>Who can use this template?</legend>
+        <small>Only active creators with a workspace can make a copy. All active creators includes future clients. Existing copies stay unchanged.</small>
+        <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
+        <label><input name="audience" type="radio" checked={!!recipients} onChange={()=>{update({recipients:[]}); void browse(0);}}/>Selected creators</label>
+        {recipients && <>
+          {roster ? <small>Check each business against your invitation list. For returning clients, also match the account reference. Paused clients can use the quiz once access resumes.</small> :
+            <small>{recipients.length} of 100 selected. Match each account reference before publishing.</small>}
+          {roster && !people.length && !loading && <p className={s.emptyRoster}>Invite a client in Creators, then refresh accounts here.</p>}
+          {!!people.length && <div className={s.accounts}>
+            {people.map(({id,name})=><label key={id}>
+              <input type="checkbox" checked={recipients.includes(id)} disabled={loading || (recipients.length>=100 && !recipients.includes(id))} onChange={()=>choose(id)}/>
+              <span>{name}{roster && !!accounts.members.find(m=>m.id===id)?.paused && " · Paused"}<small>{id.startsWith("pending_") ? "Awaiting first sign-in" : id}</small></span>
+            </label>)}
+          </div>}
+          {people.some(person=>person.id.startsWith("pending_")) && <small>
+            You can assign this quiz before the client signs in. Only the invited account can use it after setup. If you revoke that invitation first, select the new invitation again.
+          </small>}
+          {unavailable.map(id=><div key={id} data-testid="unavailable-recipient" className={s.unavailableRecipient}>
+            <span id={"recipient-"+id}>{roster?.find(slot=>slot.memberId===id)?.label ?? "Previous selection"} · Unavailable<small>{id.startsWith("pending_") ? "Invitation ended before sign-in" : id}</small></span>
+            <button type="button" disabled={loading} aria-describedby={"recipient-"+id} onClick={()=>choose(id)}>Remove recipient</button>
+          </div>)}
+          <div className={s.buttons}>
+            {!roster && accounts.page>0 && <button type="button" disabled={loading} onClick={()=>void browse(accounts.page-1)}>Previous</button>}
+            <button type="button" className={s.inline} disabled={loading} onClick={()=>void browse(accounts.page)}>{loading ? "Loading…" : "Refresh accounts"}</button>
+            {!roster && (accounts.page+1)*25<accounts.total && <button type="button" disabled={loading} onClick={()=>void browse(accounts.page+1)}>Next</button>}
+          </div>
+        </>}
+      </fieldset>
+      {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
+      <div className={s.buttons}>
+        <button className={s.cta} disabled={loading || !!conflict}>{source ? "Publish version "+version : "Publish template"}</button>
+        <button type="button" onClick={()=>{
+          try { downloadQuiz(content); }
+          catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t download the draft. Review your quiz and try again."); }
+        }}><Download size={15}/>Download draft</button>
+        <button type="button" onClick={close}>Cancel</button>
+      </div>
+    </fieldset>
+    <QuizPreview key={content.choices.length} content={content}/>
+  </form>;
+}

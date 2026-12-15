@@ -46,6 +46,10 @@ try {
       try { rules.requireExternalCreatorId(combinedEnv); }
       catch { (combinedEnv.OVERSKILL_CREATOR_ID ? invalid : missing).push("OVERSKILL_CREATOR_ID"); }
     }
+    if (!rules.livePartnerSlug(combinedEnv)) {
+      (combinedEnv.OVERSKILL_PARTNER_SLUG ? invalid : missing).push("OVERSKILL_PARTNER_SLUG");
+      hints.push("Set OVERSKILL_PARTNER_SLUG to the agreed installation label. Use 2–64 lowercase letters or digits with single hyphens between words. The demo label is reserved. Live generation and hosted startup require this setting.");
+    }
     if (!combinedEnv.OVERSKILL_API_BASE) hints.push("OVERSKILL_API_BASE is unset; the server defaults to its local development API.");
     hints.push("Live settings only: credential validity, scopes, reachability, creator identity backend support, credits and approved embed origins were not checked.");
   } else {
@@ -54,6 +58,7 @@ try {
   }
   if (customerCheck) {
     const customer = loadCustomerRules(combinedEnv, rules);
+    const hosted = combinedEnv.OPEN_OVERSKILL_HOSTED === "1";
     const { isBuiltin } = await import("node:module");
     const { isAbsolute, resolve, join } = await import("node:path");
     const { lstatSync, accessSync, constants } = await import("node:fs");
@@ -70,20 +75,30 @@ try {
       // be reported by field name, using the same runtime origin validator.
       const origin = customer.customerOrigin({ ...combinedEnv, OPEN_OVERSKILL_HOSTED: "1" });
       if (rawOrigin && (rawOrigin !== rawOrigin.trim() || /[\u0000-\u001f\u007f]/.test(rawOrigin))) throw new Error("invalid_origin");
-      if (!rules.isLoopback(origin.hostname) && combinedEnv.OPEN_OVERSKILL_HOSTED !== "1") {
+      if (!rules.isLoopback(origin.hostname) && !hosted) {
         (combinedEnv.OPEN_OVERSKILL_HOSTED ? invalid : missing).push("OPEN_OVERSKILL_HOSTED");
       }
     } catch { invalid.push("OPEN_OVERSKILL_ORIGIN"); }
-    if (demo) hints.push("Customer demo requires a loopback origin; public hosting cannot use simulated identities.");
+    if (demo) hints.push("For the local customer demo, use a loopback origin and leave OPEN_OVERSKILL_HOSTED off. The hosted service requires approved live settings.");
     else {
-      if (combinedEnv.OPEN_OVERSKILL_HOSTED === "1" || combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT || combinedEnv.OPEN_OVERSKILL_PARENT_TEAM_ID) {
+      if (hosted || combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT || combinedEnv.OPEN_OVERSKILL_PARENT_TEAM_ID) {
         const subject = combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT;
         const team = combinedEnv.OPEN_OVERSKILL_PARENT_TEAM_ID;
         if (!subject) missing.push("OPEN_OVERSKILL_ADMIN_SUBJECT");
-        else if (!subject.trim() || subject.length > 512 || /[\u0000-\u001f\u007f]/.test(subject)) invalid.push("OPEN_OVERSKILL_ADMIN_SUBJECT");
+        else if (!subject.trim() || (hosted && subject !== subject.trim()) || subject.length > 512 || /[\u0000-\u001f\u007f]/.test(subject)) invalid.push("OPEN_OVERSKILL_ADMIN_SUBJECT");
         if (!team) missing.push("OPEN_OVERSKILL_PARENT_TEAM_ID");
         else if (!/^[1-9][0-9]*$/.test(team) || !Number.isSafeInteger(Number(team))) invalid.push("OPEN_OVERSKILL_PARENT_TEAM_ID");
         hints.push("Open Admin with the designated identity to check approval for this operator workspace. No subscription or enrollment was verified.");
+      }
+      if (hosted) {
+        if (!combinedEnv.OPEN_OVERSKILL_CREATOR_SUBJECTS) missing.push("OPEN_OVERSKILL_CREATOR_SUBJECTS");
+        else if (combinedEnv.OPEN_OVERSKILL_ADMIN_SUBJECT && !invalid.includes("OPEN_OVERSKILL_ADMIN_SUBJECT")) {
+          try { customer.hostedSubjects(combinedEnv); }
+          catch { invalid.push("OPEN_OVERSKILL_CREATOR_SUBJECTS"); }
+        }
+        if (!combinedEnv.OVERSKILL_PARTNER_EMBED_ORIGINS) missing.push("OVERSKILL_PARTNER_EMBED_ORIGINS");
+        else if (combinedEnv.OVERSKILL_PARTNER_EMBED_ORIGINS !== rawOrigin) invalid.push("OVERSKILL_PARTNER_EMBED_ORIGINS");
+        hints.push("Use hosted:check on the original initialized volume before starting the service. Doctor does not check its installation binding.");
       }
       const oidcBaseline = {
         OVERSKILL_MOCK: "0", OPEN_OVERSKILL_OIDC_ISSUER: "https://issuer.example.invalid",
@@ -102,6 +117,25 @@ try {
     if (combinedEnv.OPEN_OVERSKILL_ENCRYPTION_KEY) {
       try { customer.parseCustomerEncryptionKey(combinedEnv.OPEN_OVERSKILL_ENCRYPTION_KEY); }
       catch { invalid.push("OPEN_OVERSKILL_ENCRYPTION_KEY"); }
+    }
+    if (hosted) {
+      // Per-field probes provide diagnostics. The launcher's full validator
+      // remains authoritative, including for future checks with no field hint.
+      try {
+        const config = customer.hostedConfiguration(combinedEnv);
+        hints.push(config.managedAdmin
+          ? "Managed invitations. New clients start without access. The agency owner grants access in Admin → Creators."
+          : "Direct access. Listed clients can sign in without an owner invitation. Keep this format for existing direct installations only. Use named clients for new installations.");
+      } catch (error) {
+        const field = {
+          hosted_live_required: "OPEN_OVERSKILL_HOSTED",
+          hosted_origin_invalid: "OPEN_OVERSKILL_ORIGIN",
+          hosted_api_origin_invalid: "OVERSKILL_API_BASE",
+          hosted_oidc_invalid: invalid.includes("OPEN_OVERSKILL_OIDC_CLIENT_ID") ? "OPEN_OVERSKILL_OIDC_CLIENT_ID" : "OPEN_OVERSKILL_OIDC_ISSUER",
+        }[error?.code];
+        if (field && !invalid.includes(field) && !missing.includes(field)) invalid.push(field);
+        if (!missing.length && !invalid.length) invalid.push("hosted_configuration");
+      }
     }
     const dataDirectory = combinedEnv.OPEN_OVERSKILL_DATA_DIR || resolve(process.cwd(), ".data");
     try {
@@ -138,7 +172,7 @@ try {
 } catch {
   console.log(JSON.stringify({
     ready: false, missing: [], invalid: ["doctor_environment"],
-    hints: ["Run npm ci from the project first. Use npm run doctor, optionally with --customer and/or --production after --. Check NODE_ENV and environment-file readability. No configuration values were printed."],
+    hints: ["Run npm ci --include=dev from the project first. Use npm run doctor, optionally with --customer and/or --production after --. Check NODE_ENV and environment-file readability. No configuration values were printed."],
   }, null, 2));
   process.exitCode = 1;
 }

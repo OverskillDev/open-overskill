@@ -4,12 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { pathToFileURL } from "node:url";
+import { chromium, webkit } from "playwright";
 
 const cases = [
   { id: "academy", tab: "Course creators", brand: "Crumb Studio", title: "The Bread Club",
@@ -22,7 +23,7 @@ const cases = [
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const link = (root, name) => root.getByRole("link", { name, exact: true });
 
-async function startDemo(t) {
+async function startStarter(t, mode = "demo") {
   assert.ok(existsSync(".next/BUILD_ID"), "Run npm run build first");
   const dir = mkdtempSync(join(tmpdir(), "showcase-"));
   const socket = createServer().listen(0, "127.0.0.1");
@@ -33,7 +34,7 @@ async function startDemo(t) {
   const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
     env: { PATH: process.env.PATH, HOME: dir, NEXT_TELEMETRY_DISABLED: "1",
       OPEN_OVERSKILL_ORIGIN: origin, OPEN_OVERSKILL_DATA_DIR: join(dir, "db"),
-      OVERSKILL_MOCK: "1", OVERSKILL_LIVE_ENABLED: "0" },
+      OVERSKILL_MOCK: mode === "demo" ? "1" : "0", OVERSKILL_LIVE_ENABLED: "0" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   t.after(async () => {
@@ -49,10 +50,10 @@ async function startDemo(t) {
   for (let i = 0; i < 120 && server.exitCode === null; i++) {
     const me = await fetch(origin + "/api/customer/me", { redirect: "error" })
       .then(r => r.ok && r.json()).catch(() => null);
-    if (me?.demoAvailable && !me.authenticated) return origin;
+    if (me?.mode === mode && me.demoAvailable === (mode === "demo") && !me.authenticated) return origin;
     await delay(150);
   }
-  assert.fail("An isolated local demo server did not become ready");
+  assert.fail("An isolated starter server did not become ready in " + mode + " mode");
 }
 
 async function snapshot(page, name) {
@@ -66,7 +67,7 @@ async function snapshot(page, name) {
 for (const sample of cases) test("showcase to isolated creator and saved app · " + sample.id, async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const origin = await startDemo(t);
+  const origin = await startStarter(t);
   const errors = [], writes = [];
   async function profile(width) {
     const context = await browser.newContext({
@@ -96,13 +97,17 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   const tab = name => gallery.getByRole("tab", { name, exact: true });
   const selected = name => gallery.getByRole("tab", { name, exact: true, selected: true }).waitFor();
   await owner.goto(origin + "/?example=unknown&prompt=unused",{waitUntil:"networkidle"});
-  await owner.getByRole("heading", { level: 1, name: /open sourced/i }).waitFor();
-  await selected("Course creators");
-  assert.equal(await gallery.getByRole("tab").count(), 3);
-  await tab("Course creators").press("ArrowRight");
+  await owner.getByRole("heading", { level: 1, name: /Your agency’s own/i }).waitFor();
+  await gallery.locator("summary").click();
   await selected("Agencies");
-  await tab("Agencies").press("ArrowLeft");
+  assert.equal(await link(owner.getByRole("navigation", {name: "Main navigation"}), "White label").getAttribute("href"), "/white-label");
+  assert.equal(await owner.locator("#setup pre").innerText(), "npm ci --include=dev\nnpm run setup\nnpm run doctor -- --customer");
+  assert.equal(await owner.locator("footer form").count(), 0);
+  assert.equal(await gallery.getByRole("tab").count(), 3);
+  await tab("Agencies").press("ArrowRight");
   await selected("Course creators");
+  await tab("Course creators").press("ArrowLeft");
+  await selected("Agencies");
   await tab(sample.tab).click();
   await selected(sample.tab);
   assert.equal(await gallery.getByRole("tab", { selected: true }).count(), 1);
@@ -112,6 +117,7 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   await gallery.getByLabel("Preview your builder name").fill(custom);
   await button(gallery, "Apply").click();
   await gallery.frameLocator("iframe").getByText(custom,{exact:false}).waitFor();
+  assert.equal(await gallery.frameLocator("iframe").locator("header b span").innerText(),"MC");
   assert.equal(await gallery.frameLocator("iframe").locator("em").count(),0);
   await button(gallery, "Copy example link").click();
   await owner.waitForFunction(() => !!window.copiedExample);
@@ -133,6 +139,11 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   await button(owner, "Explore as Alice").click();
   await button(owner, "Load " + sample.brand).click();
   assert.equal(await owner.getByLabel("Builder name").inputValue(), sample.brand);
+  const studio = sample.id === "agency" ? "Juniper Studio" : sample.brand;
+  if (sample.id === "agency") {
+    await owner.getByLabel("Builder name").fill(studio);
+    await owner.getByLabel("Initials",{exact:true}).fill("JNS");
+  }
   assert.deepEqual(writes, ["/api/customer/demo"], "Choosing a preset must only change a draft");
   await button(owner, "Save changes").click();
   await owner.getByText(/Saved\. Changes/).waitFor();
@@ -140,7 +151,7 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
 
   const bob = await profile(390);
   await bob.goto(origin + "/workspace");
-  await link(bob, sample.brand + " home").waitFor();
+  await link(bob, studio + " home").waitFor();
   await bob.getByText("Continue as Bob").click();
   await button(bob, "Create demo workspace").click();
   await button(bob, sample.title).click();
@@ -150,6 +161,8 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   await button(bob, "Build app").click();
   const preview = bob.frameLocator('iframe[title="App preview"]');
   await preview.getByRole("heading", { name: sample.preview, exact: true }).waitFor();
+  await preview.locator("header b").filter({hasText:studio}).waitFor();
+  if(sample.id==="agency") assert.equal(await preview.locator("header b span").innerText(),"JNS");
   await preview.getByLabel(sample.choice).check();
   const changed = preview.getByRole("heading", { name: sample.edit, exact: true });
   assert.equal(await changed.count(), 0);
@@ -169,7 +182,8 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   await snapshot(bob, sample.id + "-published");
   const published = await bob.request.get(url.href, { maxRedirects: 0 });
   assert.equal(published.status(), 200);
-  assert.ok((await published.text()).includes(sample.edit));
+  const html = await published.text();
+  for(const label of [sample.edit,studio,"Powered by Overskill"]) assert.ok(html.includes(label),label);
   assert.equal((await owner.request.get(url.href, { maxRedirects: 0 })).status(), 404);
 
   await button(bob, "Sign out").click();
@@ -178,9 +192,602 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   await bob.getByText("Continue as Bob").click();
   await bob.getByRole("heading", { name: sample.title, exact: true }).click();
   await changed.waitFor();
+  assert.ok((await preview.locator("header b").innerText()).includes(studio));
   assert.equal(new URL(await link(bob, "Open demo").getAttribute("href"), origin).href, url.href);
   assert.equal(writes.filter(path => path === "/api/workspace/generate").length, 2);
   assert.equal(writes.filter(path => path.endsWith("/deploy")).length, 1);
   assert.equal(writes.includes("/api/workspace/purchases"), false);
   assert.deepEqual(errors, []);
 });
+
+test("agency shares a qualifier with two creators, updates access, withdraws and preserves independent copies", async t => {
+  const origin = await startStarter(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [], posts = [];
+  async function profile(width) {
+    const page = await browser.newPage({ viewport:{ width, height:940 }, serviceWorkers:"block", reducedMotion:"reduce" });
+    page.setDefaultTimeout(18000);
+    page.on("pageerror", ex => errors.push(ex.message));
+    await page.route("**/*", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) { errors.push("External request to " + url.origin); return route.abort(); }
+      if (req.method() === "POST") posts.push(url.pathname);
+      return route.continue();
+    });
+    return page;
+  }
+  const owner = await profile(1360);
+  await owner.goto(origin + "/admin?example=agency");
+  await button(owner, "Explore as Alice").click();
+  await button(owner, "Load Forma Studio").click();
+  await button(owner, "Save changes").click();
+  await owner.getByText(/Saved\. Changes/).waitFor();
+  await button(owner, "Templates").click();
+  await button(owner, "New template").click();
+  const title = "Growth strategy quiz";
+  await owner.getByLabel("Template name").fill(title);
+  await owner.getByLabel("Headline", { exact:true }).fill("Find your growth strategy");
+  await button(owner,"Get more leads").click();
+  await snapshot(owner,"library-editor");
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit " + title).waitFor();
+  await snapshot(owner,"library-published");
+  async function personalize(page, business, destination) {
+    await button(page, "Use " + title).click();
+    const modal = page.getByRole("dialog");
+    await modal.getByLabel("Business name").fill(business);
+    await modal.getByLabel("Question", {exact:true}).fill("Which service suits " + business + "?");
+    await modal.getByLabel("Booking or funnel URL").fill(destination);
+    await button(modal, "Book more calls").click();
+    return modal;
+  }
+  async function client(persona, width, business, destination, accent) {
+    const page = await profile(width);
+    await page.goto(origin + "/workspace");
+    await page.getByText("Continue as " + persona).click();
+    await button(page, "Create demo workspace").click();
+    const modal = await personalize(page, business, destination);
+    await modal.getByText(accent,{exact:true}).click();
+    await snapshot(page, "library-personalize-" + persona);
+    assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+    await button(modal, "Build from template").click();
+    await modal.waitFor({state:"hidden"});
+    const preview = page.frameLocator('iframe[title="App preview"]');
+    await preview.getByText(business, {exact:true}).waitFor();
+    await preview.getByText("Which service suits " + business + "?",{exact:true}).waitFor();
+    await preview.getByRole("radio",{name:"Book more calls"}).check();
+    await preview.getByText(/Give interested visitors/).waitFor();
+    await preview.locator("summary").click();
+    await preview.getByText(destination, {exact:true}).waitFor();
+    await preview.getByText(destination, {exact:true}).scrollIntoViewIfNeeded();
+    await snapshot(page,"library-preview-" + persona);
+    await button(page,"Publish demo").click();
+    await page.getByText(/Demo publishing complete/).waitFor();
+    const href = new URL(await link(page,"Open demo").getAttribute("href"), origin);
+    assert.equal(href.origin,origin);
+    return { page, href:href.href };
+  }
+  const [bob, cara] = await Promise.all([
+    client("Bob",1360,"Northwind Design","https://book.example.com/northwind","Lagoon"),
+    client("Cara",390,"Alpine Studio","https://funnel.example.com/alpine","Peach"),
+  ]);
+  assert.notEqual(bob.href, cara.href);
+  for (const [page,url] of [[owner,bob.href],[bob.page,cara.href],[cara.page,bob.href]]) {
+    assert.equal((await page.request.get(url)).status(),404);
+  }
+  // Leave a third draft open. Changing the audience must invalidate it even
+  // though both clients can continue using their existing apps.
+  await button(bob.page,"New app").click();
+  const stale = await personalize(bob.page,"Old draft","https://book.example.com/old");
+  await button(owner,"Edit " + title).click();
+  await owner.getByLabel("Headline", {exact:true}).fill("A new strategy");
+  await owner.getByLabel("Selected creators").check();
+  await owner.getByLabel(/Cara Demo/).check();
+  await button(owner,"Publish version 2").click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  await button(stale,"Build from template").click();
+  await stale.getByText(/no longer available/).waitFor();
+  await button(stale,"Refresh workspace").click();
+  await stale.waitFor({state:"hidden"});
+  const bobTitle = "Northwind Design · " + title;
+  await bob.page.getByRole("heading",{name:bobTitle}).waitFor();
+  assert.equal(await button(bob.page,"Use " + title).count(),0);
+  await cara.page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/^Your apps/}).click();
+  await button(cara.page,"Refresh templates").click();
+  await button(cara.page,"Use " + title).waitFor();
+  await cara.page.getByText("A new strategy",{exact:true}).waitFor();
+  owner.once("dialog",d=>d.accept());
+  await button(owner,"Withdraw " + title).click();
+  await owner.getByText(/Template withdrawn/).waitFor();
+  await button(cara.page,"Refresh templates").click();
+  await cara.page.getByText(/No templates are shared/).waitFor();
+  assert.equal(await button(cara.page,"Use " + title).count(),0);
+  await cara.page.getByRole("heading",{name:"Alpine Studio · " + title}).waitFor();
+  await bob.page.getByRole("heading",{name:bobTitle}).click();
+  await button(bob.page,"Edit campaign").click();
+  await bob.page.getByLabel("Booking or funnel URL").fill("https://book.example.com/revised");
+  await button(bob.page,"Apply changes").click();
+  await bob.page.getByRole("dialog").waitFor({state:"hidden"});
+  await button(bob.page,"Publish demo").click();
+  await bob.page.getByText(/Demo publishing complete/).waitFor();
+  const hostname = "quiz.northwind.test";
+  const domains = bob.page.getByRole("dialog",{name:"Custom domains"});
+  await button(bob.page,"Custom domains").click();
+  await domains.getByText(/Demo only.*fictional \.test domain/).waitFor();
+  await domains.getByLabel("Domain name").fill(hostname);
+  assert.ok(await button(domains,"Connect domain").isDisabled());
+  await domains.getByLabel("I manage this domain").check();
+  await button(domains,"Connect domain").click();
+  await domains.getByText("routing.demo.test",{exact:true}).waitFor();
+  await snapshot(bob.page,"library-domain-dns");
+  await button(domains,"Simulate verification").click();
+  await domains.getByText("Verified",{exact:true}).waitFor();
+  await domains.getByText("Active",{exact:true}).waitFor();
+  assert.equal(await button(domains,"Add another").count(),0);
+  assert.equal(await link(domains,"Visit site").count(),0);
+  await snapshot(bob.page,"library-domain-verified");
+  await button(domains,"Close domains").click();
+  await button(bob.page,"Sign out").click();
+  await bob.page.getByText("Continue as Bob").waitFor();
+  assert.equal((await bob.page.request.get(bob.href)).status(),401);
+  await bob.page.getByText("Continue as Bob").click();
+  await bob.page.getByRole("heading",{name:bobTitle}).click();
+  await button(bob.page,"Custom domains").click();
+  await domains.getByRole("heading",{name:hostname}).waitFor();
+  await domains.getByText("Active",{exact:true}).waitFor();
+  assert.equal(await link(domains,"Visit site").count(),0);
+  await button(domains,"Remove domain").click();
+  const confirmation = domains.getByLabel("Type the domain to confirm");
+  await confirmation.fill("other.northwind.test");
+  assert.ok(await button(domains,"Confirm removal").isDisabled());
+  await confirmation.fill(hostname);
+  await button(domains,"Confirm removal").click();
+  await domains.getByLabel("Domain name").waitFor();
+  await button(domains,"Close domains").click();
+  assert.equal(posts.filter(path=>path.endsWith("/domains")).length,3);
+  const html = async client => (await client.page.request.get(client.href)).text();
+  assert.match(await html(bob), /Find your growth strategy[^]*book\.example\.com\/revised/);
+  assert.match(await html(cara), /Find your growth strategy[^]*funnel\.example\.com\/alpine/);
+  assert.doesNotMatch(await html(cara), /Northwind|revised|A new strategy/);
+  assert.equal(posts.filter(path=>path==="/api/workspace/generate").length,4);
+  assert.equal(posts.includes("/api/workspace/purchases"),false);
+  assert.deepEqual(errors,[]);
+});
+
+// Open the downloaded HTML in a fresh browser profile without scripts or network.
+async function playOfflineQuiz(browser, path, viewport, headline, cta) {
+  const url = pathToFileURL(path).href;
+  const offline = await browser.newContext({ viewport, offline:true, javaScriptEnabled:false, serviceWorkers:"block" });
+  const unexpected = [];
+  offline.on("request", request => {
+    if (request.url() !== url) unexpected.push(request.url());
+  });
+  try {
+    const quiz = await offline.newPage();
+    quiz.setDefaultTimeout(8000);
+    await quiz.goto(url);
+    await quiz.getByRole("heading",{name:headline, exact:true}).waitFor();
+    assert.match(await quiz.locator("header").innerText(), /Northwind Design/);
+    assert.match(await quiz.locator("footer").innerText(), /Private sample studio/);
+    assert.equal(await quiz.locator("a,form,script,iframe,[src],[href]").count(),0);
+    await quiz.getByText("I have a specific project",{exact:true}).click();
+    await quiz.getByText(/Choose a planning session/).waitFor();
+    const answer = quiz.locator('details[name="answer"][open]');
+    await answer.getByText(cta,{exact:true}).click();
+    await answer.getByText("Tuesday at 10 am",{exact:true}).click();
+    assert.equal(await answer.locator('details[name="time"][open] p').innerText(),"Sample only. Nothing was booked or sent.");
+  } finally {
+    await offline.close();
+  }
+  assert.deepEqual(unexpected,[]);
+}
+
+function checkInstalledCopy(text) {
+  assert.doesNotMatch(text,/Quiz import is still in testing|can’t import (?:your quiz|this (?:file|quiz)) yet|test build|template sharing .*still in testing/i);
+  assert.match(text,/The version on GitHub may differ/);
+  assert.match(text,/In Admin, you can share templates with selected clients/);
+}
+
+test("installed agency can keep one playable quiz for Admin and offers JSON for older installations", async t => {
+  // No hosted identity, checkout or API access. Only the UI mode changes.
+  const origin = await startStarter(t, "live");
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844},reducedMotion:"reduce",serviceWorkers:"block"});
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",route=>{
+    const req=route.request();
+    if (new URL(req.url()).origin===origin && req.method()==="GET") return route.continue();
+    errors.push("Unexpected request");
+    return route.abort();
+  });
+  await page.goto(origin+"/?example=agency#agency",{waitUntil:"networkidle"});
+  const text = await page.locator("main").textContent();
+  checkInstalledCopy(text);
+  assert.doesNotMatch(text,/Explore as Alice|Continue as Bob|git clone|import that same file|Run the artwork approval demo/i);
+  const agency = page.locator("#agency");
+  assert.match(await agency.innerText(),/This installation lets an administrator turn a downloaded quiz into a template/);
+  assert.match(await agency.locator("#quiz-transfer").innerText(),/Templates → Import quiz.*select that same file/);
+  assert.equal(await link(agency,"Open agency admin").getAttribute("href"),"/admin");
+  assert.ok(await page.locator("#access").getByText("Paid pilot · Not open yet",{exact:true}).isVisible());
+  assert.equal(await link(agency,"Open agency admin").getAttribute("target"),"_blank");
+  await snapshot(page,"agency-import-setup-390");
+  await agency.getByText("Edit this client’s quiz",{exact:true}).click();
+  await agency.getByLabel("Quiz headline",{exact:true}).fill("Find your first consultation");
+  const [playable] = await Promise.all([page.waitForEvent("download"),button(agency,"Download offline quiz").click()]);
+  assert.equal(playable.suggestedFilename(),"northwind-design-first-appointment.html");
+  assert.match(readFileSync(await playable.path(),"utf8"),/<h1>Find your first consultation<\/h1>/);
+  await agency.getByText(/Open the file to play the quiz, or choose Import quiz/).waitFor();
+  await agency.getByText("Need a JSON file?",{exact:true}).click();
+  const [file] = await Promise.all([page.waitForEvent("download"),button(agency,"Download quiz data (JSON)").click()]);
+  assert.equal(file.suggestedFilename(),"consultation-first-appointment.quiz.json");
+  assert.equal(JSON.parse(readFileSync(await file.path(),"utf8")).content.headline,"Find your first consultation");
+  await agency.getByText(/Prepared .*Import quiz.*check the headline/).waitFor();
+  await link(page.locator("#access"),"See quiz setup").click();
+  await page.waitForURL(url=>url.hash==="#setup");
+  assert.match(await page.locator("#setup").innerText(),/Admin changes can affect real clients[\s\S]*Download offline quiz[\s\S]*Select the file you just played[\s\S]*Selected creators/);
+  await snapshot(page,"agency-import-instructions-390");
+  assert.deepEqual(errors,[]);
+});
+
+for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
+  test("agency plays a downloaded quiz and gives one client the same quiz via HTML or JSON · " + engine.name(), async t => {
+    const origin = await startStarter(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const requests = [], errors = [];
+    async function profile() {
+      const context = await browser.newContext({
+        viewport:{ width, height:width < 500 ? 812 : 940 }, serviceWorkers:"block",
+        reducedMotion:width < 500 ? "reduce" : "no-preference",
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(18000);
+      context.on("weberror",e=>errors.push(e.error().name));
+      await context.route("**/*", route => {
+        const req = route.request(), url = new URL(req.url());
+        if (url.origin !== origin) { errors.push("External request"); return route.abort(); }
+        if (req.method() === "POST") requests.push(url.pathname);
+        return route.continue();
+      });
+      return page;
+    }
+    const showcase = await profile();
+    const agencyUrl = origin + "/?example=agency#agency";
+    await showcase.goto(agencyUrl, {waitUntil:"networkidle"});
+    const agency = showcase.locator("#agency");
+    const title = "First appointment", headline = "Find your first consultation", cta = "Choose a time";
+    const visitor = agency.getByRole("region",{name:"Visitor preview"});
+    await agency.getByRole("heading",{name:"One template, two client quizzes",exact:true}).waitFor();
+    await agency.getByText(/Your builder name appears on both quizzes.*Edits change only the selected client’s copy/).waitFor();
+    await agency.getByText(/host the builder on your domain.*turn your templates into apps for their customers.*your brand appears alongside “Powered by Overskill/i).waitFor();
+    await agency.getByText(/Local demo.*import that same file in Admin/).waitFor();
+    await agency.getByText(/Admin saves your brand and templates.*AI, payments and bookings are off/).waitFor();
+    checkInstalledCopy(await showcase.locator("main").textContent());
+    const example = agency.getByRole("link",{name:"Try the sample quiz",exact:true});
+    assert.equal(await example.getAttribute("href"),"#sample-quiz");
+    const offer = agency.getByText(/Approved agencies would pay for the builder/);
+    assert.match(await offer.innerText(),/The paid pilot hasn’t opened.*invite clients.*Clients would buy their own AI credits/);
+    assert.ok(await offer.evaluate(el=>el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom<=innerHeight),"show hosted availability before scrolling");
+    await visitor.getByText("Visitor view",{exact:true}).waitFor();
+    const access = showcase.locator("#access");
+    assert.ok(await access.getByRole("heading",{name:"Give a client your quiz"}).isVisible());
+    assert.match(await access.locator("#starter-scope").innerText(),/offline quiz into a reusable template.*choose who gets a copy/);
+    assert.ok(await access.getByText("Paid pilot · Not open yet",{exact:true}).isVisible());
+    assert.equal(await access.getByRole("link").first().innerText(),"Share a quiz with a demo client");
+    assert.equal(await link(access,"Get the code on GitHub").getAttribute("aria-describedby"),"starter-scope");
+    assert.equal(await link(access,"Ask about the pilot").getAttribute("href"),"/white-label#eligibility");
+    const setup = showcase.locator("#setup");
+    const setupLink = width < 500 ? link(showcase,"Share a quiz with a demo client") : link(showcase,"Get the code");
+    await setupLink.click();
+    await showcase.waitForURL(url=>url.hash==="#setup");
+    assert.match(await setup.innerText(), /Give one client your quiz/);
+    assert.doesNotMatch(await setup.innerText(),/Brand launch|artwork|coaching|invite a tester/i);
+    const setupAdmin = link(setup,"Open quiz setup in a new tab");
+    assert.equal(await setupAdmin.getAttribute("href"),"/admin?example=agency&walkthrough=quiz");
+    assert.equal(await setupAdmin.getAttribute("rel"),"noopener noreferrer");
+    assert.equal(await setupAdmin.getAttribute("target"),"_blank");
+    await snapshot(showcase,"quiz-steps-"+width);
+    await link(setup,"Edit this client’s quiz").press("Enter");
+    await showcase.waitForURL(url=>url.hash==="#quiz-editor");
+    await agency.getByLabel("Quiz headline",{exact:true}).waitFor();
+    assert.equal(await agency.locator("#quiz-editor").evaluate(node=>node.open),true);
+    await agency.getByLabel("Builder name",{exact:true}).fill("Private sample studio");
+    assert.equal(await agency.getByLabel("Starting template").locator("option:checked").innerText(),title);
+    await agency.getByLabel("Quiz headline",{exact:true}).fill(headline);
+    await agency.getByLabel("Button text",{exact:true}).fill(cta);
+    if (width < 500) await button(agency,"Try quiz").click();
+    await button(visitor,"I have a specific project").click();
+    await button(visitor,cta).click();
+    await button(visitor,"Tuesday at 10 am").click();
+    await visitor.getByRole("status").getByText(/Tuesday at 10 am.*Nothing was booked or sent/).waitFor();
+    await button(agency,"Cedar Fitness").click();
+    await visitor.getByRole("heading",{name:"Which training session should you try?",exact:true}).waitFor();
+    await button(agency,"Northwind Design").click();
+    await visitor.getByRole("heading",{name:headline,exact:true}).waitFor();
+
+    const folder = mkdtempSync(join(tmpdir(),"agency-quiz-"));
+    t.after(() => rmSync(folder,{recursive:true,force:true}));
+    async function downloadQuiz(label, filename) {
+      const [file] = await Promise.all([showcase.waitForEvent("download"), button(agency,label).click()]);
+      assert.equal(file.suggestedFilename(),filename);
+      const path = join(folder,filename);
+      await file.saveAs(path);
+      return path;
+    }
+    const offlinePath = await downloadQuiz("Download offline quiz","northwind-design-first-appointment.html");
+    await playOfflineQuiz(browser,offlinePath,showcase.viewportSize(),headline,cta);
+    if (width < 500) await button(visitor,"Go to editor").click();
+    await snapshot(showcase,"agency-export-"+width);
+    assert.equal(await button(agency,"Download quiz data (JSON)").count(),0);
+    await agency.getByText("Need a JSON file?",{exact:true}).press("Enter");
+    await button(agency,"Cedar Fitness").click();
+    const gymFile = await downloadQuiz("Download quiz data (JSON)","fitness-first-appointment.quiz.json");
+    assert.equal(JSON.parse(readFileSync(gymFile)).content.headline,"Which training session should you try?");
+    await agency.getByLabel("Starting template").selectOption({label:"Funnel health check"});
+    await button(agency,"Northwind Design").click();
+    assert.equal(await agency.getByLabel("Starting template").locator("option:checked").innerText(),"First appointment");
+    const jsonPath = await downloadQuiz("Download quiz data (JSON)","consultation-first-appointment.quiz.json");
+    await agency.getByText(/consultation-first-appointment\.quiz\.json for Northwind Design/).waitFor();
+    const sample = readFileSync(jsonPath);
+    const exported = JSON.parse(sample);
+    assert.equal(exported.content.title,title);
+    assert.equal(exported.content.headline,headline);
+    assert.equal(exported.content.cta,cta);
+    assert.doesNotMatch(sample.toString(),/Private sample studio|Northwind|Cedar|\.example\b|https?:|destination|recipients|audience/i);
+    assert.equal(showcase.url(),agencyUrl.replace("#agency","#quiz-editor"));
+    assert.deepEqual(requests,[]);
+    const instructions = await agency.getByText("Templates → Import quiz",{exact:true}).locator("..").innerText();
+    assert.match(instructions,/Download offline quiz.*one playable file.*Templates → Import quiz.*same file/);
+    const openAdmin = link(agency,"Open agency admin");
+    assert.equal(await openAdmin.getAttribute("rel"),"noopener noreferrer");
+    if (width >= 500) await setupLink.click();
+    const [owner] = await Promise.all([showcase.context().waitForEvent("page"), (width < 500 ? openAdmin : setupAdmin).click()]);
+    owner.setDefaultTimeout(15000);
+    await owner.waitForURL(origin + "/admin?example=agency&walkthrough=quiz");
+    assert.ok(await owner.evaluate(()=> window.opener === null && document.referrer === ""));
+    assert.equal(await agency.getByLabel("Quiz headline",{exact:true}).inputValue(),headline);
+    assert.equal(await agency.getByLabel("Builder name",{exact:true}).inputValue(),"Private sample studio");
+    await owner.getByText(/Alice runs this demo agency/).waitFor();
+    await button(owner,"Explore as Alice").click();
+    await owner.getByRole("heading",{name:"Share your quiz with a client"}).waitFor();
+    assert.doesNotMatch(await owner.locator("body").innerText(), /Brand launch|Private sample studio|Find your first consultation/);
+    await button(owner,"Load Forma Studio").click();
+    assert.equal(await button(owner,"Continue to Templates").count(),0);
+    assert.ok(await button(owner,"Templates").isDisabled());
+    assert.match(await owner.getByLabel("Design instructions").inputValue(), /short quiz/);
+    await button(owner,"Save changes").click();
+    await owner.getByText(/Saved\. Changes/).waitFor();
+    const next = owner.getByRole("heading",{name:/Forma Studio · Set up your demo client/});
+    await next.waitFor();
+    assert.ok(await next.evaluate(el=>el === document.activeElement && el.getBoundingClientRect().top >= 0 &&
+      el.getBoundingClientRect().bottom < innerHeight));
+    const handoff = next.locator("..");
+    await owner.evaluate(() => {
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=> { window.demoCopy = text; }}});
+    });
+    await button(handoff,"Copy workspace link").click();
+    await handoff.getByText("Workspace link copied.").waitFor();
+    const workspaceUrl = await owner.evaluate(()=>window.demoCopy);
+    assert.equal(workspaceUrl,await handoff.locator("code").innerText());
+    assert.equal(workspaceUrl,origin+"/workspace");
+    assert.match(await handoff.innerText(), /Continue as Bob.*account reference.*Credits & account/s);
+    if (width < 500) assert.equal(await handoff.evaluate(el=>el.getAnimations().length),0);
+    await owner.waitForFunction(()=>!document.getAnimations().some(a=>a.playState==="running"));
+    assert.ok(await handoff.evaluate(el => el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom<=innerHeight));
+    await snapshot(owner,"quiz-client-setup-"+width);
+    const client = await profile();
+    await client.goto(workspaceUrl);
+    await client.getByText("Continue as Bob").click();
+    await button(client,"Create demo workspace").click();
+    await client.getByLabel("Describe your new app").waitFor();
+    await button(client,"Credits & account").click();
+    const bobRef = await client.getByText(/^Account reference /).locator("code").innerText();
+    assert.ok(bobRef);
+    await client.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/^Your apps/}).click();
+    await button(owner,"Continue to Templates").click();
+    await owner.getByText(/select the file you saved with/).waitFor();
+    assert.equal(await button(owner,"Templates").getAttribute("aria-pressed"),"true");
+    assert.ok(await owner.getByRole("heading",{name:"Campaign templates",exact:true}).evaluate(el=>el===document.activeElement));
+    const input = owner.getByLabel("Offline quiz or quiz JSON file");
+    assert.match(await input.getAttribute("accept"),/\.html.*\.json/);
+    const send = buffer => input.setInputFiles({name:"agency.quiz.json",mimeType:"application/json",buffer});
+    async function importQuiz(file) {
+      const [picker] = await Promise.all([owner.waitForEvent("filechooser"), button(owner,"Import quiz").click()]);
+      await picker.setFiles(file);
+    }
+    const saved = () => requests.filter(path=>path==="/api/operator").length;
+    await button(owner,"Import quiz").waitFor();
+    await snapshot(owner,"quiz-examples-"+width);
+    const before = saved();
+    const bad = Buffer.concat([readFileSync(offlinePath), Buffer.from("private extra note")]);
+    await importQuiz({name:"changed.html",mimeType:"text/html",buffer:bad});
+    await owner.getByRole("alert").filter({hasText:/original file from Download offline quiz/}).waitFor();
+    assert.doesNotMatch(await owner.locator("body").innerText(),/private extra note/);
+    assert.equal(await owner.getByRole("heading",{name:"Review imported quiz"}).count(),0);
+    assert.equal(saved(),before);
+    await send(Buffer.alloc(16385));
+    await owner.getByRole("alert").filter({hasText:/16 KB/}).waitFor();
+    await send(Buffer.from('{"confidential-secret"'));
+    await owner.getByRole("alert").filter({hasText:/UTF-8/}).waitFor();
+    assert.doesNotMatch(await owner.locator("body").innerText(),/confidential-secret/);
+    assert.equal(saved(),before);
+
+    await button(owner,"Customize "+title).click();
+    await button(owner,"I’m already a client").click();
+    await owner.getByRole("complementary",{name:"Visitor preview"}).getByText(/Schedule a follow-up/).waitFor();
+    await button(owner,"Cancel").click();
+    // Exercise the original JSON transfer on mobile and the same file the
+    // owner just played on desktop. Both paths must require a fresh audience.
+    await importQuiz(width < 500 ? jsonPath : offlinePath);
+    await owner.getByText(/Match Bob’s account reference/).waitFor();
+    await owner.getByText(/Only the quiz wording came over/).waitFor();
+    const review = owner.getByRole("heading",{name:"Review imported quiz"});
+    await owner.waitForFunction(()=>document.activeElement?.textContent === "Review imported quiz");
+    assert.ok(await review.isVisible());
+    assert.doesNotMatch(await owner.locator("body").innerText(),/Private sample studio|Northwind Design|Cedar Fitness/);
+    if (width < 500) assert.equal(await owner.getByText(/Only the quiz wording came over/).evaluate(el=>el.getAnimations().length),0);
+    await snapshot(owner,"quiz-wording-review-"+width);
+    await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+    assert.equal(await owner.getByLabel("Headline",{exact:true}).inputValue(),headline);
+    assert.equal(await owner.getByLabel("Button text",{exact:true}).inputValue(),cta);
+    assert.ok(!await owner.getByLabel("All active creators").isChecked());
+    assert.ok(!await owner.getByLabel("Selected creators").isChecked());
+    await button(owner,"Publish template").click();
+    await owner.getByRole("alert").filter({hasText:/Choose who/}).waitFor();
+    assert.equal(saved(),before);
+    await owner.getByLabel("Selected creators").check();
+    await owner.locator("label").filter({hasText:"Bob Demo"}).filter({hasText:bobRef}).getByRole("checkbox").check();
+    await button(owner,"Publish template").click();
+    await button(owner,"Download "+title).waitFor();
+    await owner.getByText(/Version 1 · 1 selected/).waitFor();
+    await owner.getByText(/Publishing a template doesn’t put an app online/).waitFor();
+    const saveQuiz = async title => {
+      const file = owner.waitForEvent("download");
+      await button(owner,"Download "+title).click();
+      const receipt = await file;
+      assert.match(receipt.suggestedFilename(),/^[a-z0-9-]+\.quiz\.json$/);
+      const bytes = readFileSync(await receipt.path());
+      const data = JSON.parse(bytes);
+      assert.deepEqual(Object.keys(data).sort(),["content","format","version"]);
+      assert.equal(data.format,"open-overskill-quiz");
+      assert.equal(data.version,1);
+      assert.equal(data.content.title,title);
+      assert.deepEqual(Object.keys(data.content).sort(),["choices","cta","headline","question","title"]);
+      assert.ok(data.content.choices.every(choice=>Object.keys(choice).sort().join()==="label,result"));
+      assert.doesNotMatch(bytes.toString(),/Bob Demo|recipients|destination|https?:|@|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+      if (width===1360 && process.env.WHITE_LABEL_SHOTS) {
+        await receipt.saveAs(join(process.env.WHITE_LABEL_SHOTS, receipt.suggestedFilename()));
+      }
+      return bytes;
+    };
+    const bytes = await saveQuiz(title);
+    assert.deepEqual(JSON.parse(bytes),exported,"The published template preserves only the edited quiz wording");
+    const previous = saved();
+    await send(Buffer.from(JSON.stringify({...JSON.parse(bytes),recipients:["private-account"]})));
+    await owner.getByRole("alert").filter({hasText:/fields/}).waitFor();
+    assert.doesNotMatch(await owner.locator("body").innerText(),/private-account/);
+    await importQuiz({name:"first.quiz.json",mimeType:"application/json",buffer:bytes});
+    const heading = owner.getByRole("heading",{name:"Review imported quiz"});
+    await heading.waitFor();
+    await owner.waitForFunction(()=>document.activeElement?.textContent === "Review imported quiz");
+    assert.equal(await owner.getByLabel("Template name").inputValue(),"Copy of "+title);
+    assert.equal(await owner.getByLabel("All active creators").isChecked(),false);
+    assert.equal(await owner.getByLabel("Selected creators").isChecked(),false);
+    await snapshot(owner,"quiz-import-"+width);
+    await button(owner,"Publish template").click();
+    await owner.getByRole("alert").filter({hasText:/Choose who/}).waitFor();
+    assert.equal(saved(),previous);
+    await button(owner,"Cancel").click();
+    await send(bytes);
+    await heading.waitFor();
+    assert.equal(saved(),previous);
+    const renamed = "Consultation planner";
+    await owner.getByLabel("Template name").fill(renamed);
+    await owner.getByLabel("Headline",{exact:true}).fill("Plan your first consultation");
+    await owner.getByLabel("All active creators").check();
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit "+renamed).waitFor();
+    assert.equal(saved(),previous+1);
+    assert.deepEqual(await saveQuiz(title),bytes);
+    await owner.getByText(/Version 1 · 1 selected/).waitFor();
+    await button(owner,"Customize Funnel health check").click();
+    await button(owner,"At checkout").click();
+    await owner.getByRole("complementary",{name:"Visitor preview"}).getByText(/Test checkout on your phone/).waitFor();
+    await button(owner,"Publish template").click();
+    await button(owner,"Download Funnel health check").waitFor();
+    await saveQuiz("Funnel health check");
+    await button(owner,"Customize "+title).click();
+    assert.equal(await owner.getByLabel("Template name").inputValue(),"Copy of "+title);
+    await owner.getByLabel("Template name").fill("FIRST  appointment");
+    await button(owner,"Publish template").click();
+    await owner.getByRole("alert").filter({hasText:/Another quiz uses this name/}).waitFor();
+    await button(owner,"Cancel").click();
+    await send(bytes);
+    await heading.waitFor();
+    await owner.getByLabel("Template name").fill("Offer review");
+    await owner.getByLabel("Selected creators").check();
+    await owner.getByLabel(/Bob Demo/).check();
+    // An unrelated builder edit wins in another tab. Preserve the quiz as
+    // wording only and force fresh audience selection after importing it.
+    const newer = await owner.context().newPage();
+    await newer.goto(origin+"/admin");
+    await newer.getByLabel("Sign-in headline").fill("Plan a client campaign");
+    await newer.getByLabel("Builder name").fill("Juniper Studio");
+    await button(newer,"Save changes").click();
+    await newer.getByText(/Saved\. Changes/).waitFor();
+    await newer.close();
+    await button(owner,"Publish template").click();
+    await owner.getByRole("alert").filter({hasText:/Download draft before reloading/}).waitFor();
+    assert.equal(await owner.getByLabel("Template name").inputValue(),"Offer review");
+    const savedDraft = owner.waitForEvent("download");
+    await button(owner,"Download draft").click();
+    const draftBytes = readFileSync(await (await savedDraft).path());
+    const expected = JSON.parse(bytes);
+    expected.content.title = "Offer review";
+    assert.deepEqual(JSON.parse(draftBytes),expected);
+    await owner.reload();
+    await button(owner,"Templates").click();
+    await button(owner,"Edit "+renamed).waitFor();
+    assert.equal(await button(owner,"Edit Offer review").count(),0);
+    await send(draftBytes);
+    await heading.waitFor();
+    assert.equal(await owner.getByLabel("Template name").inputValue(),"Offer review");
+    assert.equal(await owner.getByLabel("Selected creators").isChecked(),false);
+    assert.equal(await owner.getByLabel("All active creators").isChecked(),false);
+    await button(owner,"Cancel").click();
+    await snapshot(owner,"quiz-library-"+width);
+    const idea = client.getByLabel("Describe your new app");
+    await idea.fill("Unsent idea from this client");
+    const refresh = button(client,"Refresh templates");
+    assert.equal(await refresh.count(),1,"A client already signed in can find a newly shared quiz without reloading");
+    await client.route("**/api/workspace?view=templates",r=>r.fulfill({status:503,json:{}}),{times:1});
+    await refresh.click();
+    await client.getByText(/Couldn’t check templates/).waitFor();
+    assert.equal(await idea.inputValue(),"Unsent idea from this client");
+    const response = client.waitForResponse(r=>r.url()===origin+"/api/workspace?view=templates");
+    await refresh.click();
+    const library = await (await response).json();
+    assert.deepEqual(library.templates.map(t=>t.title).sort(),[title,renamed,"Funnel health check"].sort());
+    for (const key of ["user","apps","credential","operator"]) assert.ok(!(key in library));
+    await button(client,"Use "+title).waitFor();
+    await button(client,"Use "+renamed).waitFor();
+    await client.getByRole("link",{name:"Juniper Studio home"}).waitFor();
+    await client.waitForFunction(()=>document.title.includes("Juniper Studio"));
+    assert.equal(await idea.inputValue(),"Unsent idea from this client");
+    await button(client,"Use "+title).scrollIntoViewIfNeeded();
+    await snapshot(client,"quiz-refresh-"+width);
+    const other = await profile();
+    await other.goto(origin+"/workspace");
+    await other.getByText("Continue as Cara").click();
+    await button(other,"Create demo workspace").click();
+    await button(other,"Use "+renamed).waitFor();
+    assert.equal(await button(other,"Use "+title).count(),0);
+    assert.equal(await button(other,"Download "+renamed).count(),0);
+    await button(client,"Use "+title).click();
+    const modal = client.getByRole("dialog");
+    const business = "River Studio", destination = "https://book.example.com/river";
+    assert.equal(await modal.getByLabel("Booking or funnel URL").inputValue(),"");
+    await modal.getByLabel("Business name").fill(business);
+    await modal.getByLabel("Booking or funnel URL").fill(destination);
+    await button(modal,"Build from template").click();
+    await modal.waitFor({state:"hidden"});
+    const preview = link(client,"Open preview in new tab");
+    await preview.waitFor();
+    const url = new URL(await preview.getAttribute("href"),origin);
+    assert.equal(url.origin,origin);
+    assert.match(url.pathname,/^\/api\/workspace\/apps\/[^/]+\/preview$/);
+    const result = await client.request.get(url.href,{maxRedirects:0});
+    assert.equal(result.status(),200);
+    const html = await result.text();
+    for(const text of [business,destination,headline,cta,"Built with Juniper Studio · Powered by Overskill"]) assert.ok(html.includes(text),text);
+    assert.doesNotMatch(html,/Private sample studio|Northwind|Cedar/);
+    assert.equal((await other.request.get(url.href,{maxRedirects:0})).status(),404);
+    assert.equal(requests.filter(path=>path==="/api/workspace/generate").length,1);
+    assert.equal(requests.includes("/api/workspace/purchases"),false);
+    assert.deepEqual(errors,[]);
+  });
+}

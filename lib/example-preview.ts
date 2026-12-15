@@ -142,13 +142,24 @@ const styles = `
   @media(prefers-reduced-motion:reduce){label,.track i{transition:none}}
 `;
 
-export function examplePreview(app: SampleState, brand?: string) {
+// A temporary name in the gallery has no saved initials. Never pair it
+// with another studio's initials. An explicitly blank mark uses the builder icon.
+export function exampleMark(example: Example, name?: string, mark?: string) {
+  if (mark !== undefined) return mark || "‹/›";
+  const label = name?.trim();
+  if (!label || label === example.name) return example.mark;
+  return label.split(/\s+/u).filter(word => /^[\p{L}\p{N}]/u.test(word))
+    .slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase() || "‹/›";
+}
+
+export function examplePreview(app: SampleState, brand?: string, mark?: string) {
   const example = findExample(app.demoExample?.id);
   if (!example) return;
   const sample = samples[example.id];
-  // The gallery can preview a local name. Only insert it as escaped text.
-  const label = (brand?.trim().slice(0,36) || example.name)
+  const escapeText = (value:string) => value
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const label = escapeText(brand?.trim().slice(0,36) || example.name);
+  const initials = escapeText(exampleMark(example,brand,mark));
   const extra = app.demoExample?.edited
     ? `<section><small>Added in your edit</small><h2>${example.editTitle}</h2>
        <fieldset aria-label="${example.editTitle}">${sample.checklist.map(task =>
@@ -158,7 +169,7 @@ export function examplePreview(app: SampleState, brand?: string) {
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${example.title} · Demo</title><style>${styles}</style></head>
     <body class="${example.id}"><main>
-      <header><b><span>${example.mark}</span>${label}</b><small>Interactive demo</small></header>
+      <header><b><span>${initials}</span>${label}</b><small>Interactive demo</small></header>
       <div class="hero"><div><small>${sample.category}</small><h1>${example.title}</h1><p>${sample.subtitle}</p></div>
         <svg viewBox="0 0 180 146" aria-hidden="true">${sample.art}</svg>
       </div>

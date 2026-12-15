@@ -35,6 +35,14 @@ function store(): PilotStore {
   return globalStore.__openOverskillPilot ??= { sessions: new Map(), loginAttempts: [] };
 }
 
+// Public app metadata, independent of the editable brand, login and billing IDs.
+// This local check cannot confirm who was assigned the label.
+export function livePartnerSlug(env: Record<string, string | undefined> = process.env): string | undefined {
+  const slug = env.OVERSKILL_PARTNER_SLUG;
+  return slug && slug.length >= 2 && slug.length <= 64 && slug !== "open-overskill" &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? slug : undefined;
+}
+
 export function isDemoMode(env = process.env): boolean {
   // Possession of a partner key alone must never turn on paid operations.
   return !["0", "false"].includes((env.OVERSKILL_MOCK || "1").toLowerCase());
@@ -200,6 +208,10 @@ export function requireGenerationCapacity(session: PilotSession) {
 }
 
 export async function readJsonObject(req: Request, limit = 20_000): Promise<Record<string, unknown>> {
+  return (await readJsonEnvelope(req, limit)).body;
+}
+
+export async function readJsonEnvelope(req: Request, limit: number) {
   if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     throw new PilotError(415, "json_required", "Send an application/json request body.");
   }
@@ -224,7 +236,7 @@ export async function readJsonObject(req: Request, limit = 20_000): Promise<Reco
   try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
   catch { throw new PilotError(400, "invalid_json", "Request body must be valid JSON."); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new PilotError(400, "invalid_body", "Request body must be a JSON object.");
-  return parsed as Record<string, unknown>;
+  return { body: parsed as Record<string, unknown>, size };
 }
 
 export function inputString(value: unknown, name: string, max: number, required = true): string | undefined {

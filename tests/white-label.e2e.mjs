@@ -2,15 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { createServer as https } from "node:https";
+import { request } from "node:http";
+import { createServer as https, request as tlsRequest } from "node:https";
 import { createServer as tcp } from "node:net";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { createRequire } from "node:module";
 
 async function listen(server) {
   server.listen(0,"127.0.0.1");
@@ -19,121 +21,3943 @@ async function listen(server) {
 }
 const encode = data=>Buffer.from(JSON.stringify(data)).toString("base64url");
 const button = (page,name)=>page.getByRole("button",{name,exact:true});
+async function checkOpenAction(page) {
+  const open=button(page,"Open app");
+  await open.waitFor();
+  const form=await open.evaluate(el=>({
+    action:el.form.getAttribute("action"),method:el.form.method,target:el.form.target,
+    rel:el.form.rel,fields:Object.fromEntries(new FormData(el.form)),
+  }));
+  assert.match(form.action,/^\/api\/workspace\/apps\/[A-Za-z0-9_-]+$/);
+  assert.equal(form.method,"get");
+  assert.equal(form.target,"_blank");
+  assert.match(form.rel,/noreferrer/);
+  assert.deepEqual(Object.keys(form.fields),["view","release"]);
+  assert.equal(form.fields.view,"open");
+  assert.match(form.fields.release,/^[a-f0-9]{64}$/);
+  assert.equal(await page.getByRole("link",{name:"Open app",exact:true}).count(),0);
+  return form.fields.release;
+}
 const snapshot = async (page,name)=>{
   if(process.env.WHITE_LABEL_SHOTS) await page.screenshot({path:join(process.env.WHITE_LABEL_SHOTS,name+".png")});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),name+" overflows");
 };
 
-async function run(t,fixture) {
-  const dir=mkdtempSync(join(tmpdir(),"white-label-browser-"));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+async function checkSetupSidebar(page) {
+  const sidebar = page.locator("aside").filter({ has: button(page, "Sign out") });
+  assert.ok(await button(sidebar, "Sign out").isVisible());
+  assert.equal(await sidebar.locator("button").count(), 1, "Only sign-out is available before workspace setup");
+  assert.equal(await sidebar.locator("nav, #workspace-balance").count(), 0);
+  assert.equal(await sidebar.getByText(/^(Demo|Personal) workspace$/).count(), 0);
+}
+
+async function checkSetupNotice(page, demo) {
+  const create = button(page, demo ? "Create demo workspace" : "Create workspace");
+  await create.waitFor();
+  await checkSetupSidebar(page);
+  assert.equal(await create.getAttribute("aria-describedby"),"workspace-setup-notice workspace-setup-credits");
+  const notice = page.locator("#workspace-setup-notice");
+  assert.ok(await notice.isVisible());
+  const creditText = await page.locator("#workspace-setup-credits").innerText();
+  if (demo) {
+    assert.doesNotMatch(await notice.innerText(), /sends Overskill/);
+    assert.match(creditText, /local demo data with simulated credits only/);
+  } else {
+    assert.match(await notice.innerText(), /sends Overskill your verified email, a workspace name based on your profile name and a stable creator ID/);
+    assert.match(creditText, /0 credits.*does not buy a pack/);
+  }
+}
+
+async function checkGenerationNotice(control, demo) {
+  await control.waitFor();
+  const form = control.locator("xpath=ancestor::form[1]");
+  if (demo) {
+    const copy = await form.innerText();
+    assert.match(copy, /simulated generation|Simulated edit|Local demo/);
+    assert.doesNotMatch(copy, /negative balance|estimated hold/);
+  } else {
+    const id = await control.getAttribute("aria-describedby");
+    assert.ok(id);
+    const notice = form.locator("#"+id);
+    assert.ok(await notice.isVisible());
+    assert.match(await notice.innerText(), /Builds and edits use workspace credits.*exceed the estimated hold.*negative balance/);
+  }
+  assert.ok(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+}
+
+// A private TLS edge in front of the actual hosted launcher. The two synthetic
+// domains resolve only inside this browser. Node's provider and core requests
+// stay on the local fixture even though deployment config uses the real API base.
+async function hostedGateway(t,dir,tls,port,providerPort,env,draft) {
+  const proxy=https(tls,(req,res)=>{
+    if(draft) {
+      // Observe requests at the TLS edge. Never inspect or rewrite the handoff.
+      const onDraft=req.headers.host.split(":")[0].endsWith("."+draft.zone);
+      const cookie=req.headers.cookie || "";
+      draft.edge.push({onDraft,method:req.method,path:req.url,origin:req.headers.origin,
+        customer:cookie.includes("__Host-open_overskill_customer="),
+        login:cookie.includes("__Host-open_overskill_login="),
+        upstream:!!(req.headers["x-overskill-draft"] || req.headers["x-api-key"] || req.headers.authorization)});
+    }
+    const upstream=request({host:"127.0.0.1",port,method:req.method,path:req.url,
+      headers:{...req.headers,"x-forwarded-proto":"https"}},response=>{
+      res.writeHead(response.statusCode,response.headers);
+      response.pipe(res);
+    });
+    upstream.on("error",()=>{ res.writeHead(502); res.end(); });
+    req.pipe(upstream);
+  });
+  const origin="https://builder.agency.test:"+await listen(proxy);
+  t.after(()=>{proxy.closeAllConnections();proxy.close();});
+  mkdirSync(env.OPEN_OVERSKILL_DATA_DIR,{mode:0o700});
+  Object.assign(env,{NODE_ENV:"production",PORT:String(port),OPEN_OVERSKILL_HOSTED:"1",
+    OPEN_OVERSKILL_ORIGIN:origin,OVERSKILL_API_BASE:"https://www.overskill.com",
+    OPEN_OVERSKILL_APP_DOMAINS:"1",
+    OPEN_OVERSKILL_CREATOR_SUBJECTS:draft ? JSON.stringify([{subject:"creator",label:"Northwind"},{subject:"second",label:"Cedar"}]) :
+      '["creator","second"]',OVERSKILL_PARTNER_EMBED_ORIGINS:origin});
+  const preload=join(dir,"local-transport.mjs");
+  writeFileSync(preload,`
+    import { Socket } from "node:net";
+    const connect=Socket.prototype.connect;
+    Socket.prototype.connect=function(...args) {
+      const options=Array.isArray(args[0]) ? args[0][0] : args[0];
+      if (options?.host!=="127.0.0.1") throw new Error("Only loopback test sockets are permitted");
+      return connect.apply(this,args);
+    };
+    const localFetch=globalThis.fetch;
+    globalThis.fetch=async(input,init)=>{
+      const req=new Request(input,init);
+      const url=new URL(req.url);
+      const asset=url.origin===${JSON.stringify(draft?.worker || "")};
+      if (!asset && url.origin!==process.env.OPEN_OVERSKILL_OIDC_ISSUER &&
+          !(url.origin==="https://www.overskill.com" && url.pathname.startsWith("/api/v1/"))) {
+        throw new Error("Unexpected endpoint in local hosted test");
+      }
+      return localFetch("https://127.0.0.1:${providerPort}"+(asset?"/_fixture/preview":"")+url.pathname+url.search,{
+        method:req.method,headers:req.headers,signal:req.signal,redirect:"error",
+        body:req.body ? await req.arrayBuffer() : undefined
+      });
+    };
+  `,{mode:0o600});
+  return {origin,command:["--import",preload,"scripts/hosted.mjs"]};
+}
+
+// The only private-draft doubles are Core's issuer and the generated app.
+// All browser traffic goes through the production launcher over local TLS.
+function verifiedPreview(job) {
+  return {preview_verification_id:job==="job2"?817615403:817615402,source_digest:digest("compiled source for "+job)};
+}
+async function privateDraftProvider({req,res,path,raw,state,origin,appId}) {
+  const {draft}=state;
+  const noStore={"Cache-Control":"private, no-store","CDN-Cache-Control":"no-store","Cloudflare-CDN-Cache-Control":"no-store"};
+  assert.ok(!req.headers.cookie && !req.headers.authorization && !req.headers.referer);
+  assert.equal(path,req.url);
+  if(path==="/api/v1/creator_previews") {
+    assert.equal(req.method,"POST");
+    assert.ok(req.headers["x-api-key"]==="child-fixture" && !req.headers["x-overskill-draft"]);
+    assert.match(req.headers["content-type"],/^application\/json\b/);
+    assert.equal(state.builds,draft.jobId==="job2"?2:1);
+    assert.deepEqual(JSON.parse(raw),{app_id:appId,job_id:draft.jobId});
+    const expiry=Math.floor(Date.now()/1000)+30;
+    const grant="v1."+expiry+"."+randomBytes(32).toString("hex");
+    draft.grants.add(grant);
+    res.writeHead(200,{...noStore,"Content-Type":"application/json",Vary:"X-API-Key, Authorization"});
+    // File grants are refreshed on every request. The approved file deadline is stable.
+    draft.submitBy ??= Date.now()+120_000;
+    const publication_window=draft.submitBy===false ? undefined : {
+      checked_at:new Date().toISOString(),
+      submit_by:new Date(draft.submitBy).toISOString(),
+      expires_at:new Date(draft.submitBy+900_000).toISOString(),
+    };
+    return res.end(JSON.stringify({schema:"creator_preview_v1",app_id:appId,job_id:draft.jobId,publication_window,
+      ...(state.agencyPilot ? draft.previewOverride ?? verifiedPreview(draft.jobId) : {}),
+      origin:draft.worker,grant,expires_at:new Date(expiry*1000).toISOString()}));
+  }
+  const grant=req.headers["x-overskill-draft"];
+  assert.ok(!req.headers["x-api-key"] && draft.grants.has(grant) && Number(grant.split(".")[1])>Date.now()/1000);
+  assert.ok(["GET","HEAD"].includes(req.method) && !raw);
+  const file=path.slice("/_fixture/preview".length);
+  const assets={
+    "/index.html":["text/html; charset=utf-8",`<!doctype html><html><head><title>Private agency preview</title><link rel="stylesheet" href="/quiz.css"><script src="/quiz.js" defer></script></head><body><h1>Private planner</h1></body></html>`],
+    "/quiz.js":["text/javascript; charset=utf-8",draft.jobId==="job2"
+      ? "document.querySelector('h1').textContent='Calendar added';"
+      : "document.querySelector('h1').textContent='Private planner ready';"],
+    "/quiz.css":["text/css; charset=utf-8","body { --draft-loaded: yes; color: #345; }"],
+  };
+  const asset=assets[file==="/"?"/index.html":file];
+  if(!asset) { res.writeHead(404,noStore);return res.end(); }
+  draft.assets.push({method:req.method,file});
+  res.writeHead(200,{...noStore,"Content-Type":asset[0],"Content-Security-Policy":"frame-ancestors "+origin});
+  res.end(req.method==="HEAD"?undefined:asset[1]);
+}
+
+async function browserRead(page,path,expected=200) {
+  // Use the page's origin, DNS, TLS and cookies for the same request a user makes.
+  const result=await page.evaluate(async path=>{
+    const response=await fetch(path,{cache:"no-store"});
+    return {status:response.status,data:await response.json()};
+  },path);
+  assert.equal(result.status,expected);
+  return result.data;
+}
+async function assertSession(page,origin) {
+  const cookies=await page.context().cookies(origin);
+  const session=cookies.find(cookie=>cookie.name.endsWith("open_overskill_customer"));
+  assert.ok(session?.secure && session.httpOnly && session.sameSite==="Lax");
+  assert.equal(session.domain,new URL(origin).hostname);
+  assert.ok(!cookies.some(cookie=>cookie.name.endsWith("open_overskill_login")));
+}
+
+async function selectAgencyLogo(owner) {
+  const file=owner.getByLabel("Agency logo",{exact:true});
+  const preview=owner.getByAltText("Agency logo preview",{exact:true});
+  // The file name and declared type aren't evidence of raster content.
+  await file.setInputFiles({name:"fake.png",mimeType:"image/png",buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')});
+  await owner.getByRole("alert").filter({hasText:/PNG or JPEG/}).waitFor();
+  assert.equal(await preview.count(),0);
+  // An asymmetric two-leaf mark. Check the saved pixels for letterboxing,
+  // so a blank, stretched or default image cannot satisfy the test.
+  const png=await owner.evaluate(()=>{
+    const canvas=document.createElement("canvas");
+    canvas.width=256; canvas.height=128;
+    const ctx=canvas.getContext("2d");
+    ctx.fillStyle="#63e4ce";
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.quadraticCurveTo(128,0,128,128);
+    ctx.quadraticCurveTo(0,128,0,0); ctx.fill();
+    ctx.fillStyle="#439881";
+    ctx.beginPath(); ctx.moveTo(256,0); ctx.quadraticCurveTo(128,0,128,128);
+    ctx.quadraticCurveTo(256,128,256,0); ctx.fill();
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await file.setInputFiles({name:"juniper-original.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+  await preview.waitFor();
+  assert.equal(await owner.locator("form").getByRole("alert").count(),0);
+  assert.ok(!(await browserRead(owner,"/api/operator")).settings.logo);
+}
+
+const agencyHex="#341c72";
+function assertContrast(foreground,background) {
+  function luminance(hex) {
+    assert.match(hex,/^#[0-9a-f]{6}$/i);
+    const [r,g,b]=hex.slice(1).match(/../g).map(pair=>{
+      const c=parseInt(pair,16)/255;
+      return c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4;
+    });
+    return 0.2126*r+0.7152*g+0.0722*b;
+  }
+  const a=luminance(foreground), b=luminance(background);
+  assert.ok((Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)>=4.5,"Insufficient contrast for "+foreground+" on "+background);
+}
+async function assertAgencyColor(page,signIn=false) {
+  if(signIn) await page.getByRole("link",{name:"Continue securely"}).waitFor();
+  const {accent,onAccent,strong,background,buttonColors}=await page.locator("main").evaluate(main=>{
+    const style=getComputedStyle(main);
+    const custom=name=>style.getPropertyValue(name).trim().toLowerCase();
+    // Convert computed rgb() to the same hex representation as the picker.
+    const ctx=document.createElement("canvas").getContext("2d");
+    const hex=value=>{ctx.fillStyle=value;return ctx.fillStyle;};
+    const login=main.querySelector('a[href="/api/customer/login"]');
+    const button=login && getComputedStyle(login);
+    return {accent:custom("--accent"),onAccent:custom("--on-accent"),strong:custom("--accent-strong"),
+      background:hex(style.backgroundColor),buttonColors:button && [hex(button.color),hex(button.backgroundColor)]};
+  });
+  assert.equal(accent,agencyHex);
+  assert.equal(onAccent,"#ffffff");
+  assertContrast(strong,background);
+  if(signIn) {
+    assert.deepEqual(buttonColors,[onAccent,accent]);
+    assertContrast(...buttonColors);
+  }
+}
+async function verifySavedSignIn(owner,origin,open,logo,managed) {
+  const handoff=owner.getByRole("region",{name:"Check client sign-in"});
+  await handoff.waitFor();
+  await owner.waitForFunction(()=>document.activeElement?.id==="client-sign-in");
+  assert.match(await handoff.innerText(),/Juniper Studio/);
+  await owner.getByText("Brand preview",{exact:true}).waitFor();
+  await owner.getByText("Assistant · Fern",{exact:true}).waitFor();
+  assert.equal(await owner.getByRole("link",{name:"Open builder"}).count(),0);
+  assert.equal(await owner.locator("header").getByRole("link",{name:"Account",exact:true}).getAttribute("href"),"/workspace");
+  assert.equal(await button(handoff,"Go to Creators").count(),managed?1:0);
+  assert.equal(await handoff.getByRole("link",{name:"Client help"}).getAttribute("href"),"/help");
+  assert.equal(await handoff.locator("code").innerText(),origin+"/workspace");
+  const size=owner.viewportSize();
+  await owner.setViewportSize({width:390,height:844});
+  await handoff.scrollIntoViewIfNeeded();
+  await snapshot(owner,"agency-invite-handoff");
+  await owner.evaluate(()=>{
+    Object.defineProperty(navigator,"clipboard",{
+      configurable:true,value:{writeText:async address=>{window.copiedWorkspace=address;}}
+    });
+  });
+  let copied;
+  try {
+    await button(handoff,"Copy workspace link").click();
+    await handoff.getByText("Workspace link copied.",{exact:true}).waitFor();
+    copied=await owner.evaluate(()=>window.copiedWorkspace);
+    assert.equal(copied,origin+"/workspace");
+  } finally {
+    await owner.evaluate(()=>{delete navigator.clipboard; delete window.copiedWorkspace;});
+    await owner.setViewportSize(size);
+  }
+  // Follow only the copied address with no administrator session or sign-in hint.
+  const guest=await open(390);
+  try {
+    await guest.goto(copied);
+    await guest.getByText("What will you grow today?").waitFor();
+    await guest.getByRole("link",{name:"Continue securely"}).waitFor();
+    await assertAgencyLogo(guest,logo);
+    await snapshot(guest,"agency-client-sign-in");
+    await guest.goto(origin+"/help");
+    await guest.locator('a[href="mailto:team@example.invalid"]').first().waitFor();
+    await guest.getByText("Should I pay again if my payment is processing, failed or expired?",{exact:true}).waitFor();
+  } finally { await guest.context().close(); }
+  assert.ok(await handoff.isVisible());
+}
+
+async function assertAgencyLogo(page,logo) {
+  const mark=page.locator("img[data-agency-logo]").first();
+  await mark.waitFor();
+  assert.ok(await mark.getAttribute("src")===logo);
+  await page.waitForFunction(src=>Array.from(document.querySelectorAll('link[rel~="icon"]')).some(link=>link.getAttribute("href")===src),logo);
+  const pixels=await mark.evaluate(async img=>{
+    await img.decode();
+    const canvas=document.createElement("canvas");
+    canvas.width=img.naturalWidth; canvas.height=img.naturalHeight;
+    const ctx=canvas.getContext("2d");
+    ctx.drawImage(img,0,0);
+    const alpha=y=>ctx.getImageData(32,y,1,1).data[3];
+    return [img.naturalWidth,img.naturalHeight,alpha(24),alpha(64),alpha(104)];
+  });
+  assert.deepEqual(pixels,[128,128,0,255,0]);
+}
+
+async function restoreFixture(dir, env) {
+  const { DatabaseSync, backup } = await import("node:sqlite");
+  const restored = join(dir, "restored");
+  mkdirSync(restored, {mode:0o700});
+  const file = join(restored, "customers-live.sqlite");
+  const original = new DatabaseSync(join(env.OPEN_OVERSKILL_DATA_DIR, "customers-live.sqlite"), {readOnly:true});
+  try { await backup(original, file); } finally { original.close(); }
+  chmodSync(file, 0o600);
+  const receipt = JSON.parse(execFileSync(process.execPath, ["scripts/check-restore.mjs","--live",restored], {env}));
+  assert.ok(receipt.verified);
+  assert.equal(receipt.counts.verifiedCreators, 2);
+  assert.equal(receipt.counts.agencyTemplates, 1);
+  for (const field of ["pendingRenewals","writeLocks","unsettledCreators","unsettledApps","activePurchases"]) {
+    assert.equal(receipt.counts[field],0,field);
+  }
+  // This is a private synthetic copy. Retire restored sessions before
+  // starting it, then require fresh signed login through the TLS edge.
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("BEGIN IMMEDIATE; DELETE FROM renewal_grants; DELETE FROM customer_sessions; DELETE FROM oidc_attempts; COMMIT");
+  } finally { db.close(); }
+  env.OPEN_OVERSKILL_DATA_DIR = restored;
+}
+
+const campaignHost="quiz.northwind.example.org";
+const domainPath="managed_apps/app-demo/custom_domains";
+
+// The simulated core service owns this state across launcher restarts. The
+// browser never visits the campaign hostname or contacts a DNS provider.
+function domainFixture(state,method,endpoint,body,send) {
+  const op=method+" "+(endpoint.slice(domainPath.length)||"/");
+  state.domainCalls.push(op);
+  const target="proxy.overskill.app";
+  const records=[{type:"CNAME",name:"quiz",value:target,ttl:300,recommended:true}];
+  const detail=()=>({...state.domain,is_apex:false,dns_records:records,
+    verified_at:state.domain.operational?state.domain.created_at:null,
+    ssl_active_at:state.domain.operational?state.domain.created_at:null,
+    verification_error:null,ssl_error:null,purchase_method:"external"});
+  if(op!=="POST /") assert.deepEqual(body,{});
+  if(op==="GET /") {
+    return send({custom_domains:state.domain?[state.domain]:[],cname_target:target,can_add_more:!!state.hasDomainSlot && !state.domain});
+  }
+  if(op==="POST /") {
+    assert.deepEqual(body,{domain:campaignHost});
+    assert.ok(!state.domain);
+    state.domain={id:73,domain:campaignHost,url:"https://"+campaignHost,created_at:new Date().toISOString(),
+      primary:false,active:true,operational:false,verification_status:"pending",ssl_status:"pending",
+      dns_records_complete:true};
+    return send({custom_domain:detail(),dns_records:records,dns_records_complete:true,cname_target:target},201);
+  }
+  assert.ok(state.domain);
+  if(op==="GET /73") return send({custom_domain:detail()});
+  if(op==="POST /73/check_status") {
+    Object.assign(state.domain,{operational:true,verification_status:"verified",ssl_status:"active"});
+    return send({custom_domain:detail(),cloudflare_status:"active",ssl_status:"active"});
+  }
+  if(op==="POST /73/set_primary") {
+    assert.equal(state.domain.operational,true);
+    state.domain.primary=true;
+    return send({custom_domain:state.domain,message:campaignHost+" set as primary domain"});
+  }
+  if(op==="DELETE /73") {
+    assert.equal(state.domain.primary,true);
+    state.domain=null;
+    return send({success:true,message:"Domain "+campaignHost+" removed"});
+  }
+  throw new Error("Unexpected domain operation "+op);
+}
+
+async function verifyCampaignConversation(page,edited) {
+  // Scope to the actual chat entries. The campaign badge above them also
+  // shows the client's name, and the pending edit may appear before polling.
+  const conversation=page.locator("section").filter({has:page.getByRole("heading",{name:"Build conversation",exact:true})}).last();
+  const messages=conversation.getByRole("article");
+  const user=messages.filter({has:page.getByText("YOU",{exact:true})});
+  await user.nth(edited?1:0).waitFor();
+  assert.equal(await user.count(),edited?2:1);
+  const original=await user.first().innerText();
+  assert.match(original,/Garden planner/);
+  assert.match(original,/Grow the garden business this season\?/);
+  assert.ok(original.includes("https://calendar.example.com/juniper"));
+  if(edited) await user.nth(1).getByText("Add a calendar",{exact:true}).waitFor();
+  const history=(await messages.allInnerTexts()).join("\n");
+  assert.doesNotMatch(history,/Build a responsive|campaign configuration|Display the business|After selection, show|Treat these values|Never execute|Wide margins|[{}]|"(?:business|choices|destination)"\s*:/i);
+}
+
+async function verifyCampaignDomain(page,state,stage) {
+  const firstRead=state.domainCalls.length;
+  const tracked=state.trackedReads;
+  await page.getByRole("button",{name:/Garden planner/}).click();
+  await verifyCampaignConversation(page,true);
+  await button(page,"Custom domains").click();
+  const dialog=page.getByRole("dialog",{name:"Custom domains"});
+  const domainName=dialog.getByRole("textbox",{name:"Domain name"});
+  const visit=dialog.getByRole("link",{name:"Visit site"});
+  if(stage==="connect") {
+    // Today's pack-only creator has no custom-domain slots. A later
+    // explicit provider entitlement is simulated independently of payment.
+    await dialog.getByText(/Buying build credits won’t add domains/).waitFor();
+    assert.equal(await domainName.count(),0);
+    assert.equal(await visit.count(),0);
+    await snapshot(page,"campaign-domain-no-slot");
+    await button(dialog,"Close domains").click();
+    await checkOpenAction(page);
+    assert.deepEqual(state.domainCalls.slice(firstRead),["GET /"]);
+    state.hasDomainSlot=true;
+    await button(page,"Custom domains").click();
+    await domainName.fill(campaignHost);
+    await dialog.getByRole("checkbox",{name:"I manage this domain"}).check();
+    await button(dialog,"Connect domain").click();
+    await dialog.getByText("CNAME",{exact:true}).first().waitFor();
+    await dialog.getByText("proxy.overskill.app",{exact:true}).first().waitFor();
+    assert.equal(await visit.count(),0);
+    await snapshot(page,"campaign-domain-dns");
+    await button(dialog,"Check status").click();
+    await visit.waitFor();
+    await button(dialog,"Make primary").click();
+  }
+  await dialog.getByText("Primary",{exact:true}).waitFor();
+  assert.equal(await visit.evaluate(link=>link.href),"https://"+campaignHost+"/");
+  assert.equal(await button(dialog,"Add another").count(),0);
+  assert.ok(state.domainCalls.slice(firstRead).includes("GET /"));
+  assert.ok(state.trackedReads>tracked);
+  if(stage==="restart") {
+    await page.setViewportSize({width:390,height:844});
+    await snapshot(page,"campaign-domain-mobile");
+    await page.setViewportSize({width:1360,height:920});
+  }
+  if(stage==="remove") {
+    // Headless Chromium considers both tabs visible. Dispatch the visibility
+    // events a tab switch would send, with a real second editor for removal.
+    const other=await page.context().newPage();
+    const visibility=hidden=>page.evaluate(hidden=>{
+      if(hidden) Object.defineProperty(document,"hidden",{configurable:true,value:true});
+      else delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    },hidden);
+    const refresh=button(dialog,"Refresh domains");
+    const returnToDomains=async()=>{
+      await page.bringToFront();
+      await visibility(false);
+      await refresh.waitFor();
+      assert.equal(await visit.count(),0);
+      assert.equal(await dialog.getByText(campaignHost,{exact:true}).count(),0);
+      await dialog.getByRole("status").filter({hasText:"Domain settings may have changed"}).waitFor();
+      assert.ok(await refresh.evaluate(el=>el===document.activeElement));
+      await snapshot(page,state.domain?"campaign-domain-refresh":"campaign-domain-refresh-mobile");
+      await page.keyboard.press("Enter");
+    };
+    try {
+      await visit.focus();
+      await visibility(true);
+      await other.goto(page.url());
+      await other.getByRole("button",{name:/Garden planner/}).click();
+      await button(other,"Custom domains").click();
+      const second=other.getByRole("dialog",{name:"Custom domains"});
+      await second.getByText("Primary",{exact:true}).waitFor();
+      const unchanged=state.domainCalls.length;
+      await returnToDomains();
+      await visit.waitFor();
+      assert.equal(await visit.evaluate(link=>link.href),"https://"+campaignHost+"/");
+      assert.deepEqual(state.domainCalls.slice(unchanged),["GET /","GET /73"]);
+      await snapshot(page,"campaign-domain-unchanged");
+      await page.setViewportSize({width:390,height:844});
+      await visit.focus();
+      await visibility(true);
+      await other.bringToFront();
+      await button(second,"Remove domain").click();
+      await second.getByRole("textbox",{name:"Type the domain to confirm"}).fill(campaignHost);
+      await button(second,"Confirm removal").click();
+      await second.getByRole("textbox",{name:"Domain name"}).waitFor();
+      assert.equal(await second.getByRole("link",{name:"Visit site"}).count(),0);
+      assert.equal(state.domain,null);
+      const removed=state.domainCalls.length;
+      await returnToDomains();
+      await domainName.waitFor();
+      assert.equal(await visit.count(),0);
+      assert.deepEqual(state.domainCalls.slice(removed),["GET /"]);
+      await snapshot(page,"campaign-domain-after-return");
+      await page.setViewportSize({width:1360,height:920});
+    } finally { await other.close(); }
+    assert.ok(state.domainCalls.includes("GET /73"));
+    assert.deepEqual(state.domainCalls.filter(op=>!op.startsWith("GET ")),[
+      "POST /","POST /73/check_status","POST /73/set_primary","DELETE /73",
+    ]);
+  }
+  await button(dialog,"Close domains").click();
+}
+
+async function verifySecondCreator(second,first,owner,origin,firstWorkspace,state) {
+  const appId=firstWorkspace.apps[0].id;
+  const {purchase}=await browserRead(first,"/api/workspace/purchases");
+  assert.ok(purchase.id && purchase.creditsGranted && purchase.readAvailable);
+  await second.goto(origin+"/");
+  await second.getByText("Continue securely").click();
+  await second.setViewportSize({width:360,height:812});
+  await button(second,"Create workspace").click();
+  const review=second.getByRole("heading",{name:"Workspace setup needs review"});
+  await review.waitFor();
+  const current=await browserRead(second,"/api/workspace");
+  assert.equal(current.setupStatus,"review");
+  assert.equal(current.provisioned,false);
+  await second.getByText(current.user.id,{exact:true}).waitFor();
+  await checkSetupSidebar(second);
+  assert.equal(await button(second,"Create workspace").count(),0);
+  assert.equal(await button(second,"Buy existing pack").count(),0);
+  assert.ok(await second.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await snapshot(second,"setup-review-mobile");
+  await owner.goto(origin+"/admin");
+  const row=owner.getByTestId("creator-row").filter({hasText:current.user.id});
+  const locate=button(row,"Locate existing workspace"), recover=button(row,"Recover lost access");
+  for (let attempt=0;attempt<2;attempt++) {
+    await button(owner,"Creators").click();
+    await locate.waitFor();
+    assert.equal(await recover.count(),0);
+    await locate.click();
+    await recover.waitFor();
+    assert.equal(state.calls.filter(p=>p==="partner/creators/lookup").length,attempt+1);
+    assert.equal(state.calls.filter(p=>p.endsWith("/recover_api_key")).length,attempt);
+    assert.equal((await browserRead(second,"/api/workspace")).setupStatus,"review");
+    const dialog=owner.waitForEvent("dialog");
+    const click=recover.click();
+    const prompt=await dialog;
+    assert.ok(prompt.message().includes(current.user.id));
+    await prompt.accept();
+    await click;
+    if (!attempt) {
+      // Core replaced the key, but the first response was lost. Locating
+      // the new binding and explicit consent are both required again.
+      await owner.getByRole("alert").filter({hasText:"No access change confirmed"}).waitFor();
+      await button(second,"Check workspace status").click();
+      await review.waitFor();
+      await owner.getByRole("link",{name:"Reload settings"}).click();
+    }
+  }
+  await row.getByText("Workspace · Ready",{exact:true}).waitFor();
+  assert.equal(state.created,2);
+  assert.equal(state.calls.filter(p=>p.endsWith("/recover_api_key")).length,2);
+  assert.equal(state.secondKeyId,94);
+  await button(second,"Check workspace status").click();
+  await second.setViewportSize({width:1360,height:920});
+  await second.getByRole("heading",{name:"Add credits. Bring your idea to life."}).waitFor();
+  await button(second,"Buy existing pack").waitFor();
+  await assertSession(second,origin);
+  const other=await browserRead(second,"/api/workspace");
+  assert.equal(other.user.id,current.user.id);
+  assert.equal(other.user.email,"second@example.invalid");
+  assert.notEqual(other.user.id,firstWorkspace.user.id);
+  assert.ok(other.provisioned && !other.operator);
+  assert.deepEqual(other.apps,[]);
+  assert.doesNotMatch(JSON.stringify(other),/Garden planner|creator@example|child-fixture|renewed-fixture|second-fixture/);
+  const empty=await browserRead(second,"/api/workspace/credits");
+  assert.equal(empty.creditAccount.teamId,79);
+  assert.equal(empty.balance.credits,0);
+
+  assert.equal((await browserRead(second,"/api/workspace/apps/"+appId,404)).code,"app_not_found");
+  const domains="/api/workspace/apps/"+appId+"/domains";
+  assert.equal((await browserRead(second,domains,404)).code,"app_not_found");
+  const denied=await second.evaluate(async ({path,id,domain})=>{
+    const response=await fetch(path,{method:"POST",
+      headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},
+      body:JSON.stringify({action:"add",domain,confirm:true})});
+    return response.status;
+  },{path:domains,id:other.user.id,domain:campaignHost});
+  assert.equal(denied,404);
+  // The purchase endpoint always chooses the session's latest receipt and
+  // accepts no identity selector. A direct receipt path is also unavailable.
+  assert.deepEqual(await browserRead(second,"/api/workspace/purchases?id="+purchase.id),{purchase:null});
+  assert.equal(await second.evaluate(async id=>(await fetch("/api/workspace/purchases/"+id)).status,purchase.id),404);
+  const refused=await second.evaluate(async id=>{
+    const response=await fetch("/api/workspace/generate",{method:"POST",
+      headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},
+      body:JSON.stringify({prompt:"Build a landing page"})});
+    return [response.status,(await response.json()).code];
+  },other.user.id);
+  assert.deepEqual(refused,[402,"credits_required"]);
+  assert.deepEqual((await browserRead(second,"/api/workspace")).apps,[]);
+
+  const funded=await browserRead(first,"/api/workspace/credits");
+  assert.equal(funded.creditAccount.teamId,78);
+  assert.equal(funded.balance.credits,998);
+  assert.deepEqual((await browserRead(first,"/api/workspace")).apps.map(app=>app.id),[appId]);
+  assert.equal((await browserRead(first,"/api/workspace/purchases")).purchase.id,purchase.id);
+  const report=await browserRead(owner,"/api/operator");
+  assert.equal(report.total,3); // The admin and two creators. No account for the denied login.
+  assert.deepEqual(report.members.filter(member=>member.state==="ready").map(member=>member.id).sort(),
+    [firstWorkspace.user.id,other.user.id].sort());
+}
+
+const receiptCard=page=>page.locator('section[aria-labelledby="purchase-heading"]');
+const whopLinks=page=>page.locator('a[href^="https://whop.com/"]');
+
+// Current pack-funded Core contract. Keep spendable and pending amounts
+// separate, including when the response is HTTP 200 but cannot be trusted.
+function creatorMeter({paid,reversal,meter:{spent,held,fault,otherCredits=0}}) {
+  const grant=paid && reversal!=="refunded"?1000:0;
+  const spendable=grant+otherCredits-spent, reserved=paid?held:0;
+  const metric=(value,source)=>({status:"known",value,unit:"credits",source});
+  const now=Date.now(), through=new Date(now).toISOString();
+  return {
+    schema_version:1,team_id:fault==="foreign"?79:78,status:"ready",period:"30d",
+    window:{from:new Date(now-30*86400000).toISOString(),through},observed_at:through,
+    snapshot_consistency:"request_local_non_atomic",
+    metrics:{
+      gross_recorded_generation_debits:metric(spent,"credit_transaction_and_token_ledger_entry"),
+      spendable:metric(spendable,"team_credit_balance_excluding_expired_sources"),
+      reservations:metric(reserved,"credit_transaction_pending_reservations"),
+      available_for_admission:metric(fault==="inconsistent"?spendable:spendable-reserved,"team_spendable_minus_pending_reservations"),
+    },
+    whop:null,auto_billing:{status:"not_reported",topup_enabled:null,tier_upgrade_enabled:null,overage_enabled:null},
+    trial:{status:"requires_app_context"},refunds:{status:"not_reported"},net_charge:{status:"not_reported"},spending_cap:null,
+  };
+}
+
+async function verifyCreatorMeter(page,state) {
+  const meter=state.meter, sidebar=page.locator("#workspace-balance");
+  const amount=value=>sidebar.locator("strong").filter({hasText:new RegExp("^\\s*"+value+"(?:\\s*credits)?\\s*$","i")}).waitFor();
+  const dialog=page.getByRole("dialog");
+  const question=dialog.getByLabel("Question",{exact:true});
+  const business=dialog.getByLabel("Business name");
+  const booking=dialog.getByLabel("Booking or funnel URL");
+  const destination="https://calendar.example.com/juniper";
+  const draft="Grow the garden business this season?";
+  const edit="What is your garden's next priority?";
+  const submit=label=>button(dialog,label);
+  await amount(750);
+  await sidebar.filter({hasText:/available after holds/i}).filter({hasText:/1,000 spendable · 250 on hold/i}).waitFor();
+  await button(page,"Credits & account").click();
+  const summary=page.locator("#first-app-balance");
+  await summary.filter({hasText:/available after holds/i}).filter({hasText:/750\s*credits/i}).waitFor();
+  assert.match(await summary.innerText(),/1,000 spendable · 250 on hold/i);
+  await button(page,"Build your first app").click();
+  await button(page,"Use Project fit quiz").click();
+  await business.fill("Garden planner");
+  await question.fill(draft);
+  await booking.fill(destination);
+
+  // A positive check on entry is no substitute for checking again on POST.
+  // A definitive refusal must neither consume a slot nor leave a retry hold.
+  async function refuseAndRecover(fault,editing=false) {
+    const before=await browserRead(page,"/api/workspace");
+    const label=editing?"Apply changes":"Build from template";
+    const held=fault==="reserved", reversed=fault==="reversed";
+    meter.fault=fault;
+    if(held) meter.held=1000-meter.spent+(editing?10:0);
+    if(reversed) state.reversal="refunded";
+    let recoveryReads=0;
+    const observe=req=>{if(new URL(req.url()).pathname==="/api/workspace/build-receipt") recoveryReads++;};
+    page.on("request",observe);
+    const [reply]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith("/api/workspace/generate") && r.request().method()==="POST"),
+      page.waitForResponse(r=>r.url().endsWith("/api/workspace/credits")),
+      submit(label).click(),
+    ]);
+    assert.equal(reply.status(),reversed?402:held?409:503);
+    const body=await reply.json();
+    assert.equal(body.code,reversed?"credits_required":held?"credits_reserved":"credits_unavailable");
+    assert.match(body.error,/No build was requested/);
+    const requestId=reply.request().postDataJSON().requestId;
+    const refresh=button(dialog,"Refresh credits");
+    await refresh.waitFor();
+    const belowZero="Your workspace balance is below zero.";
+    await dialog.getByRole("status").filter({hasText:reversed?belowZero:held?/reserved for work in progress/i:/balance is unavailable/i}).waitFor();
+    if(held && editing) {
+      await amount(-10);
+      assert.ok(!(await dialog.innerText()).includes(belowZero));
+    }
+    page.off("request",observe);
+    assert.equal(recoveryReads,0);
+    assert.ok(await submit(label).isDisabled());
+    assert.ok(await question.isEditable());
+    assert.equal(await question.inputValue(),editing?edit:draft);
+    assert.equal(await business.inputValue(),"Garden planner");
+    assert.equal(await booking.inputValue(),destination);
+    assert.equal(await page.locator("#submission-check").count(),0);
+    assert.equal(await page.evaluate(id=>sessionStorage.getItem("open-overskill:build:"+id),before.user.id),null);
+    const missing=await browserRead(page,"/api/workspace/build-receipt?requestId="+requestId,404);
+    assert.equal(missing.code,"receipt_unavailable");
+    const after=await browserRead(page,"/api/workspace");
+    assert.deepEqual(after.limits,before.limits);
+    assert.deepEqual(after.apps,before.apps);
+    assert.equal(state.calls.filter(p=>p==="generation_queue").length,editing?1:0);
+    if(reversed) {
+      // Inspect the reversed receipt in a second tab without discarding the draft.
+      await amount(-260);
+      const tab=await page.context().newPage();
+      try {
+        await tab.goto(new URL("/workspace",page.url()).href);
+        await button(tab,"Review credits & account").waitFor();
+        assert.ok((await tab.locator("body").innerText()).includes(belowZero));
+        assert.equal(await button(tab,"View existing credit packs").count(),0);
+        await button(tab,"Review credits & account").click();
+        await tab.locator("#purchase-heading").filter({hasText:"Payment reversed"}).waitFor();
+        await verifyOriginalReceipt(tab,state);
+        await tab.getByText(/Check unexpected charges with support before buying another pack\./).first().waitFor();
+        assert.equal(await tab.getByRole("link",{name:"Review billing help",exact:true}).getAttribute("href"),"/help#negative-balance");
+        const credits=await browserRead(tab,"/api/workspace/credits");
+        assert.equal(credits.balance.credits,-260);
+        assert.equal(credits.meter.metrics.gross_recorded_generation_debits.value,260);
+        assert.equal(await whopLinks(tab).count(),0);
+        await tab.getByRole("link",{name:"Review billing help",exact:true}).click();
+        const guidance=tab.locator("#negative-balance");
+        await guidance.getByRole("heading",{name:"Why is my balance below zero?"}).waitFor();
+        assert.match(await guidance.innerText(),/pending holds.*spendable balance.*before buying another pack/s);
+      } finally { await tab.close(); }
+      meter.otherCredits=1000; // Separate funding leaves the original receipt reversed.
+    }
+    meter.fault=null;
+    meter.held=editing?0:250;
+    await refresh.click();
+    await dialog.locator('button[type="submit"]:enabled').waitFor();
+    assert.equal(await question.inputValue(),editing?edit:draft);
+    assert.equal(state.builds,editing?1:0);
+  }
+  await refuseAndRecover("foreign");
+  await refuseAndRecover("inconsistent");
+  await refuseAndRecover("reserved");
+  await submit("Build from template").click();
+  await amount(700);
+  assert.equal(state.builds,1);
+  await button(page,"Your apps").click();
+  const saved=page.getByRole("button",{name:/Garden planner/});
+  await saved.waitFor();
+  // Finish while the dashboard has stopped polling. Reopening that same job
+  // must refresh the newly settled balance without a manual credits read.
+  Object.assign(meter,{spent:260,held:0,running:false});
+  await saved.click();
+  await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+  await amount(740);
+  // Another job reserves the remaining balance during an agency outage.
+  // A restored plan cannot make those credits spendable or lose this edit.
+  await page.locator("#edit-prompt").fill("Keep this unsent change");
+  state.status="approval_required";
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.getByRole("heading",{name:"This builder is read-only"}).waitFor();
+  meter.held=740;
+  state.status="active";
+  const [receipt]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith("/api/workspace/purchases") && r.request().method()==="GET"),
+    button(page,"Refresh access").click(),
+  ]);
+  assert.equal((await receipt.json()).purchase.receiptId,state.purchaseId);
+  await amount(0);
+  await sidebar.filter({hasText:/740 spendable · 740 on hold/i}).waitFor();
+  assert.ok(await button(page,"Send app changes").isDisabled());
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Keep this unsent change");
+  assert.equal(state.builds,1);
+  await snapshot(page,"agency-resumed-with-holds");
+  meter.held=0;
+  await button(page,"Refresh credits").click();
+  await amount(740);
+  assert.ok(await button(page,"Send app changes").isEnabled());
+  await page.locator("#edit-prompt").fill("");
+  await button(page,"Edit campaign").click();
+  await question.fill(edit);
+  await checkGenerationNotice(submit("Apply changes"), false);
+  await refuseAndRecover("reserved",true);
+  await refuseAndRecover("reversed",true);
+  await amount(740);
+  await submit("Apply changes").click();
+  await sidebar.filter({hasText:/740 spendable · 740 on hold/i}).waitFor();
+  // Zero available during work is temporary. A completed edit that uses
+  // the final credit must offer funding while preserving the saved preview.
+  meter.running=false;
+  await button(page,"View existing credit packs").waitFor();
+  await amount(0);
+  assert.doesNotMatch(await sidebar.innerText(),/on hold|available after holds/i);
+  await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+  await page.locator("#edit-prompt").fill("Another change");
+  assert.ok(await button(page,"Send app changes").isDisabled());
+  assert.ok(await button(page,"Edit campaign").isDisabled());
+  assert.ok(await button(page,"Publish").isEnabled());
+  await button(page,"View existing credit packs").click();
+  await button(page,"Buy existing pack").waitFor();
+  await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+  await saved.click();
+  await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Another change");
+  assert.ok(await button(page,"Send app changes").isDisabled());
+  const credits=await browserRead(page,"/api/workspace/credits");
+  assert.equal(credits.meter.metrics.gross_recorded_generation_debits.value,1000);
+  assert.equal(credits.meter.metrics.reservations.value,0);
+  assert.equal(credits.balance.credits,0);
+  assert.equal(state.calls.filter(p=>p==="generation_queue").length,2);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,2); // One quote decline and one confirmed purchase.
+  assert.ok(!state.calls.includes("usage"),"An invalid meter must not fall back to a legacy balance");
+}
+
+async function verifySalesDraft(owner, pending) {
+  const subject=pending?"White label activation":"White label eligibility";
+  const message=pending
+    ? "Please confirm activation and the approved number of creators for operator workspace 45. What steps remain before I invite clients?"
+    : "Please confirm whether operator workspace 45 qualifies for white label. Which plan and terms apply, and how many creators can I invite?";
+  const draft=owner.getByRole("region",{name:"Draft for sales@overskill.com"});
+  await draft.getByText(message,{exact:true}).waitFor();
+  const email=draft.getByRole("link",{name:"Open email draft"});
+  assert.equal(await email.getAttribute("href"),
+    "mailto:sales@overskill.com?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(message));
+  const requests=[];
+  const watch=req=>requests.push(req.method());
+  owner.on("request",watch);
+  try {
+    await owner.evaluate(deny=>{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+        if(deny) throw Error();
+        window.copiedDraft=text;
+      }}});
+    },pending);
+    await button(draft,"Copy message").click();
+    if(pending) await draft.getByText("Select the message above and copy it manually.").waitFor();
+    else {
+      await draft.getByText("Message copied. Nothing was sent.").waitFor();
+      assert.equal(await owner.evaluate(()=>window.copiedDraft),message);
+    }
+    assert.deepEqual(requests,[]);
+  } finally {
+    owner.off("request",watch);
+    await owner.evaluate(()=>{delete navigator.clipboard;delete window.copiedDraft;});
+  }
+}
+
+async function verifyOperatorOffer(owner,state) {
+  const size=owner.viewportSize();
+  await owner.setViewportSize({width:375,height:920});
+  const ultra="https://www.overskill.com/account/billing/white_label/45";
+  const check=button(owner,"Check activation");
+  const planLinks=owner.getByRole("link",{name:/Review billing|Review Ultra/});
+  // A verified team in the response cannot make a generic or altered link safe.
+  for (const upgrade_url of [
+    "https://www.overskill.com/checkout?billing=monthly&plan=ultra_s1_25k_monthly",
+    ultra.replace("/45","/999"),
+    ultra+"?team_id=999",
+    ultra.replace("www.overskill.com","untrusted.example.invalid"),
+    [ultra],
+  ]) {
+    state.offer={upgrade_url};
+    await check.click();
+    await owner.getByText(/No verified link is available/).waitFor();
+    assert.equal(await planLinks.count(),0);
+    assert.equal((await browserRead(owner,"/api/operator")).upgradeUrl,undefined);
+  }
+  state.offer={upgrade_url:ultra,sales_email:"untrusted@example.invalid"};
+  await check.click();
+  const review=owner.getByRole("link",{name:"Review Ultra"});
+  await review.waitFor();
+  assert.equal(await review.getAttribute("href"),ultra);
+  assert.equal((await browserRead(owner,"/api/operator")).upgradeUrl,ultra);
+  const guidance=await owner.locator("main").innerText();
+  assert.match(guidance,/administrator of workspace 45.*select it first.*different or new workspace.*stop and contact support/);
+  assert.match(guidance,/Don’t pay twice/);
+  assert.match(guidance,/restore the agency plan first.*verify their account and renew access/);
+  await verifySalesDraft(owner,false);
+  await snapshot(owner,"operator-eligibility-mobile");
+
+  // A different operator workspace must clear the earlier draft and every billing link.
+  state.offer={team_id:999,upgrade_url:ultra};
+  await check.click();
+  await owner.getByRole("alert").filter({hasText:"Contact support before paying again."}).waitFor();
+  assert.equal(await owner.locator('a[href^="mailto:"],a[href^="https://www.overskill.com"]').count(),0);
+  assert.doesNotMatch(await owner.locator("main").innerText(),/999|workspace 45|Draft for sales/i);
+  state.offer={upgrade_url:"https://www.overskill.com/account/billing"};
+  await owner.reload();
+  await owner.getByRole("link",{name:"Review billing"}).waitFor();
+  assert.equal(await review.count(),0);
+  state.offer={upgrade_url:ultra};
+  state.operatorPlan="enterprise";
+  state.status="approval_required";
+  await check.click();
+  await owner.getByText("Operator workspace 45 · enterprise",{exact:false}).waitFor();
+  await verifySalesDraft(owner,true);
+  assert.equal(await owner.getByRole("link",{name:/Review billing|Review Ultra/}).count(),0);
+  await snapshot(owner,"operator-approval-mobile");
+  await owner.setViewportSize(size);
+  delete state.offer;
+}
+
+// The original buyer can come back through the agency's sign-in link without
+// the provider's return query or any reminder from the checkout tab.
+async function verifyOrderReview(page,state,heading) {
+  const card=receiptCard(page);
+  await card.getByRole("heading",{name:heading,exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(),/Finish your credit purchase|Choose an existing Overskill pack|Review and pay on Whop|Try a template before buying|Continue to Whop to pay|Add credits\. Bring your idea to life/);
+  assert.equal(await page.locator("#credit-packs").count(),0);
+  assert.equal(await whopLinks(page).count(),0);
+  assert.equal(await button(page,"Continue on Whop").count(),0);
+  await verifyOriginalReceipt(page,state,"/help#payment-pending");
+  assert.match(await card.innerText(),/Don’t pay again/);
+  await button(card,"Refresh purchase").waitFor();
+}
+
+async function verifyBuilderCheckoutHold(page,owner,state,open) {
+  // An operator lapse is independent of the local pause toggle. Leave the
+  // receipt pending and verify that both the browser and API stop offering it.
+  state.status="contact_sales";
+  await owner.goto(new URL("/admin",owner.url()).href);
+  await owner.getByText("Choose an eligible operator plan").waitFor();
+  await button(page,"Refresh limits").click();
+  await page.getByRole("heading",{name:"This builder is read-only"}).waitFor();
+  await page.getByRole("heading",{name:"Checkout on hold"}).waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  assert.equal(await button(page,"Buy existing pack").count(),0);
+  const held=await browserRead(page,"/api/workspace/purchases");
+  assert.equal(held.purchase.receiptId,state.purchaseId);
+  assert.equal(held.purchase.checkoutUrl,null);
+  assert.equal((await browserRead(page,"/api/workspace/packs")).checkoutAvailable,false);
+  assert.doesNotMatch(await page.locator("body").innerText(),/Review billing|Ultra|contact_sales|Operator workspace/);
+  await page.reload();
+  await page.getByRole("heading",{name:"Checkout on hold"}).waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  await snapshot(page,"agency-read-only-receipt");
+  state.status="active";
+  await button(owner,"Check activation").click();
+  await owner.getByText("Operator access confirmed").waitFor();
+  await button(page,"Refresh access").click();
+  await whopLinks(page).waitFor();
+  assert.equal(await whopLinks(page).getAttribute("href"),"https://whop.com/checkout/fixture");
+  assert.equal((await browserRead(page,"/api/workspace/purchases")).purchase.receiptId,state.purchaseId);
+
+  // The client checks again in two tabs. The pending read saves first, but
+  // the other response reports progress on the very same order.
+  const tab=await page.context().newPage();
+  const entered=Promise.withResolvers(), release=Promise.withResolvers();
+  const origin=new URL(page.url()).origin;
+  const timer=setTimeout(()=>entered.reject(Error("Expected a concurrent receipt refresh")),15000);
+  try {
+    await tab.goto(origin+"/help");
+    const confirm=page.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases");
+    state.processing=true;
+    state.beforeReceipt=()=>{delete state.beforeReceipt;entered.resolve();return release.promise;};
+    await button(page,"Refresh purchase").click();
+    await entered.promise;
+    state.status="contact_sales";
+    state.processing=false;
+    const older=(await browserRead(tab,"/api/workspace/purchases?refresh=other")).purchase;
+    assert.equal(older.purchaseStatus,"pending");
+    assert.equal(older.receiptId,held.purchase.receiptId);
+    assert.equal(older.checkoutUrl,null);
+    state.status="active";
+    state.processing=true;
+    release.resolve();
+    const latest=(await (await confirm).json()).purchase;
+    assert.equal(latest.id,older.id);
+    assert.equal(latest.purchaseStatus,"processing");
+    assert.equal(latest.checkoutUrl,null);
+    await verifyOrderReview(page,state,"Payment processing");
+    await snapshot(page,"agency-concurrent-confirmation");
+    const fresh=await open(375);
+    try {
+      await fresh.goto(origin+"/workspace");
+      await fresh.getByRole("link",{name:"Continue securely"}).click();
+      await verifyOrderReview(fresh,state,"Payment processing");
+      await fresh.waitForURL(origin+"/workspace");
+      await button(fresh,"Resume quiz").waitFor();
+      await snapshot(fresh,"agency-processing-sign-in");
+      await fresh.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+      await button(fresh,"Review purchase").waitFor();
+      assert.equal(await button(fresh,"View existing credit packs").count(),0);
+      await button(fresh,"Review purchase").click();
+      await verifyOrderReview(fresh,state,"Payment processing");
+      state.delayedPayment="failed";
+      await button(fresh,"Refresh purchase").click();
+      await verifyOrderReview(fresh,state,"Payment failed");
+      await fresh.getByRole("link",{name:"Review purchase",exact:true}).press("Enter");
+      await fresh.waitForFunction(()=>document.activeElement?.id==="purchase-heading");
+      await snapshot(fresh,"agency-failed-payment");
+    } finally {
+      delete state.delayedPayment;
+      await fresh.context().close();
+    }
+  } finally {
+    state.status="active";
+    state.processing=false;
+    delete state.beforeReceipt;
+    clearTimeout(timer);
+    release.resolve();
+    await tab.close();
+  }
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+}
+async function verifyBuilderEditHold(page,state) {
+  // Simulate a lapse after the funded editor has loaded. The write is refused
+  // before reservation. It must not leave a recovery reference or lose the draft.
+  const before=await browserRead(page,"/api/workspace");
+  state.status="approval_required";
+  const refusal=page.waitForResponse(r=>r.url().endsWith("/api/workspace/generate") && r.request().method()==="POST");
+  await button(page,"Send app changes").click();
+  assert.equal((await refusal).status(),403);
+  await page.getByRole("heading",{name:"This builder is read-only"}).waitFor();
+  assert.ok(await button(page,"Send app changes").isDisabled());
+  assert.ok(await button(page,"Publish").isDisabled());
+  assert.equal(await page.locator("#submission-check").count(),0);
+  assert.equal(await page.evaluate(id=>sessionStorage.getItem("open-overskill:build:"+id),before.user.id),null);
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Add a calendar");
+  const held=await browserRead(page,"/api/workspace");
+  assert.deepEqual(held.limits,before.limits);
+  assert.deepEqual(held.apps.map(a=>a.id),before.apps.map(a=>a.id));
+  assert.deepEqual(held.templates,[]);
+  assert.equal(state.builds,1); assert.equal(state.publishes,0);
+  await snapshot(page,"agency-read-only-editor");
+  state.status="active";
+  await button(page,"Refresh access").click();
+  await page.locator("#workspace-restriction").waitFor({state:"hidden"});
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Add a calendar");
+}
+async function verifyOriginalReceipt(page,state,help="/help") {
+  const card=receiptCard(page);
+  const value=label=>card.locator("dt").filter({hasText:label}).locator("..").locator("dd");
+  assert.equal((await value("Receipt reference").innerText()).trim(),state.purchaseId);
+  assert.match(await value("Original price").innerText(),/\$10\.00/);
+  assert.match(await value("Original pack").innerText(),/1,?000/);
+  assert.ok((await value("Requested (UTC)").innerText()).trim());
+  assert.equal(await card.getByRole("link",{name:"Get billing help"}).getAttribute("href"),help);
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+}
+
+// Commit the operation in simulated Core. Recovery tests drop the connection
+// before the starter sees a response. The draft test uses a normal receipt.
+const digest=value=>createHash("sha256").update(value).digest("hex");
+function sortedBody(value) {
+  if(Array.isArray(value)) return value.map(sortedBody);
+  if(!value || typeof value!=="object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map(k=>[k,sortedBody(value[k])]));
+}
+function acceptOperation(req,res,state,kind,body,appId) {
+  const key=req.headers["idempotency-key"];
+  assert.equal(req.method,"POST");
+  assert.ok(req.headers["x-api-key"]==="child-fixture");
+  assert.ok(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(key));
+  assert.ok(!state.operations.has(kind),"Duplicate billable write");
+  assert.ok(![...state.operations.values()].some(op=>op.key===key),"Reused operation key");
+  const target=kind==="build"?null:appId;
+  if(kind==="deploy") {
+    if(state.agencyPilot) {
+      const reviewed=verifiedPreview("job2");
+      assert.deepEqual(body,{track_deployment:true,expected_job_id:"job2",
+        expected_preview_verification_id:String(reviewed.preview_verification_id),expected_source_digest:reviewed.source_digest});
+    } else assert.deepEqual(body,{track_deployment:true});
+  } else {
+    assert.equal(body.app_id??null,target);
+    assert.equal(body.prompt,kind==="build"?"Garden planner":"Add a calendar");
+    if(state.draft) {
+      assert.equal(body.required_preview,"inline_v1");
+      assert.equal(body.required_model_policy,state.agencyPilot?"lite_low_v1":undefined);
+    }
+    if(state.agencyPilot) {
+      assert.equal(kind,state.builds===1?"build":"edit");
+      // Edits retain the saved app model. Only creation sets it.
+      assert.equal(body.ai_model,kind==="build"?"overskill-lite":undefined);
+      assert.equal(body.thinking_effort,"low");
+    }
+  }
+  const receipt={schema:"creator_operation_v1",kind,state:"accepted",binding_id:21,team_id:78,
+    key_sha256:digest(key),payload_sha256:digest(JSON.stringify([kind,target,sortedBody(body)])),
+    app_id:appId,job_id:kind==="deploy"?null:state.draft?.jobId ?? "job"+state.builds,
+    message_id:kind==="deploy"?null:100+state.builds,deployment_id:kind==="deploy"?56:null};
+  state.operations.set(kind,{key,receipt,reads:0,visible:false});
+  if(state.conflictingReply) {
+    // Simulate a queue acknowledgement accompanied by a refusal. Sending
+    // another write here could create two bills or two public releases.
+    const reference=kind==="build" ? {job_id:receipt.job_id} :
+      kind==="edit" ? {app_id:appId,message_id:receipt.message_id} : {deployment_id:receipt.deployment_id};
+    res.writeHead(422,{"Content-Type":"application/json","Cache-Control":"private, no-store"});
+    return res.end(JSON.stringify({error:"declined",...reference}));
+  }
+  if(state.draft) {
+    res.writeHead(202,{"Content-Type":"application/json","Cache-Control":"private, no-store"});
+    // Core acknowledges the tracked publication separately from the saved
+    // operation receipt. Only the subsequent status read can confirm the URL.
+    if(kind==="deploy") return res.end(JSON.stringify({
+      deployment_id:receipt.deployment_id,status:"queued",tracking:"request-v1",
+      status_url:"/api/v1/managed_apps/"+appId+"/status?deployment_id="+receipt.deployment_id,
+    }));
+    return res.end(JSON.stringify({...receipt,status:"queued"}));
+  }
+  res.destroy();
+}
+function readOperation(req,res,state,kind,raw,send) {
+  const op=state.operations.get(kind);
+  assert.ok(op,"No write for this receipt");
+  assert.equal(req.method,"GET");
+  assert.ok(req.url==="/api/v1/creator_operation_receipts/"+kind && !raw);
+  assert.ok(req.headers["x-api-key"]==="child-fixture" && req.headers["idempotency-key"]===op.key);
+  res.setHeader("Cache-Control","private, no-store");
+  res.setHeader("Vary","X-API-Key, Idempotency-Key");
+  op.reads++;
+  if(op.visible) return send(op.receipt);
+  if(state.conflictingReply) {
+    return send({...op.receipt,state:"rejected",status:"queued",app_id:null,
+      job_id:null,message_id:null,deployment_id:null});
+  }
+  if(kind==="build") return send({},404);
+  return send({...op.receipt,state:"submitting",job_id:null,message_id:null,deployment_id:null});
+}
+
+async function continueFromReceipt(page,state) {
+  await page.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  await button(page,"Build your first app").waitFor();
+  await page.getByText(state.purchaseId,{exact:true}).waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  await button(page,"Build your first app").click();
+}
+
+// Exercise the same authenticated mutation boundary even when a supervised
+// workspace intentionally offers no button for the action.
+async function pilotRefusal(page,userId,path,input,action) {
+  const result=await page.evaluate(async ({userId,path,input})=>{
+    const reply=await fetch("/api/workspace/"+path,{method:"POST",
+      headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":userId},
+      body:JSON.stringify(input)});
+    return {status:reply.status,code:(await reply.json()).code};
+  },{userId,path,input});
+  assert.deepEqual(result,{status:403,code:"supervised_"+action+"_closed"});
+}
+
+async function verifyWaitingForPayment(page,state) {
+  const card=receiptCard(page);
+  await card.getByRole("heading",{name:"Waiting for payment confirmation",exact:true}).waitFor();
+  assert.equal(await page.getByRole("link",{name:"Review purchase",exact:true}).getAttribute("href"),"#purchase-heading");
+  await verifyOriginalReceipt(page,state,"/help#payment-pending");
+  assert.match(await card.innerText(),/Don’t pay again/);
+  await button(card,"Refresh purchase").waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  for(const label of ["Continue on Whop","Buy existing pack","Build your first app","View balance"]) {
+    assert.equal(await button(page,label).count(),0,label);
+  }
+  assert.doesNotMatch(await page.locator("body").innerText(),/Checkout ready|Choose an existing Overskill pack|Review and pay on Whop|Continue to Whop to pay|Finish your credit purchase/);
+  assert.equal(await page.locator("#credit-packs").count(),0);
+}
+
+async function verifyPilotPayment(page,state,restart) {
+  const home=await browserRead(page,"/api/workspace");
+  const limits=async()=> (await browserRead(page,"/api/workspace?view=limits")).limits.supervised;
+  const payment=async()=> (await browserRead(page,"/api/workspace/purchases")).purchase;
+  const refuseBuild=()=>pilotRefusal(page,home.user.id,"generate",{prompt:"Garden planner",requestId:randomUUID()},"build");
+  await button(page,"Continue on Whop").waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  const pending=await payment();
+  assert.equal(pending.receiptId,state.purchaseId);
+  assert.equal(pending.purchaseStatus,"pending");
+  assert.equal(pending.checkoutUrl,"https://whop.com/checkout/fixture");
+  assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  const origin=new URL(page.url()).origin;
+  await page.goto(origin+"/workspace?purchase_id="+pending.receiptId);
+  await verifyWaitingForPayment(page,state);
+  await page.waitForURL(origin+"/workspace");
+  await page.reload();
+  await verifyWaitingForPayment(page,state);
+  assert.equal((await payment()).creditsGranted,false);
+  assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  state.processing=true;
+  await button(page,"Refresh purchase").click();
+  const card=receiptCard(page);
+  await card.getByRole("heading",{name:"Payment processing",exact:true}).waitFor();
+  await page.waitForURL(origin+"/workspace");
+  assert.match(await card.innerText(),/Don’t pay again/);
+  assert.equal(await button(card,"View balance").count(),0);
+  assert.equal(await button(page,"Continue on Whop").count(),0);
+  assert.equal(await whopLinks(page).count(),0);
+  const processing=await payment();
+  assert.equal(processing.id,pending.id);
+  assert.equal(processing.receiptId,pending.receiptId);
+  assert.equal(processing.checkoutUrl,null);
+  assert.equal(processing.readAvailable,true);
+  assert.equal(processing.creditsGranted,false);
+  await card.scrollIntoViewIfNeeded();
+  await snapshot(page,"agency-credit-processing");
+  // A balance read can arrive before the provider confirms this order.
+  state.pilotBalance=true;
+  assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,1000);
+  await refuseBuild();
+  // Leave the page alone. It must recognize confirmation on the same order.
+  state.processing=false;
+  state.paid=true;
+  await page.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.builds,0);
+  await page.getByText(state.purchaseId,{exact:true}).waitFor();
+  assert.equal(await button(page,"Build your first app").count(),0);
+  const size=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  await button(card,"View balance").click();
+  const credits=page.getByRole("region",{name:"Workspace credits",exact:true});
+  await credits.filter({hasText:/1,000/}).waitFor();
+  assert.ok(await credits.evaluate(n=>document.activeElement===n && n.getBoundingClientRect().top>=0 && n.getBoundingClientRect().top<innerHeight));
+  await snapshot(page,"agency-confirmed-balance");
+  await page.setViewportSize(size);
+  const paid=await payment();
+  assert.equal(paid.id,pending.id);
+  assert.equal(paid.receiptId,state.purchaseId);
+  assert.equal(paid.creditsGranted,true);
+  assert.equal(paid.readAvailable,true);
+  assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  await refuseBuild();
+  // Approve only the verified receipt on the same installation. A delayed
+  // pending snapshot at admission still has to stop a previously green UI.
+  await restart(paid.receiptId);
+  await page.getByLabel("Describe your new app").waitFor();
+  assert.equal((await browserRead(page,"/api/workspace")).user.id,home.user.id);
+  assert.deepEqual(await limits(),{checkout:"used",build:"one"});
+  const reads=()=>state.calls.filter(p=>p==="creator_credit_pack_checkouts/"+state.purchaseId).length;
+  const before=reads();
+  state.stalePayment=true;
+  try { await refuseBuild(); } finally { state.stalePayment=false; }
+  assert.ok(reads()>before);
+  assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  assert.equal(state.builds,0);
+  const fresh=await payment();
+  assert.equal(fresh.receiptId,paid.receiptId);
+  assert.equal(fresh.readAvailable,true);
+  assert.deepEqual(await limits(),{checkout:"used",build:"one"});
+  await page.reload();
+  await page.getByLabel("Describe your new app").waitFor();
+}
+
+async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot}) {
+  const withApp=restorePilot==="app";
+  if(withApp) {
+    await page.getByLabel("Describe your new app").fill("Garden planner");
+    await button(page,"Build app").click();
+    await button(page,"View private draft").waitFor();
+    await restart(state.purchaseId,{stage:"edit",appId:state.draft.appId,expectedJobId:state.draft.jobId,previewReviewed:true});
+  }
+  const before=await browserRead(page,"/api/workspace");
+  const original=(await browserRead(page,"/api/workspace/purchases")).purchase;
+  if(withApp) {
+    assert.equal(before.apps.length,1);
+    assert.equal(before.limits.supervised.continuation.stage,"edit");
+    assert.equal(before.limits.supervised.continuation.state,"one");
+  } else assert.equal(before.limits.supervised.build,"one");
+  assert.equal(original.receiptId,state.purchaseId);
+  assert.equal(original.creditsGranted,true);
+  await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
+  await stop();
+
+  // Keep the still-valid test approval in the environment deliberately. A
+  // signed recovery copy must stay closed even after a fresh invitation.
+  const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[...command,...args],{env,encoding:"utf8"}));
+  const archive=join(dir,"archive");
+  const saved=cli("backup",archive);
+  assert.equal(saved.counts.verifiedCreators,1);
+  assert.ok(saved.counts.activeSessions>=2);
+  env.OPEN_OVERSKILL_DATA_DIR=join(dir,"restored");
+  const restored=cli("restore",archive);
+  assert.equal(restored.sha256,saved.sha256);
+  assert.equal(restored.counts.activeSessions,0);
+  assert.equal(restored.counts.writeLocks,saved.counts.writeLocks+1);
+  assert.equal(cli("check").ok,true);
+  await start();
+
+  await Promise.all([owner.goto(origin+"/admin"),page.goto(origin+"/workspace")]);
+  for(const tab of [owner,page]) assert.equal((await browserRead(tab,"/api/customer/me")).authenticated,false);
+  state.subject="creator";
+  const login=page.getByRole("link",{name:"Continue securely"});
+  await login.click();
+  await page.getByText(/This account isn’t on the guest list/).waitFor();
+  state.subject="owner";
+  await owner.getByText("Sign in securely").click();
+  const notice=owner.locator("#restored-pilot");
+  await owner.getByRole("heading",{name:"Restored pilot",exact:true}).waitFor();
+  assert.match(await notice.innerText(),/Restored pilot/);
+  assert.equal((await browserRead(owner,"/api/operator")).restoredPilot,true);
+  await notice.scrollIntoViewIfNeeded();
+  if(withApp) {
+    state.status="contact_sales";
+    await owner.reload();
+    await notice.waitFor();
+    await owner.getByText(/Client invitations need an active plan/).waitFor();
+    assert.equal(await owner.getByRole("link",{name:/Review Ultra|Review billing/}).count(),0);
+    await snapshot(owner,"agency-restored-inactive");
+    state.status="active";
+    await button(owner,"Check activation").click();
+  } else await snapshot(owner,"agency-restored-owner");
+  await button(owner,"Creators").click();
+  await button(owner,"Reinvite Northwind").click();
+  await button(owner,"Remove access for Northwind").waitFor();
+  await button(owner,"Reinvite Cedar").waitFor();
+
+  state.subject="creator";
+  await login.click();
+  const pilot=page.locator("#supervised-pilot");
+  const heading=pilot.getByRole("heading",{name:"Restored pilot",exact:true});
+  await heading.waitFor();
+  assert.equal(await pilot.getByRole("link",{name:"Recovery help"}).getAttribute("href"),"/help#restored-pilot");
+  const home=await browserRead(page,"/api/workspace");
+  assert.equal(home.user.id,before.user.id);
+  assert.equal(home.provisioned,true);
+  assert.deepEqual(home.limits.supervised,{checkout:"used",build:withApp?"used":"closed",restored:true});
+  assert.deepEqual(home.apps.map(app=>[app.id,app.jobId]),before.apps.map(app=>[app.id,app.jobId]));
+  await button(page,"Credits & account").click();
+  await receiptCard(page).getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  await page.locator('button[aria-busy="false"]').filter({hasText:"Refresh purchase"}).waitFor();
+  const [refresh]=await Promise.all([
+    page.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases"),
+    button(page,"Refresh purchase").click(),
+  ]);
+  const {purchase,supervised}=await refresh.json();
+  assert.equal(supervised.restored,true);
+  assert.equal(purchase.id,original.id);
+  assert.equal(purchase.receiptId,original.receiptId);
+  assert.equal(purchase.creditsGranted,true);
+  await page.locator('button[aria-busy="false"]').filter({hasText:"Refresh purchase"}).waitFor();
+  await page.getByRole("region",{name:"Workspace credits"}).filter({hasText:withApp ? /999/ : /1,000/}).waitFor();
+  await heading.waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(),/wait for (?:your administrator|approval)|one new build is approved/i);
+  for(const label of ["Buy existing pack","Continue on Whop","Build your first app"]) assert.equal(await button(page,label).count(),0);
+  assert.equal(await whopLinks(page).count(),0);
+  await page.setViewportSize({width:390,height:844});
+  await pilot.scrollIntoViewIfNeeded();
+  if (withApp) {
+    await button(page,"Your apps").first().click();
+    const [app]=home.apps;
+    await page.getByRole("heading",{name:app.name,exact:true}).click();
+    await button(page,"View private draft").click();
+    await page.frameLocator('iframe[title="App preview"]').getByRole("heading",{name:"Private planner ready"}).waitFor();
+    await heading.waitFor();
+    await verifyPilotSpent(page,state,home,app,true);
+    await snapshot(page,"agency-restored-app");
+  } else {
+    await snapshot(page,"agency-restored-client");
+    await pilot.getByRole("link",{name:"Recovery help"}).click();
+    await page.locator("#restored-pilot").getByText(/A missing receipt/).waitFor();
+    await snapshot(page,"agency-recovery-help");
+    await page.goto(origin+"/workspace");
+    await heading.waitFor();
+  }
+  await pilotRefusal(page,home.user.id,"generate",{prompt:"Garden planner",requestId:randomUUID()},"build");
+  await pilotRefusal(page,home.user.id,"purchases",{packId:purchase.packId,credits:purchase.credits,
+    priceCents:purchase.priceCents,previousPurchaseId:purchase.id},"purchase");
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.created,1);
+  assert.equal(state.builds,withApp?1:0);
+  assert.equal(state.publishes,0);
+}
+
+async function verifyPilotSpent(page,state,home,app,restored=false) {
+  assert.deepEqual(home.limits.supervised,{checkout:"used",build:"used",...(restored && {restored:true})});
+  assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,999);
+  assert.equal(await button(page,"Send app changes").count(),0);
+  assert.equal(await button(page,"Publish").count(),0);
+  const {purchase}=await browserRead(page,"/api/workspace/purchases");
+  assert.equal(purchase.receiptId,state.purchaseId);
+  await pilotRefusal(page,home.user.id,"generate",{prompt:"Another planner",requestId:randomUUID()},"build");
+  await pilotRefusal(page,home.user.id,"generate",{prompt:"Add a calendar",appId:app.id,expectedJobId:app.jobId,requestId:randomUUID()},"build");
+  await pilotRefusal(page,home.user.id,"apps/"+app.id+"/deploy",{expectedJobId:app.jobId},"publish");
+  await pilotRefusal(page,home.user.id,"purchases",{packId:purchase.packId,credits:purchase.credits,
+    priceCents:purchase.priceCents,previousPurchaseId:purchase.id},"purchase");
+  assert.deepEqual([...state.operations.keys()],["build"]);
+  assert.equal(state.operations.get("build").receipt.schema,"creator_operation_v1");
+}
+
+async function verifyCapacityRetry(second,first,state,origin,home) {
+  const create=button(second,"Create workspace");
+  await create.waitFor();
+  const initial=await browserRead(second,"/api/workspace");
+  assert.equal(initial.user.email,"second@example.invalid");
+  assert.notEqual(initial.user.id,home.user.id);
+  const {purchase}=await browserRead(first,"/api/workspace/purchases");
+  assert.ok(purchase.id && purchase.creditsGranted);
+  const attempts=state.capacityAttempts=[];
+  const requests=[];
+  const isSetup=req=>req.method()==="POST" && req.url()===origin+"/api/workspace/provision";
+  second.on("request",req=>{ if(isSetup(req)) requests.push(req); });
+  async function submit(status) {
+    const [reply]=await Promise.all([
+      second.waitForResponse(r=>isSetup(r.request())),
+      create.click()
+    ]);
+    assert.equal(reply.status(),status);
+    assert.equal(reply.request().headers()["x-open-overskill-customer"],initial.user.id);
+    assert.deepEqual(reply.request().postDataJSON(),{});
+  }
+  async function checkUnprovisioned(count) {
+    const fresh=await browserRead(second,"/api/workspace");
+    assert.equal(fresh.user.id,initial.user.id);
+    assert.equal(fresh.setupStatus,"new");
+    assert.equal(fresh.provisioned,false);
+    assert.deepEqual(fresh.apps,[]);
+    assert.equal(state.created,1);
+    assert.equal(requests.length,count,"only a deliberate click may ask for setup");
+    assert.equal(attempts.length,count,"status checks and reloads may not retry Core");
+    assert.equal(await button(second,"Buy existing pack").count(),0);
+  }
+  for(const [status,error,message] of [
+    [403,"creator_limit_reached","This agency has reached its workspace limit."],
+    [429,"creator_rate_limited","Too many workspaces were requested at once. Wait one minute,"],
+  ]) {
+    const next=attempts.length+1;
+    state.capacityRefusal={status,error};
+    await submit(status);
+    await checkUnprovisioned(next);
+    await second.getByRole("alert").filter({hasText:message}).waitFor();
+    await create.waitFor();
+    await checkSetupSidebar(second);
+    await second.reload();
+    await create.waitFor();
+    await checkSetupSidebar(second);
+    await checkUnprovisioned(next);
+  }
+  // The local provider now has capacity and its rate window has cleared.
+  state.capacityRefusal=null;
+  await submit(200);
+  await button(second,"Buy existing pack").waitFor();
+  assert.equal(await button(second,"Credits & account").getAttribute("aria-current"),"page");
+  assert.equal(await second.locator("#workspace-balance").count(),1);
+  const ready=await browserRead(second,"/api/workspace");
+  assert.equal(ready.user.id,initial.user.id);
+  assert.equal(ready.setupStatus,"ready");
+  assert.equal(requests.length,3);
+  assert.deepEqual(attempts,Array(3).fill(state.secondExternal));
+  assert.equal(state.created,2);
+  assert.equal((await browserRead(second,"/api/workspace/credits")).balance.credits,0);
+  assert.equal((await browserRead(second,"/api/workspace/purchases")).purchase,null);
+  assert.equal((await browserRead(first,"/api/workspace/purchases")).purchase.id,purchase.id);
+  assert.equal((await browserRead(first,"/api/workspace")).apps[0].jobId,home.apps[0].jobId);
+}
+
+async function verifyPrivateDraft(page,state,origin,open) {
+  const {draft}=state;
+  const restricted=value=>{
+    const text=JSON.stringify(value);
+    assert.ok(![draft.worker,"preview.example.invalid","child-fixture","parent-fixture","second-fixture",
+      ...draft.grants,...[...state.operations.values()].map(op=>op.key)].some(value=>text.includes(value)),
+      "A private upstream URL, key or grant reached the client");
+  };
+  function noStore(headers) {
+    assert.match(headers["cache-control"],/private/);
+    assert.match(headers["cache-control"],/no-store/);
+    for(const key of ["cdn-cache-control","cloudflare-cdn-cache-control"]) assert.equal(headers[key],"no-store");
+  }
+  async function ready(scope) {
+    await scope.getByRole("heading",{name:"Private planner ready",exact:true}).waitFor();
+    assert.equal(await scope.locator("body").evaluate(node=>getComputedStyle(node).getPropertyValue("--draft-loaded").trim()),"yes");
+    restricted(await scope.locator("html").innerHTML());
+  }
+  await assertSession(page,origin);
+  assert.ok((await page.context().cookies(origin)).some(c=>c.name==="__Host-open_overskill_customer"));
+  const workspaceResponses=[];
+  page.on("response",reply=>{
+    if(reply.ok() && reply.url().startsWith(origin+"/api/workspace")) workspaceResponses.push(reply);
+  });
+  await page.getByLabel("Describe your new app").fill("Garden planner");
+  await button(page,"Build app").click();
+  await button(page,"View private draft").waitFor();
+  const home=await browserRead(page,"/api/workspace");
+  restricted(home);
+  assert.equal(home.apps.length,1);
+  const app=home.apps[0];
+  assert.equal(app.jobId,draft.jobId);
+  if(state.agencyPilot) await verifyPilotSpent(page,state,home,app);
+  assert.equal(await page.locator("iframe").count(),0);
+  assert.equal(draft.assets.length,0);
+  const previewPath="/api/workspace/apps/"+app.id+"/preview";
+  const handoff=step=>page.waitForResponse(reply=>reply.request().method()==="POST" &&
+    new URL(reply.url()).pathname==="/__draft/"+step);
+  const [prepare,exchange]=await Promise.all([handoff("prepare"),handoff("exchange"),button(page,"View private draft").click()]);
+  const preview=new URL(prepare.url()).origin;
+  const destination=new URL(preview);
+  assert.equal(destination.protocol,"https:");
+  assert.match(destination.hostname,/^d-[0-9a-f]{32}\.preview\.agency\.test$/);
+  assert.equal(destination.port,new URL(origin).port);
+  for(const [reply,step] of [[prepare,"prepare"],[exchange,"exchange"]]) {
+    assert.equal(reply.url(),preview+"/__draft/"+step);
+    assert.equal(reply.status(),204);
+    noStore(reply.headers());
+    assert.equal(reply.headers()["access-control-allow-origin"],origin);
+    assert.equal(reply.headers()["access-control-allow-credentials"],"true");
+  }
+  const frame=page.locator('iframe[title="App preview"]');
+  await ready(frame.contentFrame());
+  assert.equal(await frame.getAttribute("src"),preview+"/");
+  assert.equal(await frame.getAttribute("referrerpolicy"),"no-referrer");
+  assert.deepEqual((await frame.getAttribute("sandbox")).split(" ").sort(),["allow-same-origin","allow-scripts"]);
+  const link=page.getByRole("link",{name:"Open preview in new tab"});
+  assert.equal(await link.getAttribute("href"),preview+"/");
+  const [popup,shown]=await Promise.all([
+    page.context().waitForEvent("page"),
+    page.context().waitForEvent("response",r=>r.url()===preview+"/" && r.request().isNavigationRequest()),
+    link.click(),
+  ]);
+  await ready(popup);
+  assert.equal(popup.url(),preview+"/");
+  assert.equal(await popup.evaluate(()=>window.opener===null && !document.referrer),true);
+  assert.equal(shown.status(),200);
+  noStore(shown.headers());
+  assert.ok(shown.headers()["content-security-policy"].includes("frame-ancestors "+origin));
+  assert.match(shown.headers()["content-security-policy"],/connect-src 'none'/);
+  await snapshot(page,"hosted-private-draft");
+  for(const file of ["/","/quiz.css","/quiz.js"]) {
+    assert.ok(draft.assets.filter(a=>a.method==="GET" && a.file===file).length>=2,file+" must be rechecked in both documents");
+  }
+  const cookies=await page.context().cookies(preview);
+  assert.ok(cookies.length && cookies.every(c=>c.domain===destination.hostname && c.secure && c.httpOnly &&
+    c.name.startsWith("__Host-") && c.path==="/"));
+  // The static page deliberately cannot issue fetch() calls. Exercise HEAD
+  // separately at the same TLS edge with the first browser's draft cookie.
+  async function head() {
+    return new Promise((resolve,reject)=>{
+      const req=tlsRequest({hostname:"127.0.0.1",port:destination.port,servername:destination.hostname,
+        ca:draft.ca,method:"HEAD",path:"/quiz.js",agent:false,
+        headers:{host:destination.host,cookie:cookies.map(c=>c.name+"="+c.value).join("; ")}},reply=>{
+        reply.resume();
+        reply.once("end",()=>resolve({status:reply.statusCode,headers:reply.headers}));
+      });
+      req.once("error",reject);
+      req.end();
+    });
+  }
+  const metadata=await head();
+  assert.equal(metadata.status,200);
+  noStore(metadata.headers);
+  assert.ok(draft.assets.some(a=>a.method==="HEAD" && a.file==="/quiz.js"));
+  for(const reply of [...workspaceResponses]) restricted(await reply.text());
+  restricted(await page.evaluate(()=>[localStorage,sessionStorage,document.documentElement.innerHTML]));
+  assert.ok(!draft.edge.some(r=>r.upstream || (r.onDraft && (r.customer || r.login))));
+  assert.ok(draft.edge.some(r=>!r.onDraft && r.login && r.path.startsWith("/api/customer/callback")));
+  assert.ok(draft.edge.some(r=>!r.onDraft && r.customer && r.path===previewPath));
+  assert.deepEqual(draft.edge.filter(r=>r.onDraft && r.method==="POST").map(r=>[r.path,r.origin]),
+    [["/__draft/prepare",origin],["/__draft/exchange",origin]]);
+
+  // A second invited, provisioned customer receives neither an authorization
+  // from the builder nor any static bytes by copying the first client's URL.
+  const second=await open(1024);
+  state.subject="second";
+  await second.goto(origin+"/workspace");
+  await second.getByRole("link",{name:"Continue securely"}).click();
+  if(state.agencyPilot) {
+    await button(second,"Create workspace").click();
+    await second.locator("#supervised-pilot").filter({hasText:"Checkout and building are closed"}).waitFor();
+  } else await verifyCapacityRetry(second,page,state,origin,home);
+  state.subject="creator";
+  const other=await browserRead(second,"/api/workspace");
+  assert.notEqual(home.user.id,other.user.id);
+  assert.equal(other.apps.length,0);
+  if(state.agencyPilot) {
+    assert.equal(other.provisioned,true);
+    assert.deepEqual(other.limits.supervised,{checkout:"closed",build:"closed"});
+    assert.equal((await browserRead(second,"/api/workspace/purchases")).purchase,null);
+    await pilotRefusal(second,other.user.id,"purchases",{packId:"fixture",credits:1000,priceCents:1000,previousPurchaseId:null},"purchase");
+  }
+  const status=await second.evaluate(async ({path,id,jobId})=>(await fetch(path,{
+    method:"POST",headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},
+    body:JSON.stringify({step:"begin",jobId}),
+  })).status,{path:previewPath,id:other.user.id,jobId:app.jobId});
+  assert.equal(status,404);
+  async function denied(tab,path) {
+    // Chromium may render its own error page for an empty HTTP 404.
+    const url=preview+path;
+    const [reply]=await Promise.all([
+      tab.waitForResponse(r=>r.url()===url && r.request().isNavigationRequest()),
+      tab.goto(url).catch(err=>{if(!err.message.includes("ERR_HTTP_RESPONSE_CODE_FAILURE")) throw err;}),
+    ]);
+    assert.equal(reply.status(),404);
+    noStore(reply.headers());
+    assert.ok(!reply.headers().location);
+    assert.equal(await tab.getByText("Private planner ready").count(),0);
+  }
+  const served=draft.assets.length;
+  await denied(second,"/");
+  await denied(second,"/quiz.js");
+  await denied(second,"/api/customer/me");
+  assert.equal(draft.assets.length,served);
+  await button(page,"Sign out").click();
+  await page.getByRole("link",{name:"Continue securely"}).waitFor();
+  assert.equal((await browserRead(page,"/api/customer/me")).authenticated,false);
+  await denied(popup,"/");
+  assert.equal((await head()).status,404);
+  // Signing back in cannot revive a grant tied to the retired session.
+  await page.getByRole("link",{name:"Continue securely"}).click();
+  await page.locator("#workspace-balance").waitFor();
+  assert.equal((await browserRead(page,"/api/workspace")).user.id,home.user.id);
+  assert.equal((await head()).status,404);
+  assert.equal(draft.assets.length,served);
+  assert.equal(state.created,2);
+  assert.equal(state.builds,1);
+  assert.equal(state.publishes,0);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.calls.filter(p=>p==="generation_queue/creator_operation_v1").length,1);
+}
+
+async function verifyStoppedPilotBuild(page,state,origin,id) {
+  const path="/api/workspace/apps/"+id;
+  const {app}=await browserRead(page,path);
+  assert.equal(app.submissionState,"confirmed");
+  assert.equal(app.status.job_id,app.jobId);
+  const viewport=page.viewportSize();
+  const stopped=page.locator('#build-stopped[role="status"]');
+  const help=stopped.getByRole("link",{name:"Get help",exact:true});
+  const writes=[];
+  const record=request=>{
+    if(request.url().startsWith(origin+"/api/workspace/") && request.method()!=="GET")
+      writes.push(request.method()+" "+new URL(request.url()).pathname);
+  };
+  // Only replace the read for this app. The approval, original order and
+  // server-side draft stay intact throughout the client's status checks.
+  let result={...app.status,status:"failed",app:null,job_id:"another-job"};
+  const read=route=>route.request().method()==="GET"
+    ? route.fulfill({json:{app:{...app,status:result}}})
+    : route.continue();
+  await page.route(origin+path,read);
+  page.context().on("request",record);
+  try {
+    // A stale reply for another job cannot label this one as failed.
+    await button(page,"Refresh app").click();
+    await page.getByText("Needs attention",{exact:true}).waitFor();
+    assert.equal(await stopped.count(),0);
+    for(const status of ["failed","cancelled"]) {
+      result={...app.status,status,app:null};
+      if(status==="cancelled") await page.setViewportSize({width:390,height:844});
+      await button(page,status==="failed"?"Refresh app":"Check build status").click();
+      await stopped.getByRole("heading",{name:"Build "+status,exact:true}).waitFor();
+      assert.equal(await stopped.locator("code").innerText(),id);
+      assert.match(await stopped.innerText(),/Don’t buy another pack/);
+      assert.match(await stopped.innerText(),/contact your agency/i);
+      assert.equal(await help.getAttribute("href"),"/help#build-stopped-help");
+      assert.equal(await page.locator("#supervised-pilot").count(),0);
+      assert.doesNotMatch(await page.locator("body").innerText(),/Refresh the app to check whether your draft is ready|Preview only|Your first build request has been used|One edit is approved/);
+      for(const name of ["Send app changes","View private draft","Publish publicly","Buy existing pack"]) {
+        assert.equal(await button(page,name).count(),0,name);
+      }
+      assert.equal(await page.locator('iframe[title="App preview"], #edit-prompt').count(),0);
+      await snapshot(page,"pilot-build-"+status);
+    }
+    // Let the client read their agency's instructions alongside the app.
+    // The contact link must not put the private reference in an email.
+    const [guide]=await Promise.all([page.context().waitForEvent("page",{timeout:12000}),help.click({button:"middle"})]);
+    try {
+      await guide.setViewportSize({width:390,height:844});
+      const advice=guide.locator("#build-stopped-help");
+      await advice.getByRole("heading",{name:"My build failed or was cancelled",exact:true}).waitFor();
+      assert.equal(guide.url(),origin+"/help#build-stopped-help");
+      assert.equal(await advice.getByRole("link",{name:"Return to your workspace"}).getAttribute("href"),"/workspace");
+      assert.equal(await guide.getByRole("link",{name:"team@example.invalid"}).getAttribute("href"),"mailto:team@example.invalid");
+      await snapshot(guide,"pilot-build-help");
+    } finally {
+      await guide.close();
+    }
+    await button(stopped,"Review credits").click();
+    await page.getByText("Credits belong to this workspace.",{exact:false}).waitFor();
+    await button(page,"Back to your apps").click();
+    await page.getByRole("heading",{name:app.name,exact:true}).click();
+    await stopped.getByRole("heading",{name:"Build cancelled"}).waitFor();
+  } finally {
+    await page.unroute(origin+path,read);
+  }
+  await button(stopped,"Check build status").click();
+  await button(page,"View private draft").waitFor();
+  await button(page,"Send app changes").waitFor();
+  assert.equal(await stopped.count(),0);
+  page.context().off("request",record);
+  assert.deepEqual(writes,[]);
+  assert.equal(state.builds,1);
+  assert.equal(state.publishes,0);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  await page.setViewportSize(viewport);
+}
+
+async function verifyPilotContinuation(page,state,origin,restart) {
+  const readHome=()=>browserRead(page,"/api/workspace");
+  const initial=await readHome();
+  const [app]=initial.apps;
+  const user=initial.user.id;
+  const pay=async()=>(await browserRead(page,"/api/workspace/purchases")).purchase;
+  const order=await pay();
+  const publish=button(page,"Publish publicly");
+  const edit=button(page,"Send app changes");
+  const frame=page.frameLocator('iframe[title="App preview"]');
+  const approval=(stage,job)=>({stage,appId:state.draft.appId,expectedJobId:job,previewReviewed:true,
+    ...(stage==="publish" && {expectedPreviewVerificationId:verifiedPreview(job).preview_verification_id,
+      expectedSourceDigest:verifiedPreview(job).source_digest})});
+  const attemptEdit=job=>pilotRefusal(page,user,"generate",
+    {appId:app.id,expectedJobId:job,requestId:randomUUID(),prompt:"Add a calendar"},"build");
+  const attemptPublish=job=>pilotRefusal(page,user,"apps/"+app.id+"/deploy",{expectedJobId:job},"publish");
+  async function reopen(stage,job) {
+    await restart(order.receiptId,approval(stage,job));
+    const home=await readHome();
+    assert.equal(home.user.id,user);
+    assert.deepEqual(home.apps.map(a=>a.id),[app.id]);
+    assert.equal(home.apps[0].jobId,job);
+    assert.equal((await pay()).id,order.id);
+    assert.equal((await pay()).receiptId,order.receiptId);
+    assert.equal(home.limits.supervised.build,"used");
+    assert.equal(home.limits.supervised.checkout,"used");
+    await page.getByRole("heading",{name:app.name,exact:true}).click();
+    await button(page,"View private draft").waitFor();
+    return home.limits.supervised.continuation;
+  }
+  // A publication setting alone cannot turn the first approval into two.
+  assert.equal(await reopen("publish",app.jobId),undefined);
+  assert.equal(await publish.count(),0);
+  await attemptPublish(app.jobId);
+  assert.equal(state.publishes,0);
+
+  assert.deepEqual(await reopen("edit",app.jobId),
+    {stage:"edit",appId:app.id,expectedJobId:app.jobId,state:"one"});
+  await verifyStoppedPilotBuild(page,state,origin,app.id);
+  assert.equal(await publish.count(),0);
+  await attemptPublish(app.jobId);
+  // A daily cap can temporarily prevent an approved edit. Show the reset
+  // time and require a fresh access check before re-enabling the action.
+  const accessUrl=origin+"/api/workspace?view=access";
+  const access=await browserRead(page,"/api/workspace?view=access");
+  assert.equal(access.limits.builds,1);
+  const capped={...access,limits:{...access.limits,dailyLimit:1}};
+  const notice=page.locator("#supervised-pilot");
+  const cap=route=>route.fulfill({json:capped});
+  await page.route(accessUrl,cap);
+  try {
+    await button(notice,"Refresh limits").click();
+    await notice.filter({hasText:"reached the daily build limit"}).waitFor();
+    assert.equal(await notice.locator("time").getAttribute("datetime"),access.limits.resetsAt);
+    assert.ok(await edit.isDisabled());
+    assert.equal(state.builds,1);
+  } finally {
+    await page.unroute(accessUrl,cap);
+  }
+  await button(notice,"Refresh limits").click();
+  await notice.filter({hasText:"One edit is approved"}).waitFor();
+  await button(page,"View private draft").click();
+  await frame.getByRole("heading",{name:"Private planner ready"}).waitFor();
+  await page.locator("#edit-prompt").fill("Add a calendar");
+  await snapshot(page,"one-approved-edit");
+  await edit.click();
+  const changed=page.locator("#supervised-pilot");
+  await changed.filter({hasText:"Your first build request has been used"}).waitFor();
+  await button(page,"View private draft").click();
+  await frame.getByRole("heading",{name:"Calendar added"}).waitFor();
+  const [updated]=(await readHome()).apps;
+  assert.equal(updated.id,app.id);
+  assert.equal(updated.jobId,"job2");
+  assert.equal(state.builds,2);
+  assert.equal(await edit.count(),0);
+  assert.equal(await publish.count(),0);
+  await attemptEdit(updated.jobId);
+  await attemptPublish(updated.jobId);
+  assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,998);
+  await page.setViewportSize({width:390,height:900});
+  assert.deepEqual(await reopen("publish",updated.jobId),
+    {stage:"publish",appId:app.id,expectedJobId:updated.jobId,state:"one"});
+  await attemptEdit(updated.jobId);
+  assert.equal(await edit.count(),0);
+  const reviewed=verifiedPreview(updated.jobId);
+  const noReviewDetails=(value,proof=reviewed)=>{
+    const text=JSON.stringify(value);
+    assert.doesNotMatch(text,/preview_verification_id|source_digest|previewVerificationId|sourceDigest/i);
+    for(const pin of [...Object.values(reviewed),...Object.values(proof)]) assert.ok(!text.includes(String(pin)));
+  };
+  const deployPath="/api/workspace/apps/"+app.id+"/deploy";
+  async function requestPublish(reviewRef) {
+    return page.evaluate(async ({user,deployPath,expectedJobId,reviewRef})=>{
+      const reply=await fetch(deployPath,{method:"POST",
+        headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":user},
+        body:JSON.stringify({expectedJobId,reviewRef})});
+      return {status:reply.status,headers:Object.fromEntries(reply.headers),data:await reply.json()};
+    },{user,deployPath,expectedJobId:updated.jobId,reviewRef});
+  }
+  assert.equal(await publish.isDisabled(),true);
+  assert.equal((await requestPublish()).status,409);
+  assert.equal((await requestPublish("x".repeat(43))).status,409);
+  // Intercept the HTML navigation after HEAD. A prepared ticket alone
+  // cannot authorize publication until the listener serves the actual page.
+  const previewPath=origin+"/api/workspace/apps/"+app.id+"/preview";
+  // A failed iframe request also fires load. The builder must check its
+  // listener, keep publication off and offer a retry with the same approval.
+  const failedCheck=page.waitForResponse(r=>r.url()===previewPath && r.request().postDataJSON()?.step==="served");
+  const draftRoot=/^https:\/\/d-[a-f0-9]{32}\.[^/]+\/$/;
+  await page.route(draftRoot,route=>route.fulfill({status:409,contentType:"text/html",body:"Unavailable"}),{times:1});
+  await button(page,"View private draft").click();
+  const failed=await failedCheck;
+  assert.equal(failed.status(),409);
+  noReviewDetails(await failed.json());
+  await page.getByRole("heading",{name:"Couldn’t open the draft"}).waitFor();
+  assert.equal(await publish.isDisabled(),true);
+  assert.equal(state.publishes,0);
+  await snapshot(page,"approved-draft-retry");
+  const finish=page.waitForResponse(r=>r.url()===previewPath && r.request().postDataJSON()?.step==="finish");
+  let release;
+  const pause=new Promise(resolve=>release=resolve);
+  let started;
+  const navigation=new Promise(resolve=>started=resolve);
+  const stop=async route=>{started();await pause;await route.continue();};
+  await page.route(draftRoot,stop,{times:1});
+  let reviewRef;
+  try {
+    await button(page,"Try preview again").click();
+    const response=await (await finish).json();
+    noReviewDetails(response);
+    reviewRef=response.reviewRef;
+    assert.match(reviewRef,/^[A-Za-z0-9_-]{43}$/);
+    await Promise.race([navigation,delay(6000).then(()=>{throw new Error("No private preview request")})]);
+    assert.equal((await requestPublish(reviewRef)).status,409);
+    assert.equal(state.publishes,0);
+  } finally {
+    release();
+  }
+  await frame.getByRole("heading",{name:"Calendar added"}).waitFor();
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="Publish publicly"&&!b.disabled));
+  // A fresh grant for the same completed job is insufficient if the service
+  // lacks review metadata or the approved preview or source has changed.
+  for(const proof of [{},{...reviewed,preview_verification_id:reviewed.preview_verification_id+1},
+    {...reviewed,source_digest:digest("unreviewed source")}]) {
+    const grants=state.draft.grants.size;
+    state.draft.previewOverride=proof;
+    try {
+      const result=await requestPublish(reviewRef);
+      assert.equal(result.status,409);
+      assert.equal(result.data.code,"stale_publication");
+      assert.ok(state.draft.grants.size>grants);
+      noReviewDetails(result,proof);
+      assert.equal(state.publishes,0);
+      assert.equal(state.operations.has("deploy"),false);
+    } finally {
+      delete state.draft.previewOverride;
+    }
+    const home=await readHome();
+    noReviewDetails(home);
+    assert.equal(home.limits.supervised.continuation.state,"one");
+    assert.equal(home.apps[0].deployState,"idle");
+  }
+  // An agency permission lasts an hour here. The approved files close
+  // first. The UI must use the earlier deadline and preserve the one slot.
+  const noticeBar=page.locator('[data-approval]');
+  const deadline=noticeBar.locator("time");
+  assert.equal(await deadline.getAttribute("datetime"),new Date(state.draft.submitBy).toISOString());
+  const pendingText=page.getByText("Check each result and link before you publish.",{exact:true});
+  // The published version must still match the draft the client viewed.
+  // A rejected review hides both the stale approval and the unavailable
+  // preview until the user checks the saved version again.
+  await pendingText.waitFor();
+  state.draft.previewOverride={...reviewed,source_digest:digest("changed after review")};
+  try {
+    const [stale]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+deployPath && r.request().method()==="POST"),
+      page.waitForEvent("dialog").then(d=>d.accept()),publish.click(),
+    ]);
+    assert.equal(stale.status(),409);
+    assert.equal((await stale.json()).code,"stale_publication");
+    const warning=page.getByRole("alert").filter({hasText:"no longer matches"});
+    await warning.waitFor();
+    assert.ok(await button(warning,"Refresh state").evaluate(b=>b.getBoundingClientRect().height>=44));
+    assert.equal(await noticeBar.count()+await publish.count()+await button(page,"View private draft").count(),0);
+    assert.equal(await page.getByText(/One publication is approved|Choose View private draft/).count(),0);
+    assert.equal((await readHome()).limits.supervised.continuation.state,"one");
+    assert.equal(state.publishes,0);
+    assert.equal(state.operations.has("deploy"),false);
+    await warning.scrollIntoViewIfNeeded();
+    await snapshot(page,"publication-approval-changed");
+  } finally {
+    delete state.draft.previewOverride;
+  }
+  await button(page.getByRole("alert"),"Refresh state").click();
+  await button(page,"View private draft").waitFor();
+  assert.ok(await publish.isDisabled());
+  await button(page,"View private draft").click();
+  await pendingText.waitFor();
+  assert.equal(state.publishes,0);
+  const reloadReview=async (submitBy)=>{
+    state.draft.submitBy=submitBy;
+    const check=page.waitForResponse(r=>r.url()===previewPath && r.request().postDataJSON()?.step==="served");
+    const replacement=page.waitForResponse(r=>r.url()===previewPath && r.request().postDataJSON()?.step==="finish");
+    await button(page,"Reload preview").click();
+    const ack=await (await check).json();
+    const token=(await (await replacement).json()).reviewRef;
+    noReviewDetails(ack);
+    assert.deepEqual(Object.keys(ack).sort(),["publication","served"]);
+    assert.equal(ack.served,true);
+    if(submitBy===false) assert.equal(ack.publication,null);
+    else {
+      assert.deepEqual(Object.keys(ack.publication).sort(),["checkedAt","submitBy"]);
+      assert.equal(ack.publication.submitBy,new Date(submitBy).toISOString());
+    }
+    await frame.getByRole("heading",{name:"Calendar added"}).waitFor();
+    return token;
+  };
+  const expiredReview=noticeBar.getByText(/The deadline to publish this version passed/);
+  for(const [by,label] of [[false,"unknown"],[Date.now()-1000,"closed"]]){
+    const unusable=await reloadReview(by);
+    await (by===false?noticeBar.getByText(/can’t confirm the deadline/):expiredReview).waitFor();
+    assert.ok(await publish.isDisabled());
+    assert.equal(await deadline.count(),0);
+    const rejected=await requestPublish(unusable);
+    assert.equal(rejected.status,409);
+    assert.equal(rejected.data.code,"stale_publication");
+    assert.equal((await readHome()).limits.supervised.continuation.state,"one");
+    assert.equal(state.publishes,0);
+    const footer=page.getByText(by===false?/Publishing deadline unavailable/:/Publishing closed for this version/);
+    await footer.waitFor();
+    assert.equal(await page.getByRole("link",{name:/See publishing deadline/}).count(),0);
+    await footer.scrollIntoViewIfNeeded();
+    await snapshot(page,"publication-review-"+label);
+    await noticeBar.scrollIntoViewIfNeeded();
+    await snapshot(page,"publication-decision-"+label);
+  }
+  // Let a real native confirmation cross the server deadline. No request
+  // may leave the page when the customer returns to the tab.
+  const end=Date.now()+4000;
+  const expiredRef=await reloadReview(end);
+  await pendingText.waitFor();
+  assert.equal(await deadline.getAttribute("datetime"),new Date(end).toISOString());
+  const wrongWrites=[];
+  const watch=r=>{if(r.url()===origin+deployPath && r.method()==="POST")wrongWrites.push(r.method());};
+  page.on("request",watch);
+  try {
+    const confirmation=page.waitForEvent("dialog",{timeout:4500}).then(async dialog=>{
+      assert.equal(dialog.type(),"confirm");
+      await delay(Math.max(0,end-Date.now())+150);
+      await dialog.accept();
+    });
+    await Promise.all([confirmation,publish.click()]);
+    await expiredReview.waitFor({timeout:4000});
+    assert.ok(await publish.isDisabled());
+    assert.deepEqual(wrongWrites,[]);
+  }finally{page.off("request",watch);}
+  assert.equal((await requestPublish(expiredRef)).status,409);
+  assert.equal(state.publishes,0);
+  assert.equal((await readHome()).limits.supervised.continuation.state,"one");
+  // A separate test approval and fresh document are required to continue.
+  state.draft.submitBy=Date.now()+120_000;
+  const oldRef=reviewRef;
+  await reopen("publish",updated.jobId);
+  assert.equal((await requestPublish(oldRef)).status,409);
+  const fresh=page.waitForResponse(r=>r.url()===previewPath && r.request().postDataJSON()?.step==="finish");
+  await button(page,"View private draft").click();
+  reviewRef=(await (await fresh).json()).reviewRef;
+  assert.notEqual(reviewRef,oldRef);
+  await frame.getByRole("heading",{name:"Calendar added"}).waitFor();
+  assert.equal((await requestPublish(oldRef)).status,409);
+  assert.equal(state.publishes,0);
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="Publish publicly"&&!b.disabled));
+  const jump=page.getByRole("link",{name:/See publishing deadline/});
+  await jump.scrollIntoViewIfNeeded();
+  await snapshot(page,"publication-review-return");
+  const address=page.url();
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  assert.ok(await noticeBar.evaluate(el=>el===document.activeElement));
+  assert.equal(page.url(),address);
+  assert.ok((await deadline.boundingBox()).y>=0);
+  await snapshot(page,"one-approved-publication");
+  const confirm=async yes=>{
+    // A client clicks inside the cross-origin preview immediately before
+    // publishing. Returning focus to the builder must preserve that click.
+    await frame.getByRole("heading",{name:"Calendar added"}).click();
+    assert.ok(await page.evaluate(()=>document.activeElement?.tagName==="IFRAME"));
+    const dialog=page.waitForEvent("dialog",{timeout:4000}).then(async d=>{
+      const message=d.message();
+      if(yes && /Anyone with the link/.test(message)) await d.accept(); else await d.dismiss();
+      assert.equal(d.type(),"confirm");
+      assert.match(message,/Anyone with the link/);
+    });
+    await Promise.all([dialog,publish.click()]);
+  };
+  let releaseCheck;
+  const checking=new Promise(resolve=>{releaseCheck=resolve;});
+  const heldAccess=async route=>{await checking;await route.continue();};
+  await page.route(accessUrl,heldAccess,{times:1});
+  try {
+    await confirm(false);
+    await page.getByText("Checking your publishing access…",{exact:true}).waitFor();
+    assert.equal(await publish.getAttribute("aria-disabled"),"true");
+    assert.ok(await publish.evaluate(el=>el===document.activeElement));
+    const unexpected=[];
+    const dismiss=d=>{unexpected.push(d.type());void d.dismiss();};
+    page.on("dialog",dismiss);
+    try { await page.keyboard.press("Enter"); } finally { page.off("dialog",dismiss); }
+    assert.deepEqual(unexpected,[]);
+  } finally {
+    releaseCheck();
+  }
+  await page.getByText("Check each result and link before you publish.",{exact:true}).waitFor();
+  assert.ok(await publish.evaluate(el=>el===document.activeElement));
+  const cancelled=page.waitForEvent("dialog").then(async d=>{
+    await d.dismiss();assert.match(d.message(),/Anyone with the link/);
+  });
+  await Promise.all([cancelled,page.keyboard.press("Enter")]);
+  assert.equal(state.publishes,0);
+  assert.equal((await readHome()).limits.supervised.continuation.state,"one");
+  const copyPublic=button(page,"Copy public link");
+  assert.equal(await copyPublic.count(),0,"The reviewed private draft cannot be shared");
+  state.releaseStatus="unconfirmed";
+  const [sent]=await Promise.all([page.waitForResponse(r=>r.url()===origin+deployPath && r.request().method()==="POST"),confirm(true)]);
+  assert.equal(sent.status(),202);
+  assert.deepEqual(sent.request().postDataJSON(),{expectedJobId:updated.jobId,reviewRef});
+  noReviewDetails([sent.headers(),await sent.json()]);
+  assert.equal(await copyPublic.count(),0,"A request is not a publication");
+  const live=button(page,"Open app");
+  const help=page.getByRole("link",{name:"Publication help"});
+  const saved=page.getByRole("heading",{name:app.name,exact:true});
+  // The host accepted request 56 and may already be serving the app.
+  // Neither a failed status read nor reopening the app loses its reference.
+  const unconfirmed=page.getByRole("alert").filter({hasText:"Publication unconfirmed."});
+  const checkLink=button(page,"Check link again");
+  const checkUnconfirmed=async()=>{
+    await unconfirmed.waitFor();
+    assert.match(await unconfirmed.innerText(),/may already be live.*Don’t publish again or share a link.*your agency publication reference 56 and the time privately/);
+    assert.equal(await live.count()+await copyPublic.count()+await publish.count()+await edit.count(),0);
+    assert.equal(await button(page,"Check publication receipt").count()+await button(page,"Check request again").count(),0);
+    assert.doesNotMatch(await page.locator("body").innerText(),/Publication failed|Publication is pending|One publication is approved/);
+    assert.equal(await help.getAttribute("href"),"/help#publication-unconfirmed");
+    assert.ok(await checkLink.evaluate(b=>b.getBoundingClientRect().height>=44));
+    assert.equal(state.publishes,1);
+  };
+  await checkUnconfirmed();
+  await unconfirmed.scrollIntoViewIfNeeded();
+  await snapshot(page,"publication-unconfirmed");
+  const [publicationGuide]=await Promise.all([page.context().waitForEvent("page",{timeout:12000}),help.click({button:"middle"})]);
+  try {
+    await publicationGuide.setViewportSize({width:390,height:844});
+    const advice=publicationGuide.locator("#publication-unconfirmed");
+    await advice.getByRole("heading",{name:"My publication is unconfirmed"}).waitFor();
+    assert.equal(publicationGuide.url(),origin+"/help#publication-unconfirmed");
+    assert.match(await advice.innerText(),/Check link again.*without publishing again/s);
+    assert.match(await advice.innerText(),/publication reference and approximate time privately/);
+    assert.equal(await publicationGuide.getByRole("link",{name:"team@example.invalid"}).getAttribute("href"),"mailto:team@example.invalid");
+    await snapshot(publicationGuide,"publication-unconfirmed-help");
+  } finally {
+    await publicationGuide.close();
+  }
+  const appRead=origin+"/api/workspace/apps/"+app.id;
+  const waitForRead=()=>page.waitForResponse(r=>r.url()===appRead && r.request().method()==="GET");
+  const beforeHold=state.trackedReads;
+  await page.route(appRead,r=>r.fulfill({status:503,json:{message:"Service unavailable"}}),{times:1});
+  await checkLink.click();
+  await unconfirmed.filter({hasText:"couldn’t refresh the status"}).waitFor();
+  await checkUnconfirmed();
+  state.releaseStatus="unavailable";
+  await Promise.all([waitForRead(),checkLink.click()]);
+  await checkUnconfirmed();
+  assert.equal(state.trackedReads,beforeHold+1);
+  await page.reload();
+  await saved.waitFor();
+  await page.getByText("Publication unconfirmed",{exact:true}).waitFor();
+  await Promise.all([waitForRead(),saved.click()]);
+  await checkUnconfirmed();
+  assert.equal(state.trackedReads,beforeHold+2);
+  await snapshot(page,"publication-unconfirmed-reopened");
+  state.releaseStatus="failed";
+  await checkLink.click();
+  // A worker failure may have no link at all. The status read keeps the
+  // original request, even across reload, without creating another one.
+  const failNotice=page.getByRole("alert").filter({hasText:"Publication failed."});
+  const checkRequest=button(page,"Check request again");
+  const checkFailure=async()=>{
+    await failNotice.waitFor();
+    assert.match(await failNotice.innerText(),/send your agency reference 56/);
+    assert.equal(await live.count()+await copyPublic.count()+await publish.count()+await noticeBar.count(),0);
+    assert.equal(await button(page,"Check link again").count()+await edit.count(),0);
+    assert.doesNotMatch(await page.locator("body").innerText(),/Link unconfirmed|Check publication|Publication is pending|Hold off on sharing this link|One publication is approved/);
+    assert.equal(await help.getAttribute("href"),"/help#publication-failed");
+    assert.ok(await checkRequest.evaluate(b=>b.getBoundingClientRect().height>=44));
+    assert.equal(state.publishes,1);
+  };
+  await checkFailure();
+  await failNotice.scrollIntoViewIfNeeded();
+  await snapshot(page,"publication-failed");
+  const [guide]=await Promise.all([page.context().waitForEvent("page",{timeout:12000}),help.click({button:"middle"})]);
+  try {
+    await guide.setViewportSize({width:390,height:844});
+    const advice=guide.locator("#publication-failed");
+    await advice.getByRole("heading",{name:"My publication failed"}).waitFor();
+    assert.equal(guide.url(),origin+"/help#publication-failed");
+    assert.match(await advice.innerText(),/Check request again/);
+    assert.match(await advice.innerText(),/Send your agency the publication reference and approximate time privately/);
+    assert.match(await advice.innerText(),/email address under Still stuck\?/);
+    assert.ok(await guide.getByRole("heading",{name:"Still stuck?",exact:true}).isVisible());
+    assert.equal(await guide.getByRole("link",{name:"team@example.invalid"}).getAttribute("href"),"mailto:team@example.invalid");
+    await snapshot(guide,"publication-failed-help");
+  } finally {
+    await guide.close();
+  }
+  await page.reload();
+  await saved.waitFor();
+  await page.getByText("Publication failed",{exact:true}).waitFor();
+  await saved.click();
+  await checkFailure();
+  await attemptPublish(updated.jobId);
+  const beforeRecheck=state.trackedReads;
+  await checkRequest.focus();
+  await Promise.all([
+    page.waitForResponse(r=>r.url()===origin+"/api/workspace/apps/"+app.id && r.request().method()==="GET"),
+    page.keyboard.press("Enter"),
+  ]);
+  await checkFailure();
+  assert.equal(state.trackedReads,beforeRecheck+1);
+  assert.ok(await checkRequest.evaluate(el=>el===document.activeElement));
+  // Simulate a corrected status for that same tracked request.
+  state.releaseStatus="deployed";
+  await checkRequest.click();
+  await live.waitFor();
+  assert.equal(await help.count()+await checkRequest.count()+await failNotice.count(),0);
+  assert.equal(state.publishes,1);
+  const releaseRef = await checkOpenAction(page);
+  assert.equal(await noticeBar.count(),0);
+  await notice.filter({hasText:"Open the public link in a signed-out browser"}).waitFor();
+  assert.equal(await page.getByText("Custom domains",{exact:true}).count(),0);
+  await snapshot(page,"one-confirmed-publication");
+  assert.equal(await copyPublic.count(),1,"The confirmed public page needs a copy action for signed-out testing");
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async url=>{
+      if(!window.canCopyLink) throw new Error("Clipboard unavailable");
+      window.copiedLink=url;
+    }}});
+  });
+  await copyPublic.click();
+  const manual=page.getByRole("textbox",{name:"Public app address",exact:true});
+  await manual.waitFor();
+  assert.equal(await manual.inputValue(),"https://published.example.invalid/");
+  assert.ok(await manual.evaluate(field=>field.readOnly && document.activeElement===field &&
+    field.selectionStart===0 && field.selectionEnd===field.value.length));
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  await snapshot(page,"public-link-manual");
+  await page.evaluate(()=>{window.canCopyLink=true;});
+  await copyPublic.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Public link copied.",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.copiedLink),"https://published.example.invalid/");
+  assert.equal(await manual.count(),0);
+  assert.ok(await copyPublic.evaluate(b=>b===document.activeElement));
+  await snapshot(page,"public-link-copied");
+  // Leave the editor open while Core retires this publication. The old URL
+  // still appears in the provider's general app summary.
+  await page.evaluate(()=>{delete window.copiedLink;});
+  const sentToRetired=[];
+  await page.context().route("https://published.example.invalid/**",r=>{
+    sentToRetired.push(r.request().url());
+    return r.fulfill({contentType:"text/html",body:"<h1>Old address</h1>"});
+  });
+  state.releaseStatus="superseded";
+  const beforeOpen=state.trackedReads;
+  const [obsolete,blocked]=await Promise.all([
+    page.waitForEvent("popup"),
+    page.context().waitForEvent("response",r=>r.url()===origin+"/api/workspace/apps/"+app.id+"?view=open&release="+releaseRef),
+    live.focus().then(()=>page.keyboard.press("Enter")),
+  ]);
+  assert.equal(blocked.status(),409);
+  assert.equal(blocked.headers()["cache-control"],"no-store");
+  await obsolete.getByRole("heading",{name:/couldn’t confirm this public link/}).waitFor();
+  assert.doesNotMatch(await obsolete.locator("body").innerText(),/published\.example|job-|form data/i);
+  assert.equal(await obsolete.evaluate(()=>window.opener),null);
+  assert.ok(await obsolete.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await snapshot(obsolete,"retired-address");
+  assert.deepEqual(sentToRetired,[],"Do not visit a retired publication");
+  assert.equal(state.trackedReads,beforeOpen+1);
+  assert.equal(state.publishes,1);
+  await obsolete.close();
+  const beforeCopy=state.trackedReads;
+  await copyPublic.click();
+  const expired=page.getByText(/couldn’t confirm this public link/i);
+  await expired.waitFor({timeout:5000});
+  const retryLink=button(page,"Check link again");
+  await retryLink.waitFor({timeout:3000});
+  assert.match(await expired.innerText(),/nothing was copied/i);
+  assert.ok(await retryLink.evaluate(el=>el===document.activeElement && el.getBoundingClientRect().height>=44));
+  const noStaleGuidance=async()=>{
+    assert.equal(await page.getByText(/first build request has been used|publication request accepted|refresh the app to check whether your draft is ready/i).count(),0);
+    assert.equal(await page.getByText(/preview only · powered by/i).count(),0);
+  };
+  await noStaleGuidance();
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  assert.equal(await manual.count(),0);
+  assert.equal(await live.count(),0);
+  assert.equal(await copyPublic.count(),0);
+  assert.equal(state.trackedReads,beforeCopy+1);
+  await snapshot(page,"public-link-withdrawn");
+  await page.keyboard.press("Enter");
+  await page.getByText(/support.*reference/i).filter({hasText:/superseded/i}).waitFor({timeout:5000});
+  await noStaleGuidance();
+  assert.equal(state.trackedReads,beforeCopy+2);
+  assert.equal(await live.count()+await copyPublic.count()+await manual.count(),0);
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  assert.ok(await retryLink.evaluate(el=>el===document.activeElement));
+  await snapshot(page,"public-link-still-held");
+  state.releaseStatus="deployed";
+  const checkUrl=origin+"/api/workspace/apps/"+app.id+"?view=publication&release="+releaseRef;
+  await retryLink.click();
+  await live.waitFor();
+  assert.equal(await retryLink.count(),0);
+  assert.ok(await copyPublic.evaluate(el=>el===document.activeElement));
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  assert.equal(state.publishes,1);
+  // A stable URL can now point to a new job in another tab. Even if
+  // copying is denied, the old editor must not reveal a fallback address.
+  await page.evaluate(()=>{window.canCopyLink=false;});
+  await page.route(checkUrl,r=>r.fulfill({json:{id:app.id,jobId:"job-new",url:"https://published.example.invalid/"}}),{times:1});
+  await copyPublic.click();
+  await expired.waitFor();
+  assert.equal(await manual.count(),0);
+  assert.equal(await live.count(),0);
+  await page.evaluate(()=>{window.canCopyLink=true;});
+  // A malformed refresh must not revive the cached address.
+  await page.route(origin+"/api/workspace/apps/"+app.id,r=>r.fulfill({json:{app:{id:"different-app"}}}),{times:1});
+  await retryLink.click();
+  await page.getByText(/couldn’t confirm the selected app/i).waitFor({timeout:5000});
+  assert.equal(await live.count()+await copyPublic.count()+await manual.count(),0);
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  await retryLink.click();
+  await live.waitFor();
+  await copyPublic.click();
+  await page.getByText("Public link copied.",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.copiedLink),"https://published.example.invalid/");
+  assert.equal(state.publishes,1);
+  // Leave this editor while the provider read is outstanding. A late
+  // confirmation must not overwrite the clipboard from a different screen.
+  await page.evaluate(()=>{delete window.copiedLink;});
+  let releaseLink;
+  const delayLink=new Promise(resolve=>{releaseLink=resolve;});
+  let checked;
+  const checkDone=new Promise(resolve=>{checked=resolve;});
+  await page.route(checkUrl,async r=>{
+    const response=await r.fetch();
+    checked();
+    await delayLink;
+    await r.fulfill({response}).catch(()=>{});
+  },{times:1});
+  try {
+    await copyPublic.click();
+    await page.getByText("Checking link…",{exact:true}).waitFor();
+    await checkDone;
+    await button(page,"Your apps").first().click();
+    await copyPublic.waitFor({state:"detached"});
+  } finally { releaseLink(); }
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
+  await page.evaluate(()=>{delete navigator.clipboard;delete window.copiedLink;delete window.canCopyLink;});
+  await reopen("publish",updated.jobId);
+  await live.waitFor();
+  assert.equal(await page.getByText("Public link copied.",{exact:true}).count(),0);
+  await attemptPublish(updated.jobId);
+  assert.equal(await publish.count(),0);
+  assert.equal(await edit.count(),0);
+  assert.equal(state.created,2);
+  assert.equal(state.publishes,1);
+  assert.equal(state.builds,2);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.deepEqual([...state.operations.keys()],["build","edit","deploy"]);
+  assert.ok(state.trackedReads>0);
+  assert.deepEqual(state.domainCalls,[]);
+}
+
+async function verifyOperationReceipts(page,state,origin,open) {
+  const other=await open(375), subject=state.subject;
+  try {
+    state.subject="second";
+    await other.goto(origin+"/workspace");
+    await other.getByRole("link",{name:"Continue securely"}).click();
+    await button(other,"Create workspace").waitFor();
+  } finally { state.subject=subject; }
+  const outsider=(await browserRead(other,"/api/workspace")).user.id;
+  let appId;
+  const count=endpoint=>state.calls.filter(p=>p===endpoint).length;
+  const held=page.locator("#held-request");
+  const result=page.locator("#receipt-result");
+  const verifyPrivate=value=>{
+    const text=JSON.stringify(value);
+    for(const {key,receipt} of state.operations.values()) {
+      assert.ok(![key,receipt.key_sha256,receipt.payload_sha256,"child-fixture","parent-fixture"].some(s=>text.includes(s)),
+        "Private operation data surfaced in the browser");
+    }
+  };
+  async function readApp() {
+    const home=await browserRead(page,"/api/workspace");
+    verifyPrivate(home);
+    assert.notEqual(home.user.id,outsider);
+    assert.equal(home.apps.length,1);
+    appId??=home.apps[0].id;
+    assert.equal(home.apps[0].id,appId);
+    return home.apps[0];
+  }
+  async function recover(kind,action) {
+    const write=kind==="deploy"?"/api/workspace/apps/"+appId+"/deploy":"/api/workspace/generate";
+    const [lost]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+write && r.request().method()==="POST"),
+      button(page,action).click(),
+    ]);
+    assert.equal(lost.status(),502);
+    verifyPrivate(await lost.json());
+    const op=state.operations.get(kind);
+    assert.ok(op,"Core did not accept the "+kind);
+    const check=button(held,"Check "+(kind==="deploy"?"publication":kind)+" receipt");
+    await check.waitFor();
+    // Recover from the persisted hold, even after losing the in-memory state.
+    await page.reload();
+    await check.waitFor();
+    assert.equal((await readApp()).receiptCheck,kind);
+    const path="/api/workspace/apps/"+appId+"/reconcile";
+    const endpoint="creator_operation_receipts/"+kind;
+    const status=await other.evaluate(async({path,id})=>(await fetch(path,{
+      method:"POST",headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},body:"{}",
+    })).status,{path,id:outsider});
+    assert.equal(status,404);
+    assert.equal(count(endpoint),0,"No automatic or cross-customer lookup");
+    async function lookup(expected) {
+      const [reply]=await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+path && r.request().method()==="POST"),
+        check.click(),
+      ]);
+      assert.deepEqual(reply.request().postDataJSON(),{});
+      assert.ok(reply.ok());
+      const response=await reply.json();
+      verifyPrivate(response);
+      assert.equal(response.state,expected);
+      assert.equal(response.app.id,appId);
+      if(kind!=="deploy") assert.ok(response.requestId===lost.request().postDataJSON().requestId);
+    }
+    await lookup("held");
+    await result.filter({hasText:/Still waiting for confirmation/}).waitFor();
+    await check.waitFor();
+    assert.equal((await readApp()).receiptCheck,kind);
+    assert.equal(op.reads,1);
+    assert.equal(state.trackedReads,0);
+    verifyPrivate(await page.locator("body").innerText());
+    const prefix=state.conflictingReply?"disputed-":"operation-";
+    if(process.env.WHITE_LABEL_SHOTS) await page.screenshot({
+      path:join(process.env.WHITE_LABEL_SHOTS,prefix+kind+"-held.png"),mask:[page.locator("code")],
+    });
+    op.visible=true;
+    await lookup("accepted");
+    await held.waitFor({state:"hidden"});
+    await result.filter({hasText:/accepted/i}).waitFor();
+    await page.locator("#submission-check").waitFor({state:"hidden"});
+    assert.equal(op.reads,2);
+    if(kind==="deploy") {
+      await page.getByText("Your app is published.").waitFor();
+      assert.ok(state.trackedReads>0);
+      await checkOpenAction(page);
+    } else {
+      await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+      if(kind==="edit") await page.getByText("Add a calendar",{exact:true}).first().waitFor();
+    }
+    const saved=await readApp();
+    assert.ok(!saved.receiptCheck);
+    assert.equal(saved.jobId,kind==="build"?"job1":"job2");
+    if(kind==="deploy") assert.equal(saved.deployState,"published");
+    verifyPrivate(await page.locator("body").innerText());
+    await snapshot(page,prefix+kind+"-recovered");
+  }
+  await page.getByLabel("Describe your new app").fill("Garden planner");
+  await recover("build","Build app");
+  await page.locator("#edit-prompt").fill("Add a calendar");
+  await recover("edit","Send app changes");
+  await recover("deploy","Publish");
+  assert.equal(state.created,1);
+  assert.equal(count("creator_credit_pack_checkouts"),1);
+  assert.equal(count("generation_queue"),0);
+  assert.equal(count("managed_apps/app-demo/deploy"),0);
+  assert.equal(count("generation_queue/creator_operation_v1"),2);
+  assert.equal(count("managed_apps/app-demo/deploy/creator_operation_v1"),1);
+  for(const kind of ["build","edit","deploy"]) assert.equal(count("creator_operation_receipts/"+kind),2);
+}
+
+// Let the local starter accept both writes, then lose only the browser's
+// confirmations. Keep Core's own job responses intact throughout this test.
+async function interruptBuildReplies(page,origin) {
+  const generate=origin+"/api/workspace/generate", receiptPath="/api/workspace/build-receipt";
+  const receipt=url=>url.origin===origin && url.pathname===receiptPath;
+  const writes=[], reads=[];
+  await page.route(generate,async route=>{
+    const req=route.request(), {requestId,appId}=req.postDataJSON();
+    const write={requestId,appId,method:req.method()};
+    const index=writes.push(write);
+    if(index>2 || (index===2 && !appId)) return route.abort("failed");
+    const accepted=await route.fetch({maxRedirects:0});
+    try {
+      write.status=accepted.status();
+      write.saved=(await accepted.json()).app;
+    } finally { await accepted.dispose(); }
+    if(index===1) return route.fulfill({status:202,contentType:"application/json",body:'{"app":'});
+    return route.abort("failed");
+  });
+  await page.route(receipt,route=>{
+    reads.push(route.request().method()+" "+route.request().url());
+    if(reads.length===2) return route.fulfill({status:404,json:{code:"receipt_unavailable"}});
+    return route.fallback();
+  });
+  const path=id=>receiptPath+"?requestId="+id;
+  const read=id=>"GET "+origin+path(id);
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  return {
+    async created() {
+      assert.equal(writes.length,1);
+      const [first]=writes;
+      assert.equal(first.method,"POST");
+      assert.equal(first.status,202);
+      assert.match(first.requestId,uuid);
+      assert.equal(first.saved.jobId,"job1");
+      assert.deepEqual(reads,[read(first.requestId)]);
+      await page.getByRole("heading",{name:"Garden planner",exact:true}).waitFor();
+    },
+    async edited(state,open) {
+      const check=button(page,"Check build receipt");
+      await check.waitFor();
+      assert.equal(writes.length,2);
+      const [first,edit]=writes;
+      assert.equal(edit.method,"POST");
+      assert.equal(edit.status,202);
+      assert.match(edit.requestId,uuid);
+      assert.notEqual(first.requestId,edit.requestId);
+      assert.equal(edit.appId,first.saved.id);
+      assert.equal(edit.saved.jobId,"job2");
+      assert.ok(await button(page,"Send app changes").isDisabled());
+      assert.ok(await button(page,"Publish").isDisabled());
+      await page.reload();
+      await check.waitFor();
+      assert.deepEqual(reads,[read(first.requestId),read(edit.requestId)]);
+      await page.locator("#submission-check").getByText(edit.requestId,{exact:true}).waitFor();
+      await page.setViewportSize({width:375,height:812});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      if(process.env.WHITE_LABEL_SHOTS) await page.screenshot({
+        path:join(process.env.WHITE_LABEL_SHOTS,"check-build-receipt.png"),
+        mask:[page.locator("#submission-check code")],maskColor:"#696969",
+      });
+      await page.setViewportSize({width:1360,height:920});
+      const prompt=page.getByLabel("Describe your new app");
+      if(await prompt.isEditable()) await prompt.fill("Do not send another build");
+      assert.ok(await button(page,"Build app").isDisabled());
+      const [reply]=await Promise.all([page.waitForResponse(r=>r.url()===origin+path(edit.requestId)),check.click()]);
+      assert.equal(reply.status(),200);
+      const recovered=await reply.json();
+      assert.equal(recovered.requestId,edit.requestId);
+      assert.equal(recovered.app.id,first.saved.id);
+      assert.equal(recovered.app.jobId,edit.saved.jobId);
+      await check.waitFor({state:"hidden"});
+      await page.getByRole("heading",{name:"Garden planner",exact:true}).waitFor();
+      assert.deepEqual(reads,[read(first.requestId),read(edit.requestId),read(edit.requestId)]);
+      await page.unroute(receipt);
+      // An old reference cannot adopt the newer edit. Another signed-in
+      // customer cannot use even the current reference to open this app.
+      const stale=await browserRead(page,path(first.requestId),404);
+      assert.equal(stale.code,"receipt_unavailable");
+      const other=await open(375), subject=state.subject;
+      try {
+        state.subject="second";
+        await other.goto(origin+"/workspace");
+        await other.getByRole("link",{name:"Continue securely"}).click();
+        await button(other,"Create workspace").waitFor();
+        assert.deepEqual(await browserRead(other,path(edit.requestId),404),stale);
+      } finally {
+        state.subject=subject;
+        await other.context().close();
+      }
+    },
+    async published() {
+      await page.unroute(generate);
+      assert.equal(writes.length,2);
+    }
+  };
+}
+
+async function verifySupportDetails(page,card,purchase,manual=false) {
+  const {user}=await browserRead(page,"/api/workspace");
+  const expected=[
+    "Account reference "+user.id, "Request reference "+purchase.id,
+    ...(purchase.receiptId ? ["Receipt reference "+purchase.receiptId] : []),
+    "Requested (UTC) "+purchase.createdAt, "Original pack 1000 credits", "Original price USD 10.00",
+  ].join("\n");
+  const toggle=card.getByText("Billing support details",{exact:true});
+  await toggle.press("Enter");
+  const field=card.getByLabel("Order details for support");
+  assert.equal(await field.inputValue(),expected);
+  const writes=[];
+  const monitor=r=>{ if (r.method()!=="GET") writes.push(r.method()); };
+  page.on("request",monitor);
+  try {
+    await page.evaluate(deny=>{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+        if(deny) throw Error();
+        window.copiedDetails=text;
+      }}});
+    },manual);
+    await button(card,"Copy support details").click();
+    if (manual) {
+      await card.getByText("Copy the selected text manually.",{exact:true}).waitFor();
+      assert.equal(await field.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),expected);
+    } else {
+      await card.getByText("Copied. Nothing was sent.",{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.copiedDetails),expected);
+    }
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.deepEqual(writes,[]);
+    if(!purchase.receiptId) await snapshot(page,"request-support-mobile");
+  } finally {
+    page.off("request",monitor);
+    await page.evaluate(()=>{delete navigator.clipboard;delete window.copiedDetails;});
+    await toggle.click();
+  }
+}
+
+async function verifyPendingReceipt(page,state) {
+  await page.setViewportSize({width:375,height:844});
+  await verifyOriginalReceipt(page,state);
+  const refresh=button(page,"Refresh purchase");
+  const {purchase}=await browserRead(page,"/api/workspace/purchases");
+  await verifySupportDetails(page,receiptCard(page),purchase);
+  // The host saved the request, but the reply carrying the receipt was lost.
+  const pending={...purchase,receiptId:null,checkoutUrl:null,checkoutState:"unknown",purchaseStatus:null,readAvailable:false};
+  await page.route("**/api/workspace/purchases",route=>route.fulfill({json:{purchase:pending}}),{times:1});
+  await refresh.click();
+  await receiptCard(page).getByText("Request reference",{exact:true}).waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  await verifySupportDetails(page,receiptCard(page),pending,true);
+  await refresh.click();
+  await page.getByRole("link",{name:"Continue on Whop"}).waitFor();
+  // Both a failed read from Core and a failed HTTP request to the starter
+  // must retire an existing checkout link until the same receipt is readable.
+  for(const failure of ["provider","transport"]) {
+    state.unavailable=failure==="provider";
+    if(failure==="transport") await page.route("**/api/workspace/purchases",
+      route=>route.fulfill({status:503,json:{error:"Receipt temporarily unavailable"}}),{times:1});
+    await refresh.click();
+    await verifyOrderReview(page,state,"Purchase status unavailable");
+    if(failure==="provider") await snapshot(page,"receipt-unavailable-mobile");
+    state.unavailable=false;
+    await refresh.click();
+    await page.getByRole("link",{name:"Continue on Whop"}).waitFor();
+    assert.equal(await whopLinks(page).getAttribute("href"),"https://whop.com/checkout/fixture");
+    await verifyOriginalReceipt(page,state);
+  }
+  state.delayedPayment="expired";
+  try {
+    await refresh.click();
+    await verifyOrderReview(page,state,"Checkout expired");
+    await page.getByRole("link",{name:"Review purchase",exact:true}).click();
+    await page.waitForFunction(()=>document.activeElement?.id==="purchase-heading");
+    await snapshot(page,"agency-expired-payment");
+  } finally { delete state.delayedPayment; }
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  await page.setViewportSize({width:1360,height:920});
+}
+
+async function verifyCheckoutReturn(page,state,origin,open) {
+  // A return query is only a hint. Never substitute another customer's
+  // reference or expose a checkout from this account when IDs don't match.
+  const warning=page.locator('#purchase-return-warning[role="alert"]');
+  const order=state.purchaseId;
+  for(const query of [randomUUID(),"",order+"&purchase_id="+order]) {
+    await page.goto(origin+"/workspace?purchase_id="+query);
+    await warning.getByText("Check your payment reference",{exact:true}).waitFor();
+    assert.equal(await page.getByText("Billing support details",{exact:true}).count(),0);
+    assert.equal(await button(page,"Previous purchases").count(),0);
+    assert.equal(await warning.getByRole("link",{name:"Return to workspace"}).getAttribute("href"),"/workspace");
+    assert.equal(await receiptCard(page).count(),0);
+    assert.equal(await whopLinks(page).count(),0);
+    assert.equal(await button(page,"Buy existing pack").count(),0);
+    assert.ok(new URL(page.url()).searchParams.has("purchase_id"));
+  }
+  await snapshot(page,"receipt-return-mismatch");
+  // A tab switching identities while the receipt is loading must forget
+  // the ID and continue to hide the new account's unrelated checkout.
+  await page.route("**/api/workspace/purchases", route=>route.fulfill({
+    status:409,json:{code:"customer_session_changed"},
+  }),{times:1});
+  await page.goto(origin+"/workspace?purchase_id="+order);
+  await page.waitForURL(origin+"/workspace?purchase_id=");
+  await warning.waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  assert.equal(await receiptCard(page).count(),0);
+  // A return may start in a new browser with no session. The issuer must
+  // never receive the receipt as a login parameter. A different, unprovisioned
+  // account cannot see this checkout or provision itself from the return.
+  for (const subject of ["owner","creator"]) {
+    state.subject=subject;
+    const fresh=await open(375);
+    await fresh.goto(origin+"/workspace?purchase_id="+order);
+    await fresh.getByRole("link",{name:"Continue securely"}).click();
+    if (subject==="owner") {
+      await fresh.locator("#purchase-return-warning").waitFor();
+      await checkSetupSidebar(fresh);
+      assert.equal(await button(fresh,"Create workspace").count(),0);
+      assert.equal(await whopLinks(fresh).count(),0);
+      assert.ok(!(await fresh.locator("body").innerText()).includes(order));
+    } else {
+      await verifyWaitingForPayment(fresh,state);
+      await fresh.waitForURL(origin+"/workspace");
+      await fresh.waitForFunction(id=>!JSON.stringify([sessionStorage,history.state]).includes(id),order,{timeout:3000});
+      await snapshot(fresh,"pending-return-signin");
+      await fresh.getByRole("link",{name:"Get billing help",exact:true}).click();
+      await fresh.waitForURL(origin+"/help#payment-pending");
+      const help=fresh.locator("#payment-pending");
+      await help.getByRole("heading",{name:"Still waiting for payment confirmation?"}).waitFor();
+      assert.match(await help.innerText(),/Don’t pay again.*Refresh purchase.*Billing support details/s);
+      await help.getByRole("link",{name:"Return to your workspace"}).click();
+      await verifyWaitingForPayment(fresh,state);
+      await fresh.reload();
+      await verifyWaitingForPayment(fresh,state);
+    }
+    await fresh.context().close();
+  }
+  // Before a matching provider return, the original tab can still resume
+  // its interrupted checkout. A returning sibling must retire that link.
+  const original=await page.context().newPage();
+  try {
+    await original.goto(origin+"/workspace");
+    await original.getByRole("link",{name:"Continue on Whop"}).waitFor();
+    await page.goto(origin+"/workspace?purchase_id="+order+"&source=fixture#account");
+    await verifyWaitingForPayment(page,state);
+    await page.waitForURL(origin+"/workspace?source=fixture#account");
+    assert.equal(await warning.count(),0);
+    await verifyWaitingForPayment(original,state);
+    await original.reload();
+    await verifyWaitingForPayment(original,state);
+  } finally { await original.close(); }
+  await page.bringToFront();
+  await page.reload();
+  await verifyWaitingForPayment(page,state);
+  await page.route("**/api/workspace/purchases",route=>route.fulfill({
+    status:503,json:{code:"purchase_unavailable"},
+  }),{times:1});
+  await button(page,"Refresh purchase").click();
+  await page.getByRole("heading",{name:"Purchase status unavailable"}).waitFor();
+  assert.equal(await whopLinks(page).count(),0);
+  await verifyOriginalReceipt(page,state,"/help#payment-pending");
+  await button(page,"Refresh purchase").click();
+  await verifyWaitingForPayment(page,state);
+  await page.goto(origin+"/workspace");
+  await verifyWaitingForPayment(page,state);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.builds,0);
+}
+
+async function paidAgencyWorkspace(page,state,home) {
+  assert.equal(state.status,"active");
+  assert.equal(home.builderAccess,"active");
+  assert.equal(home.credential.expired,false);
+  assert.equal(home.apps.length,1);
+  const app=home.apps[0];
+  assert.equal(app.publishedUrl,"https://published.example.invalid/");
+  await button(page,"Credits & account").click();
+  await page.locator("#purchase-heading").filter({hasText:"Payment confirmed"}).waitFor();
+  await verifyOriginalReceipt(page,state);
+  await page.locator("#workspace-balance").filter({hasText:/998/}).waitFor();
+  const credits=await browserRead(page,"/api/workspace/credits");
+  assert.equal(credits.creditAccount.teamId,78);
+  assert.equal(credits.balance.credits,998);
+  const {purchase}=await browserRead(page,"/api/workspace/purchases");
+  assert.equal(purchase.receiptId,state.purchaseId);
+  assert.equal(purchase.creditsGranted,true);
+  return {customer:home.user.id,team:credits.creditAccount.teamId,app:app.id,job:app.jobId,
+    campaign:app.campaign,order:purchase.id,receipt:purchase.receiptId,credits:credits.balance.credits};
+}
+
+async function verifyReversal(page,state) {
+  await page.setViewportSize({width:375,height:844});
+  await button(page,"Credits & account").click();
+  await page.locator("#purchase-heading").filter({hasText:"Payment confirmed"}).waitFor();
+  await verifyOriginalReceipt(page,state);
+  assert.equal(await whopLinks(page).count(),0);
+  // Today's catalog price cannot rewrite the original purchase.
+  state.newPrice=1500;
+  await button(page,"Refresh credit packs").click();
+  await page.locator("article").getByText("$15.00",{exact:true}).waitFor();
+  await verifyOriginalReceipt(page,state);
+  const refresh=button(page,"Refresh purchase");
+  const account=page.getByLabel("Creator workspace credits",{exact:true});
+  state.reversal="partially_refunded";
+  state.partialBalance=738;
+  await refresh.click();
+  await page.locator("#purchase-heading").filter({hasText:"Partial reversal"}).waitFor();
+  await account.getByText(/balance: 738 credits/).waitFor();
+  // A second adjustment keeps the same receipt status but changes the ledger.
+  state.partialBalance=498;
+  await refresh.click();
+  await account.getByText(/balance: 498 credits/).waitFor();
+  await verifyOriginalReceipt(page,state);
+  assert.equal(await whopLinks(page).count(),0);
+  // Hold one real, pre-reversal balance response until a fresh read has
+  // already shown zero. Delivering it late must not enable a new build.
+  const stale=await browserRead(page,"/api/workspace/credits");
+  assert.equal(stale.balance.credits,498);
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route("**/api/workspace/credits",async route=>{
+    await gate;
+    await route.fulfill({json:stale});
+  },{times:1});
+  const [held]=await Promise.all([
+    page.waitForRequest(req=>new URL(req.url()).pathname==="/api/workspace/credits"),
+    button(account,"Refresh usage and credits").click(),
+  ]);
+  try {
+    state.reversal="refunded";
+    await refresh.click();
+    await page.locator("#purchase-heading").filter({hasText:"Payment reversed"}).waitFor();
+    await account.getByText(/balance: 0 credits/).waitFor();
+  } finally { release(); }
+  await (await held.response())?.finished();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  assert.ok(await account.getByText(/balance: 0 credits/).isVisible());
+  await verifyOriginalReceipt(page,state);
+  assert.equal(await whopLinks(page).count(),0);
+  await snapshot(page,"receipt-reversed-mobile");
+  await page.getByRole("button",{name:/Your apps/}).click();
+  await button(page,"View existing credit packs").waitFor();
+  await page.getByLabel("Describe your new app").fill("Schedule a client appointment");
+  assert.ok(await button(page,"Build app").isDisabled());
+  assert.equal(state.builds,2);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+}
+
+async function verifyHistory(page,state,origin) {
+  await page.goto(origin+"/workspace");
+  await button(page,"Credits & account").click();
+  const latest=receiptCard(page), history=page.getByRole("region",{name:"Previous purchases"});
+  const activity=page.getByRole("region",{name:"Build activity"});
+  const slider=activity.getByRole("slider",{name:"Day of build activity"});
+  await slider.waitFor();
+  const data=(await browserRead(page,"/api/workspace?view=activity")).activity;
+  assert.equal(data.total,2);
+  assert.equal(data.days.length,30);
+  assert.match(await slider.getAttribute("aria-valuetext"),/2 requests UTC$/);
+  await slider.press("ArrowLeft");
+  assert.match(await slider.getAttribute("aria-valuetext"),/0 requests UTC$/);
+  await slider.press("End");
+  await activity.scrollIntoViewIfNeeded();
+  await snapshot(page,"client-build-activity");
+  await button(page,"Previous purchases").click();
+  await history.getByText(/No earlier confirmed/).waitFor();
+  await button(page,"Previous purchases").click();
+
+  // Five more fixture settlements, then an open order. Inspect the oldest
+  // through both pages without disturbing the open checkout or its return.
+  state.orders=[state.purchaseId];
+  for(let i=1;i<=6;i++) {
+    const result=page.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases" && r.request().method()==="POST");
+    await button(page,"Buy existing pack").click();
+    const purchase=(await (await result).json()).purchase;
+    assert.equal(purchase.receiptId,state.orders[i]);
+    await latest.getByText(purchase.receiptId,{exact:true}).waitFor();
+  }
+  assert.equal(new Set(state.orders).size,7);
+  const link=whopLinks(page);
+  await link.waitFor();
+  const checkout=await link.getAttribute("href");
+  await button(page,"Previous purchases").click();
+  await history.getByText(state.orders[5],{exact:true}).waitFor();
+  assert.equal(await history.getByTestId("previous-receipt").count(),5);
+  await button(history,"Older").click();
+  await history.getByText(state.purchaseId,{exact:true}).waitFor();
+  assert.equal(await history.getByTestId("previous-receipt").count(),1);
+  assert.equal(await history.getByRole("link").count(),0);
+  state.unavailableReceipt=state.purchaseId;
+  await button(history,"Check status").click();
+  await history.getByText(/Couldn’t verify the latest status/).waitFor();
+  const older=await browserRead(page,"/api/workspace/purchases?view=history");
+  const oldest=await browserRead(page,"/api/workspace/purchases?view=history&before="+encodeURIComponent(older.next));
+  assert.equal(oldest.receipts[0].receiptId,state.purchaseId);
+  await verifySupportDetails(page,history.getByTestId("previous-receipt"),oldest.receipts[0]);
+  await history.getByText("Payment confirmed",{exact:true}).waitFor();
+  state.unavailableReceipt=null;
+  state.refundedReceipt=state.purchaseId;
+  await button(history,"Check status").click();
+  await history.getByText("Payment reversed",{exact:true}).waitFor();
+  await page.getByText(/4,998 credits · Workspace 78/).waitFor();
+  await page.setViewportSize({width:360,height:812});
+  await history.scrollIntoViewIfNeeded();
+  await snapshot(page,"earlier-while-open");
+  assert.equal(await link.getAttribute("href"),checkout);
+  await latest.getByText(state.orders.at(-1),{exact:true}).waitFor();
+  await button(history,"Newer").click();
+  await history.getByText(state.orders[5],{exact:true}).waitFor();
+  assert.equal(await history.getByText(state.purchaseId).count(),0);
+  await button(history,"Older").click();
+  await history.getByText("Payment reversed",{exact:true}).waitFor();
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,7);
+}
+
+async function verifySessionRetirement(page,state,origin) {
+  // A restored tab must check its own session without reading a different
+  // customer's order or losing the current view on a transient host error.
+  const check=origin+"/api/workspace?view=session";
+  const show=()=>page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
+  const latest=receiptCard(page);
+  const reference=state.orders.at(-1);
+  await latest.getByText(reference,{exact:true}).waitFor();
+  await page.route(check,r=>r.fulfill({status:503,contentType:"application/json",body:"{}"}),{times:1});
+  const [offline]=await Promise.all([page.waitForResponse(check),show()]);
+  assert.equal(offline.status(),503);
+  // The tab only reads response headers. Body completion is unbounded in
+  // Playwright for unconsumed streams. The route test verifies the payload.
+  const [valid]=await Promise.all([page.waitForResponse(check),
+    page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")))]);
+  assert.equal(valid.status(),200);
+  assert.match(valid.headers()["cache-control"],/no-store/);
+  assert.ok(valid.request().headers()["x-open-overskill-customer"]);
+  assert.ok(await latest.getByText(reference,{exact:true}).isVisible());
+  // End the session without navigating this document. The browser owns
+  // both the cookie and the loopback-only DNS mapping for our TLS fixture.
+  const status=await page.evaluate(async()=>(await fetch("/api/customer/logout",{method:"POST"})).status);
+  assert.equal(status,200);
+  // A visibility change also refreshes spending limits. Use only the
+  // restoration event to test that the session check itself ends the view.
+  const [ended]=await Promise.all([page.waitForResponse(check),show()]);
+  assert.equal(ended.status(),401);
+  await page.getByRole("link",{name:"Continue securely"}).waitFor();
+  assert.equal(await latest.count(),0);
+  assert.equal(await page.locator("iframe").count(),0);
+  assert.ok(!state.orders.some(id=>page.url().includes(id)));
+  const body=await page.locator("body").textContent();
+  assert.ok(!state.orders.some(id=>body.includes(id)));
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,7);
+}
+
+async function verifyManagedAudience(owner,_,origin) {
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").waitFor();
+  const report=await browserRead(owner,"/api/operator");
+  const client=()=>({id:randomUUID(),name:"Alex Lee",apps:0,builds:0,paused:0,state:"ready"});
+  const north=client(), cedar=client();
+  const first={label:"Northwind Design",ref:"first",active:true,memberId:north.id};
+  const second={label:"Cedar Fitness",ref:"second",active:true};
+  report.invitations=[first,second];
+  report.members.push(north);
+  report.total=report.members.length;
+  const writes=[];
+  // Simulate only the operator report. The second client has yet to sign in.
+  await owner.route("**/api/operator**",route=>{
+    if(route.request().method()==="POST"){
+      const change=route.request().postDataJSON();
+      writes.push(change);
+      report.templates=[{...change.content,id:change.id??randomUUID(),version:(change.version??0)+1,recipients:change.recipients}];
+      report.revision++;
+    }
+    return route.fulfill({json:report});
+  });
+  await owner.reload();
+  await button(owner,"Templates").click();
+  await button(owner,"New template").click();
+  await owner.getByLabel("Template name").fill("Agency quiz");
+  await owner.getByLabel("Selected creators").check();
+  const boxes=owner.getByRole("checkbox");
+  const northBox=owner.getByRole("checkbox",{name:new RegExp(first.label+".*"+north.id)});
+  const cedarBox=owner.getByRole("checkbox",{name:new RegExp(second.label+".*"+cedar.id)});
+  await northBox.check();
+  assert.equal(await boxes.count(),1);
+  // The two profile names match, and the member order differs from the invitation order.
+  second.memberId=cedar.id;
+  report.members.unshift(cedar);
+  report.total=report.members.length;
+  await button(owner,"Refresh accounts").click();
+  await cedarBox.check();
+  assert.equal(await boxes.count(),2);
+  assert.ok(await northBox.isChecked());
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit Agency quiz").waitFor();
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].recipients?.slice().sort(),[north.id,cedar.id].sort());
+
+  first.active=false;
+  report.revision++;
+  await owner.setViewportSize({width:375,height:812});
+  await owner.reload();
+  await button(owner,"Creators").click();
+  const invited=owner.getByTestId("invitation-row");
+  assert.equal(await invited.filter({hasText:first.label}).locator("details").count(),0);
+  const returning=invited.filter({hasText:second.label});
+  await returning.getByText("Preview return message",{exact:true}).click();
+  const reminder=await returning.getByLabel("Message to client").inputValue();
+  assert.match(reminder,/same verified account/);
+  assert.doesNotMatch(reminder,/Create workspace|0 credits|Northwind|Cedar|Alex Lee/);
+  assert.ok(!reminder.includes(second.memberId));
+  for(const {label,memberId} of report.invitations){
+    await owner.getByTestId("invitation-row").filter({hasText:label}).getByText(memberId,{exact:true}).waitFor();
+    await owner.getByTestId("creator-row").filter({hasText:memberId}).getByRole("heading",{name:label}).waitFor();
+  }
+  await button(owner,"Templates").click();
+  await button(owner,"Edit Agency quiz").click();
+  await button(owner,"Refresh accounts").waitFor();
+  const removed=owner.getByTestId("unavailable-recipient").filter({hasText:north.id});
+  await removed.filter({hasText:first.label}).waitFor();
+  await owner.getByRole("alert").filter({hasText:"Remove unavailable recipients"}).waitFor();
+  const publish=button(owner,"Publish version 2");
+  assert.ok(await publish.isDisabled());
+  assert.equal(await boxes.count(),1);
+  assert.ok(await cedarBox.isChecked());
+  await snapshot(owner,"agency-removed-recipient-mobile");
+  await removed.getByRole("button",{name:/Remove recipient/}).click();
+  await publish.click();
+  await button(owner,"Edit Agency quiz").waitFor();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].recipients,[cedar.id]);
+}
+
+async function verifyAgencyLimits(owner,page,origin,open) {
+  const appLimit=owner.getByLabel("Saved apps",{exact:true});
+  const dailyLimit=owner.getByLabel("Builds per day",{exact:true});
+  const row=name=>owner.getByTestId("creator-row").filter({hasText:name});
+  const bob=row("Bob Demo");
+  const limits=page.locator("#workspace-limits");
+  const restriction=page.locator("#workspace-restriction");
+  const nav=page.getByRole("navigation",{name:"Workspace"});
+  const dashboard=()=>nav.getByRole("button",{name:/Your apps/}).click();
+  const newPrompt=page.getByLabel("Describe your new app");
+  const build=button(page,"Build app");
+  const send=button(page,"Send app changes");
+  const firstApp=page.getByRole("button",{name:/Client intake portal/});
+  async function setLimits(apps,builds) {
+    await button(owner,"Builder").click();
+    await appLimit.fill(String(apps));
+    await dailyLimit.fill(String(builds));
+    await button(owner,"Save changes").click();
+    await owner.getByText(/Saved. Changes apply/).waitFor();
+  }
+  async function checkCounts(card,apps,builds) {
+    await card.filter({hasText:"Saved apps"}).filter({hasText:apps})
+      .filter({hasText:"Build requests today"}).filter({hasText:builds}).waitFor();
+  }
+  async function checkRestriction(title) {
+    await restriction.filter({hasText:title}).waitFor();
+    await restriction.locator('a[href="/help"]').waitFor();
+    await button(restriction,"Refresh limits").waitFor();
+    await restriction.scrollIntoViewIfNeeded();
+  }
+  // Check the server's decision even if a stale client submits a disabled action.
+  async function refused(workspace,status,code,appId) {
+    const expectedJobId=appId ? (await browserRead(page,"/api/workspace/apps/"+appId)).app.jobId : undefined;
+    const result=await page.evaluate(async ({customer,appId,expectedJobId})=>{
+      const response=await fetch("/api/workspace/generate",{method:"POST",
+        headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":customer},
+        body:JSON.stringify({prompt:"Request from another tab",appId,expectedJobId})});
+      return [response.status,(await response.json()).code];
+    },{customer:workspace.user.id,appId,expectedJobId});
+    assert.deepEqual(result,[status,code]);
+  }
+  async function enter(client,name) {
+    await client.goto(origin+"/workspace");
+    await client.getByText("Continue as "+name,{exact:true}).click();
+    await button(client,"Create demo workspace").click();
+    await button(client,"Build app").waitFor();
+  }
+
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  assert.equal(await appLimit.inputValue(),"100");
+  assert.equal(await dailyLimit.inputValue(),"50");
+  await enter(page,"Bob");
+  await button(nav,"Credits & account").click();
+  await checkCounts(limits,"0 of 100","0 of 50");
+  // A failed refresh must not grant permission on the last known counts.
+  await page.route("**/api/workspace?view=limits",route=>route.fulfill({status:503,json:{}}),{times:1});
+  await button(limits,"Refresh limits").click();
+  await restriction.filter({hasText:"Check your workspace limits"}).waitFor();
+  await setLimits(1,2);
+  await button(limits,"Refresh limits").click();
+  await checkCounts(limits,"0 of 1","0 of 2");
+  await button(owner,"Creators").click();
+  await checkCounts(bob,"0 / 1","0 / 2");
+  await owner.getByTestId("operator-row").filter({hasText:"Administrator"}).waitFor();
+
+  await dashboard();
+  await newPrompt.fill("Client intake portal");
+  await build.click();
+  await page.locator("iframe").first().waitFor();
+  await dashboard();
+  await checkRestriction("App limit reached");
+  await newPrompt.fill("Consultation booking");
+  assert.ok(await build.isDisabled());
+  const first=await browserRead(page,"/api/workspace");
+  assert.equal(first.apps.length,1);
+  const id=first.apps[0].id;
+  await refused(first,429,"workspace_app_limit");
+  assert.ok((await firstApp.boundingBox()).y < (await newPrompt.boundingBox()).y);
+  await restriction.scrollIntoViewIfNeeded();
+  await snapshot(page,"agency-app-limit-mobile");
+
+  // A full app library still permits edits, which count toward the daily cap.
+  await firstApp.click();
+  await page.locator("#edit-prompt").fill("Add a referral field");
+  await send.click();
+  await page.getByText("Add a referral field",{exact:true}).first().waitFor();
+  await page.locator("iframe").first().waitFor();
+  await checkRestriction("Daily build limit reached");
+  assert.equal(await restriction.locator("time").getAttribute("datetime"),first.limits.resetsAt);
+  await page.locator("#edit-prompt").fill("Add a referral bonus");
+  assert.ok(await send.isDisabled());
+  await refused(first,429,"daily_limit",id);
+  await snapshot(page,"agency-daily-limit-mobile");
+  await button(nav,"Credits & account").click();
+  await checkCounts(limits,"1 of 1","2 of 2");
+  assert.equal(await limits.locator("time").getAttribute("datetime"),first.limits.resetsAt);
+  await limits.scrollIntoViewIfNeeded();
+  await snapshot(page,"agency-usage-mobile");
+  await button(owner,"Refresh creators").click();
+  await checkCounts(bob,"1 / 1","2 / 2");
+  await bob.filter({hasText:"Ready"}).waitFor();
+  await bob.scrollIntoViewIfNeeded();
+  await snapshot(owner,"agency-creator-limits");
+  await button(bob,"Pause").click();
+  await button(bob,"Resume").waitFor();
+  await button(limits,"Refresh limits").click();
+  await dashboard();
+  await checkRestriction("New actions are paused");
+  await firstApp.click();
+  await page.locator("iframe").first().waitFor();
+  await page.getByText("Add a referral field",{exact:true}).first().waitFor();
+  await checkRestriction("New actions are paused");
+  assert.ok(await button(page,"Publish demo").isDisabled());
+  await refused(first,403,"creator_paused",id);
+  const paused=await browserRead(page,"/api/workspace");
+  const {resetsAt,...usage}=paused.limits;
+  assert.match(resetsAt,/T00:00:00\.000Z$/);
+  assert.deepEqual(usage,{apps:1,appLimit:1,builds:2,dailyLimit:2,paused:true});
+  assert.deepEqual(paused.apps.map(app=>app.id),[id]);
+
+  // Another client inherits the same caps but has separate usage and access.
+  const other=await open(390);
+  await enter(other,"Cara");
+  const clean=await browserRead(other,"/api/workspace");
+  assert.notEqual(clean.user.id,first.user.id);
+  assert.deepEqual(clean.apps,[]);
+  assert.deepEqual(clean.limits,{...paused.limits,apps:0,builds:0,paused:false});
+  const view="/api/workspace?view=limits&userId="+encodeURIComponent(first.user.id);
+  assert.deepEqual(await browserRead(other,view),{limits:clean.limits});
+  assert.equal((await browserRead(other,"/api/workspace/apps/"+id,404)).code,"app_not_found");
+  await other.getByLabel("Describe your new app").fill("Event registration");
+  await button(other,"Build app").click();
+  await other.getByRole("heading",{name:"Event registration"}).waitFor();
+  await button(owner,"Refresh creators").click();
+  await checkCounts(row("Cara Demo"),"1 / 1","1 / 2");
+  await checkCounts(bob,"1 / 1","2 / 2");
+  await bob.filter({hasText:"Paused"}).waitFor();
+  await snapshot(owner,"agency-creator-access");
+
+  // Raising the cap must not silently resume a paused account or reset usage.
+  await setLimits(2,3);
+  await button(nav,"Credits & account").click();
+  await button(limits,"Refresh limits").click();
+  await checkCounts(limits,"1 of 2","2 of 3");
+  await dashboard();
+  await checkRestriction("New actions are paused");
+  await button(owner,"Creators").click();
+  await button(bob,"Resume").click();
+  await button(bob,"Pause").waitFor();
+  await button(restriction,"Refresh limits").click();
+  await restriction.waitFor({state:"hidden"});
+  await newPrompt.fill("Consultation booking");
+  await build.click();
+  await page.getByRole("heading",{name:"Consultation booking"}).waitFor();
+  await page.reload();
+  await firstApp.waitFor();
+  await page.getByRole("button",{name:/Consultation booking/}).waitFor();
+  const final=await browserRead(page,"/api/workspace");
+  assert.deepEqual(final.apps.map(app=>app.name).sort(),["Client intake portal","Consultation booking"]);
+  assert.deepEqual(final.limits,{...paused.limits,apps:2,appLimit:2,builds:3,dailyLimit:3,paused:false});
+}
+
+async function verifyUnsentAppDrafts(_owner,page,origin) {
+  const first="Referral tracker", second="Client calendar";
+  const firstDraft="Show the referral source", secondDraft="Show the next appointment";
+  const prompt=page.locator("#edit-prompt");
+  const sent=[];
+  page.on("request",request=>{
+    if(request.method()==="POST" && request.url()===origin+"/api/workspace/generate") sent.push(request.postDataJSON().prompt);
+  });
+  const preview=title=>page.frameLocator('iframe[title="App preview"]').locator("p").filter({hasText:title}).waitFor();
+  const create=async title=>{
+    const idea=page.getByLabel("Describe your new app");
+    assert.equal(await idea.inputValue(),"");
+    await idea.fill(title);
+    await button(page,"Build app").click();
+    await preview(title);
+    assert.equal(await prompt.inputValue(),"","a new app must start without another app's edit");
+  };
+  const reopen=async(title,expected)=>{
+    await page.getByRole("heading",{name:title,exact:true}).click();
+    await preview(title);
+    assert.equal(await prompt.inputValue(),expected);
+  };
+  const signIn=()=>page.getByText("Continue as Bob",{exact:true}).click();
+  await page.goto(origin+"/workspace");
+  await signIn();
+  await button(page,"Create demo workspace").click();
+  await create(first);
+  await prompt.fill(firstDraft);
+  await button(page,"Your apps").click();
+  await create(second);
+  await prompt.fill(secondDraft);
+  await button(page,"Your apps").click();
+  await reopen(first,firstDraft);
+  await button(page,"Credits & account").click();
+  await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+  await reopen(first,firstDraft);
+  await button(page,"Your apps").click();
+  await reopen(second,secondDraft);
+  await button(page,"Sign out").click();
+  await signIn();
+  await reopen(first,"");
+  await button(page,"Your apps").click();
+  await reopen(second,"");
+  assert.deepEqual(sent,[first,second],"only the two explicit builds should be submitted");
+}
+
+async function verifyStalePromptEdit(_owner,page,origin) {
+  const title="Agency referral tracker", newer="Add a referral field", draft="Show the appointment date";
+  const preview=(tab,text)=>tab.frameLocator('iframe[title="App preview"]').locator("p").filter({hasText:text}).waitFor();
+  const send=tab=>button(tab,"Send app changes");
+  const isGenerate=req=>req.method()==="POST" && req.url()===origin+"/api/workspace/generate";
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob",{exact:true}).click();
+  await button(page,"Create demo workspace").click();
+  await page.getByLabel("Describe your new app").fill(title);
+  await button(page,"Build app").click();
+  await preview(page,title);
+  const [initial]=(await browserRead(page,"/api/workspace")).apps;
+  assert.equal(initial.status.status,"completed");
+  const prompt=page.locator("#edit-prompt");
+  await prompt.fill(draft);
+  await button(page,"Credits & account").click();
+  await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+  const idea="Record campaign leads";
+  await page.getByLabel("Describe your new app").fill(idea);
+  await page.getByRole("heading",{name:title,exact:true}).click();
+  await preview(page,title);
+  assert.equal(await prompt.inputValue(),draft,"checking credits should keep the edit on this app");
+  const writes=[];
+  page.on("request",req=>{ if(isGenerate(req)) writes.push(req.postDataJSON()); });
+  const submit=async(tab,text,jobId,status)=>{
+    const [reply]=await Promise.all([
+      tab.waitForResponse(r=>isGenerate(r.request())),
+      send(tab).click()
+    ]);
+    const body=reply.request().postDataJSON();
+    assert.equal(body.appId,initial.id);
+    assert.equal(body.prompt,text);
+    assert.equal(body.expectedJobId,jobId);
+    assert.equal(reply.status(),status);
+    return reply.json();
+  };
+
+  // Both tabs belong to Bob. Finish the other tab's edit before sending the
+  // original prompt so the server's in-flight write lock cannot mask a stale view.
+  const editor=await page.context().newPage();
+  editor.setDefaultTimeout(16000);
+  try {
+    await editor.goto(origin+"/workspace");
+    await editor.getByRole("heading",{name:title,exact:true}).click();
+    await preview(editor,title);
+    await editor.locator("#edit-prompt").fill(newer);
+    const {app:edited}=await submit(editor,newer,initial.jobId,202);
+    await preview(editor,newer);
+    const before=await browserRead(editor,"/api/workspace");
+    assert.equal(before.apps[0].status.status,"completed");
+    assert.equal(before.apps[0].jobId,edited.jobId);
+    assert.notEqual(edited.jobId,initial.jobId);
+    await preview(page,title);
+    assert.equal((await submit(page,draft,initial.jobId,409)).code,"workspace_changed");
+    const refresh=page.getByRole("alert").getByRole("button",{name:/^Refresh (state|app)$/});
+    await refresh.waitFor();
+    assert.equal(await prompt.inputValue(),draft);
+    assert.ok(await send(page).isDisabled());
+    const held=await browserRead(page,"/api/workspace");
+    assert.equal(held.apps[0].jobId,edited.jobId);
+    assert.equal(held.apps[0].prompt,newer);
+    assert.equal(held.limits.builds,before.limits.builds);
+    await refresh.click();
+    await preview(page,newer);
+    assert.equal(await prompt.inputValue(),draft);
+    await page.getByText(/This app changed since you started typing/).waitFor();
+    assert.equal(writes.length,1,"refresh must not replay the stale edit");
+    const {app:accepted}=await submit(page,draft,edited.jobId,202);
+    await preview(page,draft);
+    assert.equal(await prompt.inputValue(),"");
+    assert.equal(writes.length,2);
+    assert.notEqual(writes[0].requestId,writes[1].requestId);
+    const final=await browserRead(page,"/api/workspace");
+    assert.deepEqual(final.apps.map(app=>app.id),[initial.id]);
+    assert.equal(final.apps[0].jobId,accepted.jobId);
+    assert.notEqual(accepted.jobId,edited.jobId);
+    assert.equal(final.apps[0].status.status,"completed");
+    assert.equal(final.limits.builds,before.limits.builds+1);
+    await button(page,"Your apps").click();
+    assert.equal(await page.getByLabel("Describe your new app").inputValue(),idea);
+  } finally { await editor.close(); }
+}
+
+async function verifyChangedQuote(page,state) {
+  const price=value=>page.locator("article").getByText(value,{exact:true});
+  const posts=[];
+  page.on("request",req=>{
+    if(req.method()==="POST" && new URL(req.url()).pathname==="/api/workspace/purchases") posts.push(req.postDataJSON());
+  });
+  state.newPrice=1250;
+  await button(page,"Refresh credit packs").click();
+  await price("$12.50").waitFor();
+  // A current purchase read must not dismiss an obsolete price. Only the
+  // customer can choose to place another order against the refreshed quote.
+  state.newPrice=1125;
+  const [conflict]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith("/api/workspace/purchases") && r.request().method()==="POST"),
+    button(page,"Buy existing pack").click()
+  ]);
+  assert.equal(conflict.status(),409);
+  assert.equal((await conflict.json()).code,"quote_changed");
+  await price("$11.25").waitFor({timeout:5000});
+  assert.equal(await price("$12.50").count(),0);
+  const notice=page.getByRole("status").filter({hasText:"This pack changed"});
+  await notice.waitFor();
+  await button(page,"Refresh credit packs").click();
+  await page.getByRole("button",{name:"Buy existing pack",disabled:false}).waitFor();
+  assert.ok(await notice.isVisible());
+  await snapshot(page,"quote-review");
+  assert.equal(await whopLinks(page).count(),0);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,0);
+  assert.deepEqual(posts.map(p=>p.priceCents),[1250]);
+
+  // This time preflight passes. Core moves the price during its final
+  // locked check, before a payment link exists. Read the rejected intent
+  // before allowing another click, even if the offer gets cheaper.
+  state.changeQuoteOnDispatch=true;
+  const [declined, refreshed]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith("/api/workspace/purchases") && r.request().method()==="POST"),
+    page.waitForResponse(r=>r.url().endsWith("/api/workspace/purchases") && r.request().method()==="GET"),
+    button(page,"Buy existing pack").click()
+  ]);
+  assert.equal(declined.status(),409);
+  assert.equal((await declined.json()).code,"quote_changed");
+  const {purchase}=await refreshed.json();
+  assert.equal(purchase.checkoutState,"rejected");
+  assert.equal(purchase.checkoutUrl,null);
+  assert.equal(purchase.priceCents,1125);
+  await price("$10.00").waitFor();
+  assert.equal(await price("$11.25").count(),0);
+  await page.getByText(purchase.id,{exact:true}).first().waitFor();
+  await page.getByRole("button",{name:"Buy existing pack",disabled:false}).waitFor();
+  assert.ok(await notice.isVisible());
+  assert.equal(await whopLinks(page).count(),0);
+  assert.deepEqual(posts.map(p=>p.priceCents),[1250,1125]);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  await snapshot(page,"quote-changed-at-checkout");
+  return posts;
+}
+
+async function verifyAgencyRepublish(owner,page,origin,open) {
+  const name="Northwind Design", template="Consultation quiz";
+  const first="Which service would you like to book?", next="Which package fits your project?";
+  const booking="https://book.example.com/northwind", funnel="https://funnel.example.com/northwind";
+  const question=tab=>tab.getByLabel("Question",{exact:true});
+  const destination=tab=>tab.getByLabel("Booking or funnel URL");
+  const preview=(tab,text)=>tab.frameLocator('iframe[title="App preview"]').getByText(text,{exact:true}).waitFor();
+  const link=tab=>tab.getByRole("link",{name:"Open demo",exact:true});
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"New template").click();
+  await owner.getByLabel("Template name").fill(template);
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+template).waitFor();
+
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+template).click();
+  await page.getByLabel("Business name").fill(name);
+  await question(page).fill(first);
+  const notice=page.getByText(/Resume your quiz to add a booking or funnel link/);
+  const buildQuiz=button(page,"Build from template");
+  const saves=[];
+  const recordSave=request=>{
+    if(request.method()==="POST" && request.url()===origin+"/api/workspace/quiz-draft") saves.push(request.postDataJSON().action);
+  };
+  page.on("request",recordSave);
+  assert.ok(await buildQuiz.isDisabled());
+  await destination(page).fill("https://book.example.com/join?tracking=ignored");
+  await button(page,"Save for later").click();
+  assert.ok(await destination(page).evaluate(input=>!input.validity.valid));
+  await destination(page).fill("");
+  await button(page,"Links by answer").click();
+  const custom=page.getByLabel(/^Custom link for /).first();
+  await custom.check();
+  await button(page,"Links by answer").click();
+  await button(page,"Save for later").click();
+  assert.ok(await page.getByLabel(/^URL for /).evaluate(input=>!input.validity.valid));
+  assert.deepEqual(saves,[]);
+  await custom.uncheck();
+  await button(page,"Save for later").click();
+  await notice.waitFor();
+  await page.getByRole("heading",{name:"Continue your quiz"}).waitFor();
+  await snapshot(page,"quiz-without-link-saved");
+  assert.deepEqual(saves,["save"]);
+  const unfinished=await browserRead(page,"/api/workspace");
+  assert.equal(unfinished.quizDraft.needsDestination,true);
+  assert.equal(unfinished.limits.apps,0);
+  assert.equal(unfinished.limits.builds,0);
+  assert.ok(!JSON.stringify(unfinished).includes(first));
+  await button(page,"Sign out").click();
+  await page.getByText("Continue as Cara").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+template).waitFor();
+  assert.equal((await browserRead(page,"/api/workspace")).quizDraft,undefined);
+  assert.equal(await button(page,"Resume quiz").count(),0);
+  await button(page,"Sign out").click();
+  await page.getByText("Continue as Bob").click();
+  await notice.waitFor();
+  await button(page,"Resume quiz").click();
+  assert.equal(await destination(page).inputValue(),"");
+  assert.equal(await question(page).inputValue(),first);
+  assert.ok(await buildQuiz.isDisabled());
+  await snapshot(page,"quiz-without-link-return");
+  assert.deepEqual(saves,["save","resume"]);
+  page.off("request",recordSave);
+  await destination(page).fill(booking);
+  assert.ok(await buildQuiz.isEnabled());
+  await button(page,"Save for later").click();
+  await button(page,"Resume quiz").waitFor();
+  await notice.waitFor({state:"detached"});
+  const originalSave=await browserRead(page,"/api/workspace");
+  assert.equal(originalSave.quizDraft.title,template);
+  assert.equal(originalSave.quizDraft.needsDestination,undefined);
+  assert.equal(originalSave.limits.apps,0);
+  assert.equal(originalSave.limits.builds,0);
+  assert.ok(!JSON.stringify(originalSave).includes(booking));
+  const stale=await page.context().newPage();
+  stale.setDefaultTimeout(12000);
+  await stale.goto(origin+"/workspace");
+  await button(stale,"Resume quiz").click();
+  assert.equal(await destination(stale).inputValue(),booking);
+  await button(page,"Resume quiz").click();
+  await destination(page).fill(funnel);
+  await button(page,"Save for later").click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  await button(stale,"Build from template").click();
+  await button(stale,"Refresh workspace").waitFor();
+  const newer=await browserRead(stale,"/api/workspace");
+  assert.notEqual(newer.quizDraft.revision,originalSave.quizDraft.revision);
+  assert.deepEqual(newer.limits,originalSave.limits);
+  await stale.close();
+  await button(page,"Resume quiz").click();
+  assert.equal(await destination(page).inputValue(),funnel);
+  await button(page,"Cancel").click();
+  page.once("dialog",dialog=>dialog.dismiss());
+  await button(page,"Discard quiz").click();
+  assert.equal((await browserRead(page,"/api/workspace")).quizDraft.revision,newer.quizDraft.revision);
+  page.once("dialog",dialog=>dialog.accept());
+  await button(page,"Discard quiz").click();
+  await button(page,"Resume quiz").waitFor({state:"detached"});
+  await page.reload();
+  assert.equal((await browserRead(page,"/api/workspace")).quizDraft,undefined);
+  await button(page,"Use "+template).click();
+  await page.getByLabel("Business name").fill(name);
+  await question(page).fill(first);
+  await destination(page).fill(booking);
+  await button(page,"Build from template").click();
+  await preview(page,first);
+  const [draft]=(await browserRead(page,"/api/workspace")).apps;
+  const path="/api/workspace/apps/"+draft.id;
+  const url=origin+path+"/preview?published=1";
+  const published=async()=>{
+    const response=await page.request.get(url);
+    assert.equal(response.status(),200);
+    return response.text();
+  };
+  assert.equal((await page.request.get(url)).status(),404);
+
+  // Leave the original draft visible in the mobile tab. Both tabs share a
+  // signed-in app owner, but only one has reviewed the new campaign.
+  const editor=await page.context().newPage();
+  const editorErrors=[];
+  editor.on("pageerror",error=>editorErrors.push(error.message));
+  editor.setDefaultTimeout(16000);
+  await editor.setViewportSize({width:1360,height:920});
+  await editor.goto(origin+"/workspace");
+  await editor.getByRole("heading",{name:name+" · "+template}).click();
+  await preview(editor,first);
+  await button(editor,"Publish demo").click();
+  assert.equal(await link(editor).getAttribute("href"),path+"/preview?published=1");
+  await button(editor,"Custom domains").click();
+  const domainEditor=editor.getByRole("dialog",{name:"Custom domains",exact:true});
+  await domainEditor.getByLabel("Domain name").fill("quiz.northwind.test");
+  await domainEditor.getByLabel("I manage this domain").check();
+  await button(domainEditor,"Connect domain").click();
+  await button(domainEditor,"Simulate verification").click();
+  await domainEditor.getByText("Active",{exact:true}).waitFor();
+  await button(domainEditor,"Close domains").click();
+  const original=await published();
+  assert.ok(original.includes(first) && original.includes(booking));
+  await button(editor,"Edit campaign").click();
+  await question(editor).fill(next);
+  await destination(editor).fill(funnel);
+  await button(editor,"Apply changes").click();
+  await editor.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(await published(),original);
+  await preview(editor,next);
+  assert.equal(await published(),original);
+  await snapshot(editor,"agency-unpublished-edit");
+  const updated=await browserRead(editor,path);
+  assert.notEqual(updated.app.jobId,draft.jobId);
+  assert.equal(updated.app.deployState,"idle");
+  assert.equal(updated.app.unpublishedChanges,true);
+  const checkSite=button(editor,"Check demo site");
+  const site=editor.getByRole("dialog",{name:"Published demo",exact:true});
+  await checkSite.click();
+  await site.getByText("quiz.northwind.test",{exact:true}).waitFor();
+  await site.getByText("Verified",{exact:true}).waitFor();
+  await site.getByText("Active",{exact:true}).waitFor();
+  assert.equal(await site.getByRole("link").getAttribute("href"),path+"/preview?published=1");
+  assert.equal(await site.getByRole("button").count(),2);
+  assert.equal(await site.getByRole("textbox").count(),0);
+  await snapshot(editor,"agency-saved-domain");
+  await editor.keyboard.press("Escape");
+  await site.waitFor({state:"hidden"});
+  assert.ok(await checkSite.evaluate(node=>document.activeElement===node));
+  await editor.setViewportSize({width:360,height:812});
+  await checkSite.click();
+  await site.getByText("quiz.northwind.test",{exact:true}).waitFor();
+  await snapshot(editor,"agency-saved-domain-mobile");
+  await button(site,"Close site check").click();
+  await editor.setViewportSize({width:1360,height:920});
+  const checkUrl=origin+path+"/domains?previousFor="+encodeURIComponent(updated.app.jobId);
+  for(const suffix of ["&domainId=1","&previousFor=another"]) {
+    assert.equal((await editor.request.get(checkUrl+suffix)).status(),400);
+  }
+  assert.equal((await editor.request.get(origin+path+"/domains")).status(),409);
+  const previous=editor.getByRole("link",{name:"Previous demo",exact:true});
+  assert.equal(await previous.getAttribute("href"),path+"/preview?published=1");
+  const [visitor]=await Promise.all([editor.context().waitForEvent("page",{timeout:12000}),previous.click()]);
+  visitor.setDefaultTimeout(12000);
+  await visitor.getByText(first,{exact:true}).waitFor();
+  assert.equal(visitor.url(),url);
+
+  const submit=async(status,jobId)=>{
+    const [reply]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+path+"/deploy" && r.request().method()==="POST"),
+      button(page,"Publish demo").click()
+    ]);
+    assert.deepEqual(reply.request().postDataJSON(),{expectedJobId:jobId});
+    assert.equal(reply.status(),status);
+    return reply.json();
+  };
+  await preview(page,first);
+  assert.equal((await submit(409,draft.jobId)).code,"stale_publication");
+  const refresh=button(page.getByRole("alert"),"Refresh state");
+  await refresh.waitFor();
+  assert.equal((await browserRead(page,path)).app.deployState,"idle");
+  assert.equal(await published(),original);
+  await snapshot(page,"agency-publish-stale-mobile");
+  await refresh.click();
+  await preview(page,next);
+  assert.equal(await published(),original);
+  const released=await submit(202,updated.app.jobId);
+  assert.equal(released.app.deployState,"demo");
+  assert.ok(!released.app.unpublishedChanges);
+  assert.equal(await button(page,"Check demo site").count(),0);
+  // The editor still shows the old draft. A fresh check must remove the
+  // comparison link even when the republished app uses the same address.
+  await checkSite.click();
+  await site.getByRole("alert").waitFor();
+  assert.equal(await site.getByRole("link").count(),0);
+  assert.equal(await site.getByText("quiz.northwind.test",{exact:true}).count(),0);
+  await button(site,"Close site check").click();
+  assert.equal(await link(page).getAttribute("href"),path+"/preview?published=1");
+  const replacement=await published();
+  assert.ok(replacement.includes(next) && replacement.includes(funnel));
+  assert.ok(!replacement.includes(first) && !replacement.includes(booking));
+  await visitor.reload();
+  await visitor.getByText(next,{exact:true}).waitFor();
+  assert.equal(visitor.url(),url);
+  await snapshot(page,"agency-republished-mobile");
+  const peer=await open(390);
+  await peer.goto(origin+"/workspace");
+  await peer.getByText("Continue as Cara").click();
+  // Cara created her own workspace while Bob's quiz was still a draft.
+  await button(peer,"Your apps").waitFor();
+  assert.equal((await browserRead(peer,"/api/workspace")).apps.length,0);
+  for (const foreign of [owner,peer]) {
+    assert.equal((await foreign.request.get(url)).status(),404);
+    assert.equal((await foreign.request.get(checkUrl)).status(),404);
+  }
+  assert.deepEqual(editorErrors,[]);
+}
+
+async function verifyAnswerLinks(owner,page,origin,open) {
+  const template="First appointment", name="Northwind Design";
+  const answers=["I’m just exploring","I have a specific project","I’m already a client"];
+  const booking={cta:"Check appointment times",destination:"https://book.example.com/northwind"};
+  const funnel={cta:"Explore our design packages",destination:"https://funnel.example.com/northwind"};
+  const support={cta:"Visit client support",destination:"https://support.example.com/northwind"};
+  const routes=[funnel,null,support], cleared=[null,null,null];
+  const submissions=[], external=[];
+  page.context().on("request",r=>{
+    if(r.url()===origin+"/api/workspace/generate" && r.method()==="POST") submissions.push(r.postDataJSON().campaign);
+    if(new URL(r.url()).hostname.endsWith(".example.com")) external.push(r.url());
+  });
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+template).click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+template).waitFor();
+  await page.setViewportSize({width:1360,height:920});
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+template).click();
+  const modal=page.getByRole("dialog"), sample=modal.getByRole("region",{name:"Campaign preview"});
+  const disclosure=button(modal,"Links by answer"), build=button(modal,"Build from template");
+  const templateLabel=await modal.locator("header > span").textContent();
+  assert.match(templateLabel,/^Template v[1-9]\d* · First appointment$/);
+  await checkGenerationNotice(build, true);
+  const custom=i=>modal.getByRole("checkbox",{name:"Custom link for "+answers[i],exact:true});
+  const label=i=>modal.getByLabel("Button text for "+answers[i]);
+  const link=i=>modal.getByLabel("URL for "+answers[i]);
+  const checkModal=async shot=>{
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1),shot+" dialog overflows");
+    await snapshot(page,shot);
+  };
+  await modal.getByLabel("Business name").fill(name);
+  await modal.getByLabel("Booking or funnel URL").fill(booking.destination);
+  assert.equal(await disclosure.getAttribute("aria-expanded"),"false");
+  await disclosure.click();
+  await custom(0).check();
+  await label(0).fill(funnel.cta);
+  // Invalid even though the browser accepts a URL with a query string.
+  await link(0).fill(funnel.destination+"?campaign=spring");
+  await disclosure.click();
+  await build.click();
+  assert.equal(await disclosure.getAttribute("aria-expanded"),"true");
+  assert.ok(await link(0).evaluate(el=>!el.validity.valid));
+  assert.equal(submissions.length,0);
+  await link(0).fill(funnel.destination);
+  await custom(2).check();
+  await label(2).fill(support.cta);
+  await link(2).fill(support.destination);
+  for(const i of [0,1,2]){
+    const expected=routes[i]??booking;
+    await button(sample,answers[i]).click();
+    await sample.getByText(expected.cta,{exact:true}).waitFor();
+    await sample.getByText(expected.destination,{exact:true}).waitFor();
+  }
+  await disclosure.scrollIntoViewIfNeeded();
+  await checkModal("agency-routes-editor");
+  await page.setViewportSize({width:375,height:812});
+  await link(0).scrollIntoViewIfNeeded();
+  await checkModal("agency-routes-mobile");
+  await build.click();
+  await modal.waitFor({state:"hidden"});
+  assert.deepEqual(submissions.map(c=>c.routes),[routes]);
+
+  // Select different answers without closing the previous result first.
+  // Only one button and its matching destination should ever be visible.
+  async function verifyChoice(view,index,expected) {
+    await view.getByRole("radio",{name:answers[index],exact:true}).check();
+    const summary=view.locator("summary:visible"), code=view.locator("code:visible");
+    assert.equal(await summary.innerText(),expected.cta);
+    if(!await code.count()) await summary.click();
+    assert.equal(await code.innerText(),expected.destination);
+    assert.equal(await view.locator("a[href]").count(),0);
+  }
+  const preview=page.frameLocator('iframe[title="App preview"]');
+  for(const i of [0,1,2]) await verifyChoice(preview,i,routes[i]??booking);
+  async function reviewLinks(expected,shot) {
+    const toggle=button(page,"Review quiz links");
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+    await toggle.click();
+    const review=page.getByRole("region",{name:"Saved quiz links"});
+    await review.getByText(/Compare these saved settings/).waitFor();
+    assert.equal(await review.locator("a,button,input").count(),0);
+    const rows=review.getByRole("listitem");
+    const copy=(await browserRead(page,"/api/workspace")).apps[0].campaign;
+    assert.equal(templateLabel,"Template v"+copy.version+" · "+copy.title);
+    await page.getByText(templateLabel,{exact:true}).waitFor();
+    await review.getByText(copy.question,{exact:true}).waitFor();
+    assert.equal(await rows.count(),answers.length);
+    for(const [i,answer] of answers.entries()) {
+      const row=rows.nth(i), route=expected[i]??booking;
+      assert.equal(await row.locator("strong").innerText(),answer);
+      assert.equal(await row.locator("p").innerText(),copy.choices[i].result);
+      assert.ok((await row.innerText()).includes(route.cta));
+      assert.equal(await row.locator("code").innerText(),route.destination);
+    }
+    await toggle.evaluate(el=>el.scrollIntoView({block:"start"}));
+    await snapshot(page,shot);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+  }
+  await reviewLinks(routes,"agency-review-links-mobile");
+  const publish=button(page,"Publish demo"), published=page.getByRole("link",{name:"Open demo",exact:true});
+  await publish.click();
+  const href=await published.getAttribute("href");
+  const visitor=await page.context().newPage();
+  visitor.setDefaultTimeout(12000);
+  await visitor.setViewportSize({width:375,height:812});
+  await visitor.goto(origin+href);
+  for(const i of [2,1,0]) await verifyChoice(visitor,i,routes[i]??booking);
+  await snapshot(visitor,"agency-routes-visitor");
+  const other=await open(390);
+  await other.goto(origin+"/workspace");
+  await other.getByText("Continue as Cara").click();
+  await button(other,"Create demo workspace").click();
+  await button(other,"Use "+template).waitFor();
+  for(const library of [(await browserRead(owner,"/api/operator")).templates,(await browserRead(other,"/api/workspace")).templates]) {
+    assert.equal(library[0].title,template);
+    assert.doesNotMatch(JSON.stringify(library),/northwind|example\.com|routes/i);
+  }
+  assert.equal((await other.request.get(origin+href)).status(),404);
+
+  // Withdraw the source before changing only the overrides in a saved copy.
+  owner.once("dialog",d=>d.accept());
+  await button(owner,"Withdraw "+template).click();
+  await owner.getByText(/Template withdrawn/).waitFor();
+  await page.setViewportSize({width:1360,height:920});
+  await page.reload();
+  await page.getByRole("heading",{name:name+" · "+template}).click();
+  await reviewLinks(routes,"agency-review-links-reopened");
+  await button(page,"Edit campaign").click();
+  await disclosure.click();
+  assert.equal(await custom(1).isChecked(),false);
+  for(const i of [0,2]) {
+    assert.ok(await custom(i).isChecked());
+    assert.equal(await label(i).inputValue(),routes[i].cta);
+    assert.equal(await link(i).inputValue(),routes[i].destination);
+    await custom(i).uncheck();
+  }
+  await button(modal,"Apply changes").click();
+  await modal.waitFor({state:"hidden"});
+  assert.deepEqual(submissions.map(c=>c.routes),[routes,cleared]);
+  for(const i of [0,1,2]) await verifyChoice(preview,i,booking);
+  await reviewLinks(cleared,"agency-review-links-reset");
+  await visitor.reload();
+  await verifyChoice(visitor,2,support);
+  await publish.click();
+  assert.equal(await published.getAttribute("href"),href);
+  await visitor.reload();
+  for(const i of [2,1,0]) await verifyChoice(visitor,i,booking);
+  assert.doesNotMatch(await visitor.content(),/funnel\.example\.com|support\.example\.com/);
+  await snapshot(visitor,"agency-routes-updated");
+  assert.deepEqual(external,[]);
+}
+
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,scenario}={}) {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
+  let server,browser;
+  async function stop() {
+    if(server && server.exitCode===null && server.signalCode===null) {
+      const done=once(server,"exit");
+      server.kill();
+      await done;
+    }
+  }
+  t.after(async()=>{await browser?.close();await stop();rmSync(dir,{recursive:true,force:true});});
   const temp=tcp(); const port=await listen(temp); temp.close();
-  const origin="http://127.0.0.1:"+port;
+  const local="http://127.0.0.1:"+port;
+  let origin=local,command;
   const env={PATH:process.env.PATH,HOME:dir,NEXT_TELEMETRY_DISABLED:"1",OPEN_OVERSKILL_ORIGIN:origin,
     OPEN_OVERSKILL_DATA_DIR:join(dir,"db"), OVERSKILL_LIVE_ENABLED:"0", OVERSKILL_MOCK:"1"};
-  const state={calls:[],paid:false,created:0,builds:0,publishes:0, errors:[], status:"contact_sales"};
+  const state={calls:[],paid:false,created:0,builds:0,publishes:0, errors:[], status:"contact_sales",subject:"owner",
+    domainCalls:[],trackedReads:0,agencyPilot};
   if(fixture) {
+    if(creatorUsage) state.meter={spent:0,held:250};
+    if(operationReceipts) {
+      env.OPEN_OVERSKILL_OPERATION_RECEIPTS="1";
+      state.operations=new Map();
+      state.conflictingReply=operationReceipts==="conflicting";
+    }
+    if(privateDraft) {
+      state.draft={appId:"AppDEMO",jobId:"job1",zone:"preview.agency.test",edge:[],grants:new Set(),assets:[]};
+      state.draft.worker="https://preview-"+state.draft.appId.toLowerCase()+".overskill.app";
+      env.OPEN_OVERSKILL_DRAFT_ZONE=state.draft.zone;
+    }
     const cert=join(dir,"cert.pem"), key=join(dir,"key.pem");
-    execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",cert],{stdio:"pipe"});
+    execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1,DNS:builder.agency.test,DNS:identity.example.test,DNS:*.preview.agency.test","-keyout",key,"-out",cert],{stdio:"pipe"});
     const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
     const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",use:"sig",alg:"RS256"};
     const purchaseId=randomUUID();
-    const appId="app-demo";
+    state.purchaseId=purchaseId;
+    const appId=state.draft?.appId ?? "app-demo";
+    const transcript=[];
     let auth;
-    const service=https({key:readFileSync(key),cert:readFileSync(cert)}, async(req,res)=>{
+    const tls={key:readFileSync(key),cert:readFileSync(cert)};
+    if(privateDraft) state.draft.ca=tls.cert;
+    const service=https(tls, async(req,res)=>{
       const send=(obj,code=200)=>{ res.writeHead(code,{"Content-Type":"application/json"}); res.end(JSON.stringify(obj)); };
       try {
         const url=new URL(req.url,issuer), path=url.pathname;
         let raw=""; for await(const chunk of req) raw+=chunk;
+        if(hosted) {
+          const sent=[url.href,url.searchParams.toString(),JSON.stringify(req.headers),raw].join("\n");
+          assert.ok(!/logoPixels|juniper-original\.png|data(?:%3A|:)image|iVBORw0KGgo/i.test(sent),"Logo data reached a provider");
+        }
+        if(privateDraft && (path==="/api/v1/creator_previews" || path.startsWith("/_fixture/preview/")))
+          return await privateDraftProvider({req,res,path,raw,state,origin,appId});
         if (path==="/.well-known/openid-configuration") return send({issuer,authorization_endpoint:issuer+"/authorize",token_endpoint:issuer+"/token",jwks_uri:issuer+"/jwks",response_types_supported:["code"],subject_types_supported:["public"],id_token_signing_alg_values_supported:["RS256"],code_challenge_methods_supported:["S256"]});
         if (path==="/authorize") {
           auth=url.searchParams;
+          assert.ok(!url.href.includes(state.purchaseId) && !auth.has("purchase_id"));
           assert.equal(auth.get("redirect_uri"),origin+"/api/customer/callback");
-          res.writeHead(302,{Location:auth.get("redirect_uri")+"?code=test&state="+auth.get("state")});return res.end();
+          const result=state.cancelLogin ? "error=access_denied&error_description=provider-private-text" : "code=test";
+          res.writeHead(302,{Location:auth.get("redirect_uri")+"?"+result+"&state="+auth.get("state")});return res.end();
         }
         if (path==="/jwks") return send({keys:[jwk]});
         if (path==="/token") {
           const params=new URLSearchParams(raw),now=Math.floor(Date.now()/1000);
           assert.equal(createHash("sha256").update(params.get("code_verifier")).digest("base64url"),auth.get("code_challenge"));
           if(auth.has("max_age")) { assert.equal(auth.get("max_age"),"0"); assert.equal(auth.get("prompt"),"login"); }
-          const payload=encode({iss:issuer,sub:"owner",aud:"client",iat:now,exp:now+300,auth_time:state.stale?now-700:now,nonce:auth.get("nonce"),email:"owner@example.invalid",email_verified:true,name:"Riley"});
+          const subject=state.subject;
+          const payload=encode({iss:issuer,sub:subject,aud:"client",iat:now,exp:now+300,auth_time:state.stale?now-700:now,nonce:auth.get("nonce"),email:subject+"@example.invalid",email_verified:!state.unverified,name:subject==="second"?"Casey":subject==="creator"?"Blair":"Riley"});
           const base=encode({alg:"RS256",kid:"fixture"})+"."+payload;
           return send({access_token:"test",token_type:"Bearer",expires_in:300,id_token:base+"."+sign("RSA-SHA256",Buffer.from(base),privateKey).toString("base64url")});
         }
         const endpoint=path.replace(/^\/api\/v1\//,"");
+        if(operationReceipts && endpoint.startsWith("creator_operation_receipts/")) {
+          const kind=endpoint.slice("creator_operation_receipts/".length);
+          assert.ok(["build","edit","deploy"].includes(kind));
+          state.calls.push(endpoint);
+          return readOperation(req,res,state,kind,raw,send);
+        }
         state.calls.push(endpoint);
-        assert.equal(req.headers["x-api-key"],endpoint.startsWith("partner/")?"parent-fixture":state.renewed?"renewed-fixture":"child-fixture");
+        // Resolve the caller by its scoped key, independently of whichever
+        // browser most recently completed an identity-provider login.
+        const second=req.headers["x-api-key"]==="second-fixture";
+        if(second) {
+          assert.ok(hosted && state.created===2);
+          assert.ok(["creator_usage","usage","creator_credit_pack_checkouts/capabilities"].includes(endpoint));
+        } else assert.equal(req.headers["x-api-key"],endpoint.startsWith("partner/")?"parent-fixture":state.renewed?"renewed-fixture":"child-fixture");
         const body=raw?JSON.parse(raw):{};
-        if(endpoint==="partner/white_label") return send({version:1,team_id:45,plan:state.status==="contact_sales"?null:"ultra",status:state.status,entitled:state.status!=="contact_sales",provisioning_enabled:state.status==="active",upgrade_url:"https://www.overskill.com/account/billing"});
-        if(endpoint==="partner/creators/capabilities") return send({creator_identity:{version:1,key_recovery:"compare_and_swap",key_renewal:"expired_only",onboarding_profile:"api_creator_paid_v1"}});
+        if(endpoint==="partner/white_label") return send({
+          version:1,team_id:45,plan:state.status==="contact_sales"?null:(state.operatorPlan || "ultra"),
+          status:state.status,entitled:state.status!=="contact_sales",provisioning_enabled:state.status==="active",
+          upgrade_url:"https://www.overskill.com/account/billing",...state.offer,
+        });
+        if(endpoint==="partner/creators/capabilities") {
+          if (state.beforeSetup) await state.beforeSetup();
+          return send({creator_identity:{version:1,key_recovery:"compare_and_swap",key_renewal:"expired_only",onboarding_profile:"api_creator_paid_v1"}});
+        }
         if(endpoint==="partner/teams") {
           assert.equal(body.expected_onboarding_profile,"api_creator_paid_v1");
-          assert.equal(body.user_email,"owner@example.invalid"); assert.equal(body.api_key_scope,"read_write");
+          assert.equal(body.api_key_scope,"read_write");
+          assert.ok(body.external_creator_id);
+          if(hosted && body.user_email==="second@example.invalid") {
+            assert.notEqual(body.external_creator_id,state.external);
+            state.capacityAttempts?.push(body.external_creator_id);
+            if(state.capacityRefusal) {
+              const {status,error}=state.capacityRefusal;
+              if(status===429) res.setHeader("Retry-After","60");
+              return send({error,message:status===429 ? "Wait one minute before creating another workspace." :
+                "This partner has reached its approved creator limit."},status);
+            }
+            assert.equal(++state.created,2);
+            state.secondExternal=body.external_creator_id;
+            state.secondKeyId=92;
+            state.secondExpires=new Date(Date.now()+86400000).toISOString();
+            if(privateDraft) return send({team:{id:79},creator:{id:22,external_creator_id:state.secondExternal},
+              api_key:{id:92,key:"second-fixture",scope:"read_write",expires_at:state.secondExpires}},201);
+            return send({},502);
+          }
+          assert.equal(body.user_email,campaign || privateDraft?"creator@example.invalid":"owner@example.invalid");
           assert.equal(++state.created,1);
-          state.expires=Date.now()+20000;
+          state.expires=Date.now()+((operationReceipts || creatorUsage)?300000:20000);
           state.external=body.external_creator_id;
           return send({team:{id:78},creator:{id:21,external_creator_id:state.external},api_key:{id:90,key:"child-fixture",scope:"read_write",expires_at:new Date(state.expires).toISOString()}},201);
+        }
+        if(hosted && ["partner/creators/lookup","partner/creators/22/recover_api_key"].includes(endpoint)) {
+          assert.equal(req.method,"POST");
+          const lookup=endpoint.endsWith("/lookup");
+          if (lookup) assert.deepEqual(body,{external_creator_id:state.secondExternal,user_email:"second@example.invalid"});
+          else {
+            assert.deepEqual(body,{expected_key_id:state.secondKeyId});
+            state.secondKeyId++;
+            if(state.secondKeyId===93)return send({},502);
+          }
+          return send({team:{id:79},creator:{id:22,external_creator_id:state.secondExternal},replayed:lookup,
+            api_key:{id:state.secondKeyId,key:lookup?null:"second-fixture",scope:"read_write",recovery_required:lookup,expires_at:state.secondExpires}});
         }
         if(endpoint==="partner/creators/21/renew_api_key") {
           assert.equal(req.method,"POST");
           assert.ok(!state.renewed && Date.now()>=state.expires);
-          assert.deepEqual(body,{expected_key_id:90,external_creator_id:state.external,user_email:"owner@example.invalid"});
+          assert.deepEqual(body,{expected_key_id:90,external_creator_id:state.external,user_email:campaign?"creator@example.invalid":"owner@example.invalid"});
           state.renewed=true;
           return send({replayed:false,team:{id:78},creator:{id:21,external_creator_id:state.external},
             api_key:{id:91,key:"renewed-fixture",scope:"read_write",expires_at:new Date(Date.now()+86400000).toISOString(),recovery_required:false}});
         }
+        if(endpoint==="creator_usage" && creatorUsage) {
+          assert.equal(url.search,"?period=30d");
+          return send(creatorMeter(state));
+        }
         if(endpoint==="creator_usage") return send({},404);
-        if(endpoint==="usage") return send({team_id:78,credits:{balance:state.paid?1000-state.builds:0}});
-        if(endpoint==="creator_credit_pack_checkouts/capabilities") return send({available:true,version:"creator-credit-packs-v1",packs:[{id:"fixture",name:"Sample pack",total_credits:1000,price_cents:1000}]});
+        if(endpoint==="usage") {
+          if(state.orders && !second) {
+            const grants=Math.min(state.orders.length,6)-(state.refundedReceipt?1:0);
+            return send({team_id:78,credits:{balance:grants*1000-state.builds}});
+          }
+          const balance=state.reversal==="refunded"?0:state.reversal==="partially_refunded"?state.partialBalance:(state.paid || state.pilotBalance)?1000-state.builds:0;
+          return send(second?{team_id:79,credits:{balance:0}}:{team_id:78,credits:{balance}});
+        }
+        if(endpoint==="creator_credit_pack_checkouts/capabilities") return send({available:true,version:"creator-credit-packs-v1",packs:[{id:"fixture",name:"Sample pack",total_credits:1000,price_cents:state.newPrice??1000}]});
         if(endpoint.startsWith("creator_credit_pack_checkouts")) {
+          if (state.orders) {
+            const id=req.method==="POST"?randomUUID():endpoint.split("/").at(-1);
+            if(req.method==="POST") {
+              assert.ok(req.headers["idempotency-key"]);
+              state.orders.push(id);
+            }
+            assert.ok(state.orders.includes(id));
+            if(id===state.unavailableReceipt) return send({},503);
+            const status=id===state.refundedReceipt?"refunded":state.orders.indexOf(id)===6?"pending":"completed";
+            return send({purchase:{id,pack_id:"fixture",total_credits:1000,price_cents:1000,currency:"usd",
+              checkout_state:"open",purchase_status:status,credits_granted:status==="completed",
+              checkout_url:status==="pending"?"https://whop.com/checkout/fixture-last":null}});
+          }
           if(req.method==="POST") {
             assert.ok(req.headers["idempotency-key"]);
+            if(state.changeQuoteOnDispatch) {
+              assert.deepEqual(body,{pack_id:"fixture",expected_price_cents:1125,expected_total_credits:1000});
+              state.changeQuoteOnDispatch=false;
+              state.newPrice=1000;
+              state.declinedQuoteKey=req.headers["idempotency-key"];
+              return send({error:"quote_changed",message:"The offer changed. Refresh your packs and choose again."},422);
+            }
+            assert.notEqual(req.headers["idempotency-key"],state.declinedQuoteKey);
             assert.deepEqual(body,{pack_id:"fixture",expected_price_cents:1000,expected_total_credits:1000});
           } else assert.ok(endpoint.endsWith("/"+purchaseId));
-          return send({purchase:{id:purchaseId,pack_id:"fixture",total_credits:1000,price_cents:1000,currency:"usd",checkout_state:"open",purchase_status:state.paid?"completed":"pending",credits_granted:state.paid,checkout_url:state.paid?null:"https://whop.com/checkout/fixture"}});
+          if(state.unavailable) return send({},503);
+          const status=state.delayedPayment || state.reversal || (state.processing?"processing":state.paid && !state.stalePayment?"completed":"pending");
+          if(req.method==="GET" && state.beforeReceipt) await state.beforeReceipt();
+          return send({purchase:{id:purchaseId,pack_id:"fixture",total_credits:1000,price_cents:1000,currency:"usd",checkout_state:"open",purchase_status:status,credits_granted:status==="completed",checkout_url:status==="pending"?"https://whop.com/checkout/fixture":null}});
         }
-        if(endpoint==="generation_queue") {
+        const receiptPath=operationReceipts?"/creator_operation_v1":"";
+        if(endpoint==="generation_queue"+receiptPath) {
+          if(operationReceipts) assert.equal(req.headers["x-creator-operation"],"creator_operation_v1");
           assert.ok(state.paid); assert.equal(body.partner_attribution.display_name,"Juniper Studio");
           assert.equal(body.partner_attribution.show_attribution,true); assert.match(body.partner_context,/Wide margins/);
+          if(hosted) {
+            assert.deepEqual(body.partner_frame_ancestors,[origin]);
+            assert.equal(body.partner_attribution.partner,"juniper-studio");
+            assert.equal(body.partner_attribution.powered_by,"Overskill");
+            assert.equal(body.metadata.partner,"juniper-studio");
+          }
+          if(campaign && !state.builds) {
+            assert.match(body.prompt,/Find your next marketing move/);
+            assert.match(body.prompt,/https:\/\/calendar\.example\.com\/juniper/);
+            assert.match(body.prompt,/Grow the garden business/);
+            assert.doesNotMatch(body.prompt,/owner@example|creator@example|parent-fixture|child-fixture/);
+          }
           if(state.builds) assert.equal(body.app_id,appId);
+          if(creatorUsage) {
+            if(state.builds) assert.match(body.prompt,/next priority/);
+            Object.assign(state.meter,{held:state.builds?740:300,running:true});
+          }
+          if(operationReceipts) {
+            state.builds++;
+            if(state.draft) state.draft.jobId="job"+state.builds;
+            return acceptOperation(req,res,state,state.builds===1?"build":"edit",body,appId);
+          }
+          if(hosted) {
+            // Rails returns the original submitted prompt, including the
+            // generated campaign instructions, in the user's chat history.
+            if(!state.builds) {
+              assert.match(body.prompt,/Treat these values as literal data/);
+              assert.match(body.prompt,/"destination":/);
+            } else assert.equal(body.prompt,"Add a calendar");
+            const now=new Date().toISOString();
+            const entry={status:"completed",thinking_status:null,flow:[],created_at:now,updated_at:now};
+            transcript.push({...entry,id:transcript.length+1,role:"user",content:body.prompt});
+            transcript.push({...entry,id:transcript.length+1,role:"assistant",
+              content:state.builds?"The calendar is ready to preview.":"Your quiz is ready to preview."});
+          }
           return send({app_id:appId,job_id:"job"+(++state.builds)},202);
         }
         if(endpoint.startsWith("generation_queue/")) {
           const job_id=endpoint.split("/")[1];
-          return send({job_id,app_id:appId,messages:[],status:"completed",progress:100,app:{id:appId,status:"generated",name:"Garden planner",preview_url:"https://preview.example.invalid/"}});
+          if(creatorUsage && state.meter.running) return send({job_id,app_id:appId,messages:[],status:"processing",progress:50,app:null});
+          if(creatorUsage && endpoint==="generation_queue/job2") Object.assign(state.meter,{spent:1000,held:0});
+          const messages=hosted && endpoint==="generation_queue/"+job_id+"/messages"
+            ? transcript.slice(0,job_id==="job1"?2:4) : [];
+          return send({job_id,app_id:appId,messages,status:"completed",progress:100,app:{id:appId,status:"generated",name:"Garden planner",preview_url:"https://preview.example.invalid/"}});
         }
-        if(endpoint==="managed_apps/"+appId+"/deploy") {
+        if(agencyPilot && endpoint==="managed_apps/"+appId) {
+          assert.equal(req.method,"GET");
+          assert.equal(url.search,"?detailed=true");
+          return send({app:{id:appId,ai_model:"overskill-lite",status:"generated"}});
+        }
+        if(endpoint==="managed_apps/"+appId+"/deploy"+receiptPath) {
+          if(operationReceipts) assert.equal(req.headers["x-creator-operation"],"creator_operation_v1");
           assert.equal(body.track_deployment,true); state.publishes++;
+          if(operationReceipts) return acceptOperation(req,res,state,"deploy",body,appId);
           return send({deployment_id:56,tracking:"request-v1"},202);
         }
         if(endpoint==="managed_apps/"+appId+"/status"){
           const wanted=url.searchParams.get("deployment_id");
-          if(wanted) assert.equal(wanted,"56");
-          return send({app_id:appId,capabilities:{deployment_tracking:"request-v1"},deployment:wanted?{id:56,environment:"production",status:"deployed",deployed_at:new Date().toISOString()}:null,urls:{production:"https://published.example.invalid/"}});
+          if(wanted) { assert.equal(wanted,"56"); state.trackedReads++; }
+          if(wanted && state.releaseStatus==="unavailable") return send({error:"Unavailable"},503);
+          return send({app_id:appId,capabilities:{deployment_tracking:"request-v1"},deployment:wanted?{id:56,attempt_id:57,production_url:"https://published.example.invalid/",environment:"production",status:state.releaseStatus??"deployed",deployed_at:new Date().toISOString()}:null,urls:{production:"https://published.example.invalid/"}});
+        }
+        if(endpoint.startsWith(domainPath)) {
+          assert.ok(hosted && state.renewed && state.publishes===1 && state.trackedReads>0);
+          assert.equal(req.headers["x-api-key"],"renewed-fixture");
+          assert.equal(url.search,"");
+          return domainFixture(state,req.method,endpoint,body,send);
         }
         throw new Error("Unexpected fixture request "+path);
       } catch(e) { state.errors.push(e.message); send({},500); }
     });
-    const issuer="https://127.0.0.1:"+await listen(service);
+    const providerPort=await listen(service);
+    const issuer=(hosted?"https://identity.example.test:":"https://127.0.0.1:")+providerPort;
     t.after(()=>{service.closeAllConnections();service.close();});
     Object.assign(env,{NODE_EXTRA_CA_CERTS:cert,OVERSKILL_MOCK:"0",OVERSKILL_LIVE_ENABLED:"1",OVERSKILL_API_BASE:issuer,
       OPEN_OVERSKILL_ENCRYPTION_KEY:randomBytes(32).toString("base64"), OPEN_OVERSKILL_OPERATOR_TOKEN:randomBytes(32).toString("hex"),
       OPEN_OVERSKILL_OIDC_ISSUER:issuer,OPEN_OVERSKILL_OIDC_CLIENT_ID:"client", OPEN_OVERSKILL_OIDC_CLIENT_SECRET:"fixture",
-      OVERSKILL_PARTNER_API_KEY:"parent-fixture",OPEN_OVERSKILL_PARENT_TEAM_ID:"45",OPEN_OVERSKILL_ADMIN_SUBJECT:"owner"});
+      OVERSKILL_PARTNER_API_KEY:"parent-fixture",OVERSKILL_PARTNER_SLUG:"juniper-studio",OPEN_OVERSKILL_PARENT_TEAM_ID:"45",OPEN_OVERSKILL_ADMIN_SUBJECT:"owner"});
+    if(hosted) ({origin,command}=await hostedGateway(t,dir,tls,port,providerPort,env,state.draft));
+    if(agencyPilot) {
+      assert.ok(hosted && privateDraft && operationReceipts);
+      Object.assign(env,{OPEN_OVERSKILL_APP_DOMAINS:"0",OPEN_OVERSKILL_LITE_PILOT:"1",
+        OPEN_OVERSKILL_AGENCY_PILOT_BUYER:"creator",
+        OPEN_OVERSKILL_AGENCY_PILOT_OFFER:JSON.stringify({teamId:78,packId:"fixture",credits:1000,priceCents:1000,
+          expiresAt:new Date(Date.now()+3600000).toISOString()})});
+    }
   }
   assert.ok(existsSync(".next/BUILD_ID"),"Run npm run build first");
-  const server=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","127.0.0.1","-p",String(port)],{env,stdio:["ignore","ignore","inherit"]});
-  t.after(()=>{server.kill();});
-  for(let i=0;i<150;i++) {
-    if(server.exitCode!==null) throw new Error("Local test server stopped");
-    if(await fetch(origin+"/api/customer/me").then(r=>r.ok).catch(()=>false)) break;
-    await delay(150);
+  if(hosted) execFileSync(process.execPath,[...command,"init"],{env});
+  async function start() {
+    const args=hosted?[...command,"start"]:["node_modules/next/dist/bin/next","start","-H","127.0.0.1","-p",String(port)];
+    server=spawn(process.execPath,args,{env,stdio:["ignore","ignore","inherit"]});
+    for(let i=0;i<150;i++) {
+      if(server.exitCode!==null || server.signalCode!==null) throw new Error("Local test server stopped");
+      if(await fetch(local+(hosted?"/healthz":"/api/customer/me")).then(r=>r.ok).catch(()=>false)) return;
+      await delay(150);
+    }
+    throw new Error("Local test server did not start");
   }
-  const browser=await chromium.launch();
-  t.after(()=>browser.close());
+  await start();
+  browser=await chromium.launch(hosted?{args:["--no-proxy-server",
+    "--host-resolver-rules=MAP builder.agency.test 127.0.0.1,MAP identity.example.test 127.0.0.1,MAP *.preview.agency.test 127.0.0.1,MAP * ~NOTFOUND"]}:{});
   async function open(width) {
     const ctx=await browser.newContext({ignoreHTTPSErrors:true,reducedMotion:"reduce",viewport:{width,height:920}});
-    await ctx.route("**/*",route=>{
+    // This case runs without Playwright request routing, including the iframe
+    // and new tab. Chromium can only resolve our loopback TLS edge and issuer.
+    if(!privateDraft) await ctx.route("**/*",route=>{
       const url=new URL(route.request().url());
       if (url.origin===origin || url.origin===env.OPEN_OVERSKILL_OIDC_ISSUER) return route.continue();
       if (url.origin==="https://preview.example.invalid") return route.fulfill({contentType:"text/html",body:"<h1>Fixture preview</h1>"});
@@ -144,18 +3968,132 @@ async function run(t,fixture) {
     return page;
   }
   const owner=await open(1360);
+  async function shareFirstTemplate() {
+    await button(owner,"Templates").click();
+    if (hosted) {
+      // The hosted package has no sample editor. Recreate the file delivered
+      // by the standalone site and pin the actual download independently.
+      const ts = (await import("typescript")).default;
+      for (const name of ["white-label","quiz-template","quiz-starters"]) {
+        const code = readFileSync(join("lib",name+".ts"),"utf8");
+        const compilerOptions = {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS};
+        writeFileSync(join(dir,name+".js"),ts.transpileModule(code,{compilerOptions}).outputText);
+      }
+      const requireFixture = createRequire(join(dir,"quiz-fixture.cjs"));
+      const {appointmentQuiz,renderOfflineQuizV1} = requireFixture("./quiz-starters.js");
+      const {serializeQuizFile} = requireFixture("./quiz-template.js");
+      const html = Buffer.from(renderOfflineQuizV1(appointmentQuiz,"Funnel Studio","Northwind Design"));
+      assert.equal(createHash("sha256").update(html).digest("hex"),"e67743886be83cbb80a3874ce184e04a0507688269ddc00588c7a8238e1fff78");
+      const writes = [];
+      const observe = req => { if (!["GET","HEAD","OPTIONS"].includes(req.method())) writes.push(req.method()+" "+new URL(req.url()).pathname); };
+      owner.on("request",observe);
+      try {
+        for (const file of [
+          {name:"appointment.html",mimeType:"text/html",buffer:html},
+          {name:"appointment.quiz.json",mimeType:"application/json",buffer:Buffer.from(serializeQuizFile(appointmentQuiz))},
+        ]) {
+          const [picker] = await Promise.all([owner.waitForEvent("filechooser"),button(owner,"Import quiz").click()]);
+          await picker.setFiles(file);
+          await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+          assert.equal(await owner.getByLabel("Headline",{exact:true}).inputValue(),appointmentQuiz.headline);
+          assert.equal(await owner.getByLabel("All active creators").isChecked(),false);
+          assert.equal(await owner.getByLabel("Selected creators").isChecked(),false);
+          await button(owner,"Publish template").click();
+          await owner.getByRole("alert").filter({hasText:/Choose who/}).waitFor();
+          await button(owner,"Cancel").click();
+          await button(owner,"Import quiz").waitFor();
+          assert.deepEqual(writes,[],"Reviewing or discarding a quiz must not send a file or save a template");
+        }
+      } finally { owner.off("request",observe); }
+    }
+    await button(owner,"New template").click();
+    await button(owner,"Publish template").click();
+    await owner.getByText(/Version 1 published/).waitFor();
+  }
   let page=owner;
   try {
+    if(scenario) {
+      page=await open(375);
+      await scenario(owner,page,origin,open);
+      assert.deepEqual(state.errors,[]);
+      return;
+    }
     await owner.goto(origin+"/white-label");
     await snapshot(owner,"offer");
+    if (!fixture || (!campaign && !operationReceipts)) {
+      const size=owner.viewportSize();
+      await owner.setViewportSize({width:375,height:920});
+      await owner.getByRole("link",{name:"Ask about hosting"}).click();
+      await owner.waitForURL(url=>url.hash==="#eligibility");
+      const offer=owner.locator("#eligibility");
+      const draft=offer.getByRole("region",{name:"Draft for sales@overskill.com"});
+      const email=draft.getByRole("link",{name:"Open email draft"});
+      assert.match(await offer.innerText(),/zero credits.*Powered by Overskill/);
+      assert.equal(await offer.locator('a[href*="billing/white_label/"],input:not([type="radio"])').count(),0);
+      if (fixture) assert.equal(await offer.getByRole("link",{name:"Admin"}).getAttribute("href"),"/admin");
+      else assert.match(await offer.innerText(),/demo can’t check your subscription/);
+      const requests=[];
+      const watch=req=>requests.push(req.method());
+      owner.on("request",watch);
+      try {
+        await owner.evaluate(()=>{
+          Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copiedDraft=text;}}});
+        });
+        const first=await draft.getByText(/Which plan would our agency need/).innerText();
+        assert.match(first,/one client.*exact agency workspace number.*renewal and cancellation.*activate/);
+        assert.equal(await email.getAttribute("href"),"mailto:sales@overskill.com?subject=White%20label%20eligibility&body="+encodeURIComponent(first));
+        await button(draft,"Copy message").click();
+        await draft.getByText("Message copied. Nothing was sent.").waitFor();
+        assert.equal(await owner.evaluate(()=>window.copiedDraft),first);
+        await offer.getByRole("radio",{name:"I already subscribe to Overskill"}).check();
+        await offer.getByRole("radio",{name:"Two clients"}).check();
+        assert.equal(await draft.getByRole("status").innerText(),"");
+        const existing=await draft.getByText(/We already subscribe/).innerText();
+        assert.match(existing,/current plan qualify.*two clients.*exact agency workspace number/);
+        assert.equal(await email.getAttribute("href"),"mailto:sales@overskill.com?subject=White%20label%20for%20an%20existing%20subscription&body="+encodeURIComponent(existing));
+        await owner.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error();};});
+        await button(draft,"Copy message").click();
+        await draft.getByText("Select the message above and copy it manually.").waitFor();
+        assert.equal(await owner.evaluate(()=>window.copiedDraft),first);
+        assert.deepEqual(requests,[]);
+        await snapshot(owner,fixture?"first-agency-hosting-mobile":"first-agency-demo-mobile");
+      } finally {
+        owner.off("request",watch);
+        await owner.evaluate(()=>{delete navigator.clipboard;delete window.copiedDraft;});
+        await owner.setViewportSize(size);
+      }
+    }
+    const setupSection=owner.locator("#setup");
+    assert.equal(await setupSection.count(),1);
+    if (fixture) {
+      assert.match(await setupSection.innerText(),/Check your access/);
+      assert.match(await setupSection.innerText(),/New workspaces start at zero credits/);
+      assert.doesNotMatch(await setupSection.innerText(),/Alice|Bob|demo credits/);
+    } else {
+      assert.match(await setupSection.innerText(),/Share with Bob only/);
+      assert.match(await setupSection.innerText(),/1,000 demo credits/);
+      assert.doesNotMatch(await setupSection.innerText(),/Client invitations|starts? at zero|buy existing pack/i);
+      assert.equal(await setupSection.getByRole("link",{name:"Open the sample quiz"}).getAttribute("href"),"/?example=agency#agency");
+      await owner.getByRole("link",{name:"Setup guide",exact:true}).click();
+      await owner.waitForURL(url=>url.hash==="#setup");
+      await snapshot(owner,"demo-roles");
+    }
     await owner.getByRole("link",{name:"Explore the console"}).click();
     if(fixture) {
       await owner.getByText("Sign in securely").click();
       await owner.getByText("Choose an eligible operator plan").waitFor();
-      assert.equal(await owner.getByText("Review Ultra").getAttribute("href"),"https://www.overskill.com/account/billing");
-      state.status="approval_required"; await owner.reload();
+      if(hosted) await assertSession(owner,origin);
+      assert.equal(await owner.getByText("Review billing").getAttribute("href"),"https://www.overskill.com/account/billing");
+      if(!campaign && !operationReceipts) await verifyOperatorOffer(owner,state);
+      else {
+        state.status="approval_required"; await button(owner,"Check activation").click();
+      }
       await owner.getByText(/Activation is pending/).waitFor();
-      state.status="active"; await owner.reload();
+      await owner.getByText(/No additional purchase is needed/).waitFor();
+      assert.equal(await owner.getByRole("link",{name:/Review billing|Review Ultra/}).count(),0);
+      state.status="active"; await button(owner,"Check activation").click();
+      await owner.getByText(/Check creator checkout separately/).waitFor();
+      assert.equal(await owner.getByRole("link",{name:"Open email draft"}).count(),0);
     } else await button(owner,"Explore as Alice").click();
     await owner.getByText("Start with a template").click();
     await button(owner,"Creative studio").click();
@@ -169,8 +4107,52 @@ async function run(t,fixture) {
     assert.ok(!(await owner.locator("body").innerText()).includes("parent-fixture"));
     await owner.getByLabel("Support email").fill("team@example.invalid");
     await button(owner,"lagoon").click();
-    await button(owner,"Save changes").click();
+    if(hosted) {
+      const hex=owner.getByLabel("Brand hex color",{exact:true});
+      await hex.fill("#xyz");
+      assert.equal(await hex.getAttribute("aria-invalid"),"true");
+      assert.ok(await button(owner,"Save changes").isDisabled());
+      await hex.fill(agencyHex);
+      assert.equal(await owner.getByLabel("Choose brand color",{exact:true}).inputValue(),agencyHex);
+      await selectAgencyLogo(owner);
+      assert.equal(await owner.locator("#client-sign-in").count(),0);
+    }
+    const [settingsRequest]=await Promise.all([
+      hosted && owner.waitForRequest(req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/operator"),
+      button(owner,"Save changes").click(),
+    ]);
     await owner.getByText(/Saved. Changes/).waitFor();
+    let logo;
+    if(hosted) {
+      const saved=settingsRequest.postDataJSON();
+      assert.equal(Buffer.from(saved.logoPixels,"base64").length,128*128*4);
+      assert.ok(!/data:image|juniper-original\.png|iVBORw0KGgo|"logo"/.test(JSON.stringify(saved)));
+      const report=await browserRead(owner,"/api/operator");
+      assert.equal(report.settings.customColor.toLowerCase(),agencyHex);
+      logo=report.settings.logo;
+      assert.match(logo,/^data:image\/png;base64,iVBORw0KGgo/);
+      assert.doesNotMatch(JSON.stringify(report),/logoPixels|juniper-original\.png/);
+      const jpeg=await owner.evaluate(()=>{
+        const c=document.createElement("canvas");
+        c.width=c.height=48;
+        const ctx=c.getContext("2d");
+        ctx.fillStyle="#fa7a31"; ctx.fillRect(0,0,48,48);
+        return c.toDataURL("image/jpeg").split(",")[1];
+      });
+      const preview=owner.getByAltText("Agency logo preview",{exact:true});
+      assert.ok(await preview.getAttribute("src")===logo);
+      await verifySavedSignIn(owner,origin,open,logo,Boolean(report.invitations));
+      await owner.getByLabel("Agency logo",{exact:true}).setInputFiles({name:"replacement.jpg",mimeType:"image/jpeg",buffer:Buffer.from(jpeg,"base64")});
+      await owner.waitForFunction(original=>{
+        const src=document.querySelector('img[alt="Agency logo preview"]')?.src;
+        return src && src!==original;
+      },logo);
+      assert.equal(await owner.locator("#client-sign-in").count(),0);
+      await button(owner,"Discard").click();
+      await owner.locator("#client-sign-in").waitFor();
+      assert.ok(await preview.getAttribute("src")===logo);
+      assert.ok((await browserRead(owner,"/api/operator")).settings.logo===logo);
+    }
     await owner.evaluate(()=>window.scrollTo(0,0));
     await snapshot(owner,"admin");
     if(!fixture) {
@@ -182,54 +4164,541 @@ async function run(t,fixture) {
       const workspaceResponse=await page.goto(origin+"/workspace");
       assert.doesNotMatch(await workspaceResponse.text(),/Wide margins|child-fixture|parent-fixture/);
       await page.getByText("What will you grow today?").waitFor();
+      await page.getByRole("heading",{name:"Choose a demo role"}).waitFor();
+      await page.getByText("Demo credits are simulated. No purchase is needed.").waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /Choose an existing Overskill pack|secure sign-in provider|Start with your account/);
       await snapshot(page,"mobile");
       await page.evaluate(()=>document.documentElement.classList.remove("dark"));
       await snapshot(page,"mobile-light");
       await page.getByText("Continue as Bob").click();
-      await button(page,"Create demo workspace").waitFor();
+      await checkSetupNotice(page, true);
       assert.equal((await page.request.get(origin+"/api/operator")).status(),403);
       await owner.reload(); await button(owner,"Creators").click();
       await button(owner,"Pause").click(); await button(owner,"Resume").waitFor();
-      await button(page,"Create demo workspace").click();
-      await page.getByText(/New actions are paused/).waitFor();
+      // The button may already be disabled after a focus refresh. A native
+      // click is ignored in that case, or exercises the stale setup request.
+      await button(page,"Create demo workspace").evaluate(control=>control.click());
+      await page.getByText(/New actions are paused/).first().waitFor();
+      assert.equal((await browserRead(page,"/api/workspace")).provisioned,false);
       await button(owner,"Resume").click(); await button(owner,"Pause").waitFor();
       await snapshot(owner,"creators");
+      await page.reload();
       await button(page,"Create demo workspace").click();
+      await page.getByRole("navigation",{name:"Workspace"}).waitFor();
+      assert.equal(await page.locator("#workspace-balance").count(),1);
       await page.setViewportSize({width:1360,height:920});
     } else {
-      await owner.getByText("Open builder").click();
+      if(privateDraft) {
+        await button(owner,"Go to Creators").click();
+        await owner.waitForFunction(()=>document.activeElement?.id==="creator-heading");
+        const rows=owner.getByTestId("invitation-row");
+        assert.equal(await rows.locator("details").count(),0);
+        let workspaceLink;
+        const size=owner.viewportSize();
+        for(const label of ["Northwind","Cedar"]) {
+          const row=rows.filter({hasText:label});
+          await button(owner,"Invite "+label).click();
+          await button(owner,"Remove access for "+label).waitFor();
+          await row.getByText("Preview invitation",{exact:true}).press("Enter");
+          const field=row.getByLabel("Message to client");
+          await field.waitFor();
+          const message=await field.inputValue();
+          assert.ok(await field.evaluate(el=>el.readOnly));
+          assert.ok(message.includes("Juniper Studio") && message.includes("team@example.invalid"));
+          assert.match(message,/Continue securely.*Create workspace/);
+          assert.match(message,/0 credits/);
+          assert.doesNotMatch(message,/Northwind|Cedar|Wide margins|parent-fixture|child-fixture/);
+          assert.deepEqual(message.match(/https?:\/\/\S+/g),[origin+"/workspace"]);
+          const manual=label==="Cedar";
+          await owner.evaluate(fail=>{
+            Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+              if(fail)throw new Error("Clipboard unavailable");
+              window.copiedInvitation=text;
+            }}});
+          },manual);
+          try {
+            await owner.setViewportSize({width:manual?320:390,height:844});
+            assert.ok(await field.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1),
+              "The invitation preview should show credit terms and support without its own scrollbar");
+            await button(row,"Copy message").click();
+            if(manual){
+              await row.getByText(/Copy the selected message manually/).waitFor();
+              assert.ok(await field.evaluate(el=>document.activeElement===el && el.selectionStart===0 && el.selectionEnd===el.value.length));
+            }else{
+              await row.getByText(/Message copied/).waitFor();
+              const copied=await owner.evaluate(()=>window.copiedInvitation);
+              assert.equal(copied,message);
+              workspaceLink=copied.split("\n\n")[1];
+            }
+            assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+          } finally {
+            await owner.evaluate(()=>{delete navigator.clipboard; delete window.copiedInvitation;});
+            await owner.setViewportSize(size);
+          }
+          await row.getByText("Preview invitation",{exact:true}).click();
+        }
+        state.subject="creator";
+        page=await open(1360);
+        await page.goto(workspaceLink);
+        await page.getByRole("link",{name:"Continue securely"}).click();
+      } else if(campaign) {
+        if(!hosted) await shareFirstTemplate();
+        if(hosted) {
+          await owner.goto(origin+"/workspace");
+          await owner.getByRole("heading",{name:"Manage Juniper Studio"}).waitFor();
+          assert.equal(await owner.getByRole("link",{name:"Open admin"}).getAttribute("href"),"/admin");
+          assert.equal(await button(owner,"Create workspace").count(),0);
+          const admin=await browserRead(owner,"/api/workspace");
+          assert.equal(admin.operator,true);
+          const status=await owner.evaluate(async id=>(await fetch("/api/workspace/provision",{
+            method:"POST",headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},body:"{}",
+          })).status,admin.user.id);
+          assert.equal(status,403);
+
+          // The provider verifies the outsider's email and signature. Neither
+          // substitutes for a pilot invitation.
+          state.subject="outsider";
+          const outsider=await open(1024);
+          await outsider.goto(origin+"/");
+          assert.equal(outsider.url(),origin+"/workspace");
+          const [denied]=await Promise.all([
+            outsider.waitForResponse(response=>new URL(response.url()).pathname==="/api/customer/callback"),
+            outsider.getByText("Continue securely").click(),
+          ]);
+          assert.equal(denied.status(),303);
+          await outsider.getByText(/This account isn’t on the guest list/).waitFor();
+          assert.equal(outsider.url(),origin+"/workspace");
+          assert.equal(await outsider.getByRole("link",{name:"Continue securely"}).count(),1);
+          assert.equal((await browserRead(outsider,"/api/customer/me")).authenticated,false);
+          assert.ok(!(await outsider.context().cookies(origin)).some(cookie=>cookie.name.endsWith("open_overskill_customer")));
+          // A denied buyer can retry with an invited identity. Keep the hold
+          // without exposing the original ID to that identity or the issuer.
+          await outsider.goto(origin+"/workspace?purchase_id="+state.purchaseId);
+          await outsider.getByRole("link",{name:"Continue securely"}).click();
+          await outsider.getByText(/This account isn’t on the guest list/).waitFor();
+          assert.equal(outsider.url(),origin+"/workspace?purchase_id=");
+          assert.equal(await outsider.getByRole("link",{name:"Continue securely"}).getAttribute("href"),"/api/customer/login?purchase_id=");
+          state.subject="creator";
+          await outsider.getByRole("link",{name:"Continue securely"}).click();
+          await outsider.locator("#purchase-return-warning").waitFor();
+          assert.equal(await button(outsider,"Create workspace").count(),0);
+          assert.equal(await whopLinks(outsider).count(),0);
+          assert.ok(!(await outsider.locator("body").innerText()).includes(state.purchaseId));
+          await outsider.context().close();
+          assert.equal(state.created,0);
+
+          const retry=await open(375);
+          await retry.setViewportSize({width:375,height:667});
+          await retry.goto(origin+"/workspace?purchase_id="+state.purchaseId);
+          const proceed=retry.getByRole("link",{name:"Continue securely"});
+          await retry.getByRole("heading",{name:"Use your invited account"}).waitFor();
+          await retry.getByText(/Returning from checkout/).waitFor();
+          const recover=async (heading,shot) => {
+            const notice=retry.getByRole("alert");
+            await notice.getByRole("heading",{name:heading}).waitFor();
+            assert.equal(retry.url(),origin+"/workspace?purchase_id=");
+            assert.equal(await proceed.getAttribute("href"),"/api/customer/login?purchase_id=");
+            assert.equal(await retry.getByRole("link",{name:"Contact Juniper Studio"}).getAttribute("href"),"mailto:team@example.invalid");
+            assert.equal((await browserRead(retry,"/api/customer/me")).authenticated,false);
+            assert.equal(await whopLinks(retry).count(),0);
+            assert.equal(await button(retry,"Create workspace").count(),0);
+            const text=await retry.locator("body").innerText();
+            assert.ok(!text.includes(state.purchaseId) && !text.includes("provider-private-text"));
+            assert.ok(await retry.evaluate(id=>sessionStorage.getItem("open-overskill:returning-buyer")==="1" &&
+              !JSON.stringify(sessionStorage).includes(id),state.purchaseId));
+            assert.ok(await proceed.evaluate(link=>link.getBoundingClientRect().bottom<=innerHeight));
+            await snapshot(retry,shot);
+          };
+          state.unverified=true;
+          await proceed.click();
+          await recover("Verify your email","agency-verify-email");
+          state.unverified=false;
+          state.cancelLogin=true;
+          await proceed.click();
+          await recover("Sign-in didn’t finish","agency-signin-cancelled");
+          state.cancelLogin=false;
+          // A link expired outside the provider flow. The tab can keep a
+          // hold, but there is no trusted attempt or receipt left to recover.
+          await retry.goto(origin+"/api/customer/callback?state=old&code=old");
+          await recover("Start a fresh sign-in","agency-signin-expired");
+          await proceed.click();
+          await retry.locator("#purchase-return-warning").waitFor();
+          assert.equal(await whopLinks(retry).count(),0);
+          assert.equal(await button(retry,"Create workspace").count(),0);
+          assert.equal(state.created,0);
+          await retry.context().close();
+
+          const signup=await open(1360);
+          await signup.goto(origin+"/workspace");
+          await signup.getByText(/Your agency controls when you can buy credits/).waitFor();
+          await signup.getByText(/New workspaces start with 0 credits.*won’t charge you/).waitFor();
+          assert.doesNotMatch(await signup.locator("body").innerText(), /Choose an existing Overskill pack/);
+          state.unverified=true;
+          await signup.getByRole("link",{name:"Continue securely"}).click();
+          await signup.getByRole("heading",{name:"Verify your email"}).waitFor();
+          assert.equal(signup.url(),origin+"/workspace");
+          assert.equal(await signup.getByText(/Returning from checkout/).count(),0);
+          await snapshot(signup,"agency-first-signin");
+          state.unverified=false;
+          await signup.getByRole("link",{name:"Continue securely"}).click();
+          await checkSetupNotice(signup,false);
+          assert.equal(await signup.locator("#purchase-return-warning").count(),0);
+          assert.equal(state.created,0);
+          await snapshot(signup,"agency-verified-before-setup");
+          await signup.context().close();
+        }
+        state.subject="creator";
+        page=await open(1360);
+        await page.goto(origin+(hosted?"/":"/workspace"));
+        if(hosted) {
+          await page.getByText("What will you grow today?").waitFor();
+          await assertAgencyLogo(page,logo);
+          await assertAgencyColor(page,true);
+          await page.locator("header").getByText("POWERED BY OVERSKILL").waitFor();
+          await snapshot(page,"agency-logo-signin");
+          await button(page,"Toggle theme").click();
+          await page.waitForFunction(()=>!document.documentElement.classList.contains("dark"));
+          await assertAgencyColor(page,true);
+          await page.setViewportSize({width:375,height:812});
+          await assertAgencyLogo(page,logo);
+          await page.locator("header").getByText("POWERED BY OVERSKILL").waitFor();
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          await snapshot(page,"agency-logo-light");
+          await button(page,"Toggle theme").click();
+          await page.waitForFunction(()=>document.documentElement.classList.contains("dark"));
+          await page.setViewportSize({width:1360,height:920});
+        }
+        await page.getByText("Continue securely").click();
+      } else await owner.getByRole("link",{name:"Open builder",exact:true}).click();
+      await checkSetupNotice(page, false);
+      if (privateDraft && !agencyPilot) {
+        // Remove and re-invite the client between the partner capability read
+        // and the first write. A new invitation must not revive an old session.
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        const timeout = setTimeout(()=>entered.reject(Error("Expected capability check")), 10000);
+        state.beforeSetup = () => { entered.resolve(); return release.promise; };
+        const reply = page.waitForResponse(r=>r.url()===origin+"/api/workspace/provision" && r.request().method()==="POST");
+        try {
+          await button(page,"Create workspace").click();
+          await entered.promise;
+          owner.once("dialog", dialog=>dialog.accept());
+          await button(owner,"Remove access for Northwind").click();
+          await button(owner,"Reinvite Northwind").click();
+          await button(owner,"Remove access for Northwind").waitFor();
+        } finally {
+          clearTimeout(timeout);
+          delete state.beforeSetup;
+          release.resolve();
+        }
+        assert.equal((await reply).status(),401);
+        const login = page.getByRole("link",{name:"Continue securely"});
+        await login.waitFor();
+        assert.equal(state.created,0);
+        assert.equal(state.calls.filter(p=>p==="partner/teams").length,0);
+        await snapshot(page,"revoked-during-signup");
+        await login.click();
+        await checkSetupNotice(page, false);
+        assert.equal((await browserRead(page,"/api/workspace")).setupStatus,"new");
+        assert.equal(state.calls.filter(p=>p==="partner/teams").length,0);
+      }
       await button(page,"Create workspace").click();
       await button(page,"Buy existing pack").waitFor();
+      assert.equal(await button(page,"Credits & account").getAttribute("aria-current"),"page");
+      assert.equal(await page.locator("#workspace-balance").count(),1);
+      if(campaign) {
+        if(hosted) {
+          await assertSession(page,origin);
+          await assertAgencyLogo(page,logo);
+          const initial=await browserRead(page,"/api/workspace/credits");
+          assert.equal(initial.creditAccount.teamId,78);
+          assert.equal(initial.balance.credits,0);
+          // The agency sends the first template after the client's zero-credit
+          // account is already open. No navigation, checkout or build needed.
+          assert.equal((await browserRead(page,"/api/workspace")).templates.length,0);
+          const refresh=button(page,"Refresh templates");
+          assert.equal(await refresh.count(),1,"Find templates before buying a pack");
+          await refresh.click();
+          await page.getByText(/No templates are shared/).waitFor();
+          await owner.goto(origin+"/admin");
+          await shareFirstTemplate();
+          const before=state.calls.length;
+          await refresh.click();
+          await button(page,"Try a template before buying").waitFor();
+          assert.equal(state.builds,0);
+          assert.equal(state.created,1,"Only the original workspace exists");
+          assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,0);
+          assert.ok(state.calls.slice(before).every(p=>p==="partner/white_label"));
+          await snapshot(page,"agency-template-arrived");
+        }
+        const client=await browserRead(page,"/api/workspace");
+        assert.equal(client.operator,false);
+        assert.equal(client.templates.length,1);
+        await browserRead(page,"/api/operator",403);
+        if (hosted) {
+          await page.getByText(/Anyone with a hosted preview link/).waitFor();
+          await button(page,"Try a template before buying").click();
+          await page.waitForFunction(()=>document.activeElement?.id==="campaign-library-heading");
+          const template=client.templates[0];
+          await button(page,"Use "+template.title).click();
+          const draft=page.getByRole("dialog");
+          await draft.getByLabel("Business name").fill("Demo only");
+          // The client knows one answer's link before their main calendar is ready.
+          await draft.getByText(/You can save without this link/).waitFor();
+          await button(draft,"Links by answer").click();
+          const answer=template.choices[0].label;
+          await draft.getByLabel("Custom link for "+answer).check();
+          await draft.getByLabel("URL for "+answer).fill("https://funnel.example.com/test");
+          await draft.getByText("https://funnel.example.com/test",{exact:true}).waitFor();
+          await draft.getByText(/Anyone with the preview link/).waitFor();
+          assert.ok(await button(draft,"Build from template").isDisabled());
+          await button(draft,"Refresh credits").click();
+          await draft.getByText(/Saving won’t start a build or a purchase/).waitFor();
+          assert.equal(await draft.getByLabel("URL for "+answer).inputValue(),"https://funnel.example.com/test");
+          assert.ok(await button(draft,"Build from template").isDisabled());
+          assert.equal(state.builds,0);
+          await snapshot(page,"agency-before-funding");
+          await button(draft,"Save & review credits").click();
+          const missingLink=page.getByText(/Resume your quiz to add a booking or funnel link/);
+          await missingLink.waitFor();
+          await page.reload();
+          await missingLink.waitFor();
+          const freeHeadline=page.getByRole("heading",{name:"Finish your quiz for free."});
+          await freeHeadline.waitFor();
+          await snapshot(page,"agency-saved-before-calendar");
+          await button(page,"Resume quiz").click();
+          assert.equal(await draft.getByLabel("Booking or funnel URL").inputValue(),"");
+          assert.equal(await draft.getByLabel("URL for "+answer).inputValue(),"https://funnel.example.com/test");
+          await draft.getByLabel("Booking or funnel URL").fill("https://book.example.com/default");
+          await button(draft,"Save & review credits").click();
+          await missingLink.waitFor({state:"detached"});
+          await freeHeadline.waitFor({state:"detached"});
+          await button(page,"Resume quiz").waitFor();
+          await snapshot(page,"agency-saved-quiz");
+          assert.equal(state.builds,0);
+          assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,0);
+          await button(page,"Buy existing pack").waitFor();
+        }
+      }
       await snapshot(page,"credits");
+      const quotePosts=creatorUsage ? await verifyChangedQuote(page,state) : null;
+      // Another tab has the same quote and last declined request. Let it
+      // submit only after the first tab has confirmed its pack.
+      const staleTab=creatorUsage ? await page.context().newPage() : null;
+      if(staleTab) {
+        staleTab.setDefaultTimeout(10000);
+        await staleTab.goto(origin+"/workspace");
+        await button(staleTab,"Buy existing pack").waitFor();
+      }
       await button(page,"Buy existing pack").click();
+      if(agencyPilot) {
+        // Each approval starts from the original quote. A publication's
+        // reviewed revision must never carry over to an edit approval.
+        const offer=JSON.parse(env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER);
+        const restart=async(receiptId,stage)=>{
+          await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
+          await stop();
+          env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER=JSON.stringify({...offer,receiptId,...stage});
+          await start();
+          await page.goto(origin+"/workspace");
+          // The balance sidebar is hidden on phones. The pilot notice confirms
+          // the current approval was loaded at either viewport size.
+          if(stage) await page.locator("#supervised-pilot").waitFor();
+        };
+        await verifyPilotPayment(page,state,restart);
+        if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot});
+        else {
+          await verifyPrivateDraft(page,state,origin,open);
+          await verifyPilotContinuation(page,state,origin,restart);
+        }
+        assert.deepEqual(state.errors,[]);
+        return;
+      }
       await page.getByText("Continue on Whop").waitFor();
+      if(quotePosts) {
+        assert.deepEqual(quotePosts.map(p=>p.priceCents),[1250,1125,1000]);
+        assert.ok(quotePosts[2].previousPurchaseId);
+        assert.equal(await page.getByText(/This pack changed/).count(),0);
+      }
       assert.equal(await page.getByText("Continue on Whop").getAttribute("href"),"https://whop.com/checkout/fixture");
       assert.equal(state.builds,0);
+      if(creatorUsage) {
+        state.paid=true;
+        await button(page,"Refresh purchase").click();
+        await page.locator("#workspace-balance").filter({hasText:/750/}).waitFor();
+        // Settlement can finish after the receipt first appears. Check the
+        // original tab with funds visible, before any explicit navigation.
+        await page.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+        await page.getByText(state.purchaseId,{exact:true}).waitFor();
+        assert.equal(await whopLinks(page).count(),0);
+        await button(staleTab,"Buy existing pack").click();
+        await staleTab.getByRole("alert").filter({hasText:"purchase history changed"}).waitFor();
+        assert.equal(await whopLinks(staleTab).count(),0);
+        await button(staleTab,"Refresh purchase").click();
+        await button(staleTab,"Build your first app").waitFor();
+        await staleTab.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+        await staleTab.getByText(state.purchaseId,{exact:true}).waitFor();
+        assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,2);
+        await staleTab.close();
+        await verifyCreatorMeter(page,state);
+        assert.deepEqual(state.errors,[]);
+        return;
+      }
+      if(operationReceipts) {
+        state.paid=true;
+        await button(page,"Refresh purchase").click();
+        await continueFromReceipt(page,state);
+        if(privateDraft) await verifyPrivateDraft(page,state,origin,open);
+        else await verifyOperationReceipts(page,state,origin,open);
+        assert.deepEqual(state.errors,[]);
+        return;
+      }
+      if(!campaign) await verifyPendingReceipt(page,state);
+      else if(!hosted) await verifyCheckoutReturn(page,state,origin,open);
+      else {
+        // Reuse the same receipt and the same signed-in client on resume.
+        await owner.goto(origin+"/admin");
+        await button(owner,"Creators").click();
+        const member=owner.getByTestId("creator-row").filter({hasText:"Blair"});
+        await button(member,"Pause").click();
+        await button(member,"Resume").waitFor();
+        const refresh=button(page.locator("#workspace-limits"),"Refresh limits");
+        await refresh.click();
+        await page.getByRole("heading",{name:"Checkout on hold"}).waitFor();
+        assert.equal(await whopLinks(page).count(),0);
+        assert.equal(await page.getByText(/Continue to Whop to pay/).count(),0);
+        await page.reload();
+        await page.getByRole("heading",{name:"New actions are paused"}).waitFor();
+        await page.getByRole("heading",{name:"Checkout on hold"}).waitFor();
+        assert.equal(await button(page,"Resume quiz").count(),0);
+        assert.equal((await browserRead(page,"/api/workspace")).quizDraft,undefined);
+        assert.equal(await whopLinks(page).count(),0);
+        const held=await browserRead(page,"/api/workspace/purchases");
+        assert.equal(held.purchase.checkoutUrl,null);
+        assert.equal(held.purchase.receiptId,state.purchaseId);
+        await snapshot(page,"agency-paused-checkout");
+        await button(member,"Resume").click();
+        await button(member,"Pause").waitFor();
+        await refresh.click();
+        await whopLinks(page).waitFor();
+        assert.equal(await whopLinks(page).getAttribute("href"),"https://whop.com/checkout/fixture");
+        assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+        await verifyBuilderCheckoutHold(page,owner,state,open);
+      }
       state.paid=true;
       await button(page,"Refresh purchase").click();
+      if (!campaign || !hosted) await continueFromReceipt(page,state);
     }
-    await page.getByLabel("Describe your new app").fill("Garden planner");
-    await button(page,"Build app").click();
+    const recovery=fixture && !campaign && !hosted ? await interruptBuildReplies(page,origin) : null;
+    if(campaign) {
+      if (hosted) {
+        await button(page,"Resume quiz").click();
+        const editor=page.getByRole("dialog");
+        assert.equal(await editor.getByLabel("Business name").inputValue(),"Demo only");
+        assert.equal(await editor.getByLabel("Booking or funnel URL").inputValue(),"https://book.example.com/default");
+        assert.equal(await editor.getByLabel(/^URL for /).inputValue(),"https://funnel.example.com/test");
+        assert.equal(state.builds,0);
+        await snapshot(page,"agency-resumed-quiz");
+        await editor.getByLabel(/^Custom link for /).first().uncheck();
+      } else await button(page,"Use Project fit quiz").click();
+      await page.getByLabel("Business name").fill("Garden planner");
+      await page.getByLabel("Question",{exact:true}).fill("Grow the garden business this season?");
+      await page.getByLabel("Booking or funnel URL").fill("https://calendar.example.com/juniper");
+      if (hosted) {
+        const check=origin+"/api/workspace?view=session";
+        const endpoint=async route=>route.abort("connectionfailed");
+        await page.route(check,endpoint,{times:1});
+        const failed=page.waitForEvent("requestfailed",req=>req.url()===check);
+        await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
+        await failed;
+        assert.equal(await page.getByLabel("Question",{exact:true}).inputValue(),"Grow the garden business this season?");
+        assert.equal(await page.getByLabel("Booking or funnel URL").inputValue(),"https://calendar.example.com/juniper");
+        assert.equal(state.builds,0);
+      }
+      await checkGenerationNotice(button(page,"Build from template"), false);
+      await button(page,"Build from template").click();
+    } else {
+      await page.getByLabel("Describe your new app").fill("Garden planner");
+      await checkGenerationNotice(button(page,"Build app"), !fixture);
+      assert.equal(await page.getByText(/without buying another pack/).count(),0);
+      await button(page,"Build app").click();
+    }
     const publish=button(page,fixture?"Publish":"Publish demo");
     await page.locator("iframe").first().waitFor();
     if(fixture) await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+    if(recovery) await recovery.created();
+    if(hosted) {
+      await verifyCampaignConversation(page,false);
+      assert.equal((await browserRead(page,"/api/workspace")).quizDraft,undefined);
+      assert.equal(state.builds,1);
+    }
     await page.locator("#edit-prompt").fill("Add a calendar");
+    await checkGenerationNotice(button(page,"Send app changes"), !fixture);
+    if(hosted) await verifyBuilderEditHold(page,state);
     await button(page,"Send app changes").click();
+    if(recovery) await recovery.edited(state,open);
     await page.getByText("Add a calendar",{exact:true}).first().waitFor();
     await publish.click();
     await page.getByText(fixture?"Your app is published.":/Demo publishing complete/).waitFor();
+    if(recovery) await recovery.published();
+    if(hosted) await verifyCampaignConversation(page,true);
+    assert.equal(await button(page,"Copy public link").count(),fixture?1:0,"The owner-only demo cannot be shared");
     await snapshot(page,fixture?"tracked":"demo");
     if(fixture) {
       assert.equal(state.builds,2); assert.equal(state.publishes,1);
       assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
-      assert.equal(await page.getByText("Open app",{exact:true}).first().getAttribute("href"),"https://published.example.invalid/");
+      await checkOpenAction(page);
+      if(campaign) {
+        const admin=await browserRead(owner,"/api/workspace");
+        assert.equal(admin.operator,true);
+        assert.deepEqual(admin.apps,[]);
+        assert.equal(admin.provisioned,false);
+      }
     }
     await button(page,"Sign out").click();
     await page.getByText(fixture?"Continue securely":"Continue as Bob").click();
     await page.getByRole("button",{name:/Garden planner/}).waitFor();
     if(fixture) {
+      // Keep the paid agency active and its client on the account screen.
+      // No reload, focus event or plan change should be needed at expiry.
+      const paidClient=campaign && !hosted
+        ? await paidAgencyWorkspace(page,state,await browserRead(page,"/api/workspace")) : null;
+      if(hosted) {
+        state.status="contact_sales";
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await page.getByRole("heading",{name:"This builder is read-only"}).waitFor();
+      }
       await delay(Math.max(0,state.expires-Date.now()+150));
-      await page.reload();
+      if(hosted) {
+        // Both the operator plan and the client key expired in the same
+        // signed-in tab. Refreshing access must never renew the key by itself.
+        await button(page,"Refresh access").click();
+        await page.getByRole("heading",{name:"Renew workspace access"}).waitFor();
+        await page.getByText(/renew your workspace to see your apps/).waitFor();
+        assert.equal(await page.getByText("Verify your account",{exact:true}).count(),0);
+        assert.equal(await page.locator("#workspace-balance").count(),0);
+        assert.equal(await whopLinks(page).count(),0);
+        assert.ok(!state.renewed);
+        await snapshot(page,"agency-expired-during-pause");
+        state.status="active";
+        await button(page,"Refresh access").click();
+      } else if(paidClient) {
+        const expired=page.getByRole("heading",{name:"Renew workspace access"});
+        await expired.waitFor();
+        assert.equal(await page.locator("#workspace-balance").count(),0);
+        assert.equal(await receiptCard(page).count(),0);
+        assert.equal(await button(page,"Buy existing pack").count(),0);
+        assert.equal(await whopLinks(page).count(),0);
+        assert.equal(await button(page,"Confirm renewal").count(),0);
+        assert.ok(!state.renewed);
+        const [refresh]=await Promise.all([
+          page.waitForResponse(r=>new URL(r.url()).pathname==="/api/workspace" && r.request().method()==="GET"),
+          page.evaluate(()=>window.dispatchEvent(new Event("focus"))),
+        ]);
+        assert.equal((await refresh.json()).builderAccess,"active");
+        await expired.waitFor();
+        assert.ok(!state.renewed);
+        await snapshot(page,"agency-expired-while-active");
+      } else await page.reload();
       await page.getByText("Verify your account",{exact:true}).waitFor();
       await snapshot(page,"expired");
       state.stale=true;
@@ -245,7 +4714,74 @@ async function run(t,fixture) {
       await page.getByRole("button",{name:/Garden planner/}).waitFor();
       assert.equal(state.renewed,true); assert.equal(state.created,1);
       assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
-      assert.doesNotMatch(await (await page.request.get(origin+"/api/workspace")).text(),/renewed-fixture|parent-fixture|child-fixture/);
+      const before=await browserRead(page,"/api/workspace");
+      assert.doesNotMatch(JSON.stringify(before),/renewed-fixture|parent-fixture|child-fixture/);
+      if(paidClient) {
+        assert.equal(state.calls.filter(p=>p==="partner/creators/21/renew_api_key").length,1);
+        assert.deepEqual(await paidAgencyWorkspace(page,state,before),paidClient);
+        assert.equal(state.builds,2);
+        assert.equal(state.publishes,1);
+        await snapshot(page,"agency-renewed-account");
+      }
+      if(!campaign) await verifyReversal(page,state);
+      if(hosted) {
+        await verifyCampaignDomain(page,state,"connect");
+        // Restart the launcher on the same disk without another init. Check
+        // both sessions, the saved app, its template and publish receipt.
+        await stop();
+        await start();
+        await page.goto(origin+"/");
+        await page.getByRole("button",{name:/Garden planner/}).waitFor();
+        const after=await browserRead(page,"/api/workspace");
+        await assertAgencyLogo(page,logo);
+        await assertAgencyColor(page);
+        assert.equal(after.user.id,before.user.id);
+        assert.equal(after.provisioned,true);
+        assert.equal(after.apps.length,1);
+        assert.equal(after.apps[0].id,before.apps[0].id);
+        assert.equal(after.apps[0].publishedUrl,"https://published.example.invalid/");
+        assert.equal(after.apps[0].deployState,"published");
+        assert.deepEqual(after.apps[0].campaign,before.apps[0].campaign);
+        assert.equal(after.templates.length,1);
+        assert.deepEqual(after.templates,before.templates);
+        const admin=await browserRead(owner,"/api/workspace");
+        assert.equal(admin.operator,true);
+        assert.deepEqual(admin.apps,[]);
+        assert.equal(state.created,1);
+        await verifyCampaignDomain(page,state,"restart");
+        state.subject="second";
+        const domainCallCount=state.domainCalls.length;
+        await verifySecondCreator(await open(1360),page,owner,origin,after,state);
+        assert.equal(state.domainCalls.length,domainCallCount);
+        await stop();
+        await restoreFixture(dir,env);
+        await start();
+        state.subject="creator";
+        await page.goto(origin+"/");
+        await page.getByText("Continue securely").click();
+        await page.getByRole("button",{name:/Garden planner/}).waitFor();
+        const recovered=await browserRead(page,"/api/workspace");
+        await assertAgencyLogo(page,logo);
+        await assertAgencyColor(page);
+        assert.equal(recovered.user.id,after.user.id);
+        assert.deepEqual(recovered.templates,after.templates);
+        assert.equal(recovered.apps[0].publishedUrl,after.apps[0].publishedUrl);
+        await verifyCampaignDomain(page,state,"remove");
+        const cleared=await browserRead(page,"/api/workspace/apps/"+recovered.apps[0].id+"/domains");
+        assert.deepEqual(cleared.domains,[]);
+        assert.equal(cleared.selected,null);
+        assert.equal(state.domainCalls.at(-1),"GET /");
+        assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,998);
+        assert.equal((await browserRead(owner,"/api/customer/me")).authenticated,false);
+        assert.equal(state.created,2);
+        assert.equal(state.calls.filter(p=>p==="partner/teams").length,2);
+        assert.equal(state.calls.filter(p=>p==="generation_queue").length,2);
+        assert.equal(state.builds,2);
+        assert.equal(state.publishes,1);
+        assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+        await verifyHistory(page,state,origin);
+        await verifySessionRetirement(page,state,origin);
+      }
     }
     if(!fixture) {
       await owner.goto(origin+"/workspace");
@@ -253,11 +4789,53 @@ async function run(t,fixture) {
       assert.equal(await owner.getByText("Garden planner").count(),0);
     }
     await page.goto(origin+"/help"); await page.getByText("team@example.invalid").waitFor();
+    const leadsHelp=page.locator("details").filter({hasText:"Where do I find leads and bookings?"});
+    await leadsHelp.locator("summary").click();
+    assert.match(await leadsHelp.innerText(), /client’s calendar or form submissions.*no lead inbox.*published quiz while signed out.*every answer.*client’s permission.*correct account.*stop sharing/);
+    assert.equal(await leadsHelp.locator("a,form").count(),0);
+    assert.ok(await page.getByText("team@example.invalid").isVisible());
+    await leadsHelp.locator("summary").click();
+    const costHelp=page.locator("details").filter({hasText:"Can a build cost more than my balance?"});
+    await costHelp.locator("summary").click();
+    assert.match(await costHelp.innerText(), /negative balance.*cannot cap spending.*automatic billing.*simulated credits only/);
+    await costHelp.locator("summary").click();
+    if(hosted) {
+      await assertAgencyLogo(page,logo);
+      await assertAgencyColor(page);
+      await snapshot(page,"agency-logo-help");
+      state.subject="owner";
+      await owner.goto(origin+"/admin");
+      await owner.getByText("Sign in securely").click();
+      await button(owner,"Remove logo").click();
+      await button(owner,"Save changes").click();
+      await owner.getByText(/Saved. Changes/).waitFor();
+      assert.ok(!(await browserRead(owner,"/api/operator")).settings.logo);
+      await page.goto(origin+"/workspace");
+      await page.getByRole("link",{name:"Juniper Studio home"}).getByText("JS",{exact:true}).waitFor();
+      assert.equal(await page.locator("img[data-agency-logo]").count(),0);
+      await assertAgencyColor(page);
+      assert.ok(!await page.locator('link[rel~="icon"]').evaluateAll((links,src)=>links.some(link=>link.getAttribute("href")===src),logo));
+    }
     assert.deepEqual(state.errors,[]);
   } catch(e) {
-    t.diagnostic(JSON.stringify({errors:state.errors,calls:state.calls.slice(-8),screen:(await page.locator("body").innerText()).slice(0,1150)}));
+    t.diagnostic(JSON.stringify({errors:state.errors,calls:state.calls.slice(-8),screen:operationReceipts?undefined:(await page.locator("body").innerText()).slice(0,1150)}));
     throw e;
   }
 }
-test("local operator, isolated mobile creator, pause, build, edit, preview, publish and return",t=>run(t,false));
-test("loopback OIDC, simulated plan and pack confirmation, creator-funded build and exact publish",t=>run(t,true));
+test("local operator, isolated mobile creator, pause, build, edit, preview, publish and return",t=>run(t));
+test("managed agency matches same-name clients by business and requires explicit removal before republishing",t=>run(t,{scenario:verifyManagedAudience}));
+test("local agency limits, mobile client edits, paused access, independent usage and resumed builds",t=>run(t,{scenario:verifyAgencyLimits}));
+test("local unsent edits stay with each app across navigation and credits, and clear on sign-out",t=>run(t,{scenario:verifyUnsentAppDrafts}));
+test("local freeform edit keeps the stale tab's prompt until the client reviews the other tab's completed revision and resubmits",t=>run(t,{scenario:verifyStalePromptEdit}));
+test("local agency quiz keeps the published copy until the client reviews and republishes the new draft across tabs",t=>run(t,{scenario:verifyAgencyRepublish}));
+test("local agency quiz routes by answer, keeps client links isolated and republishes cleared links after withdrawal",t=>run(t,{scenario:verifyAnswerLinks}));
+test("loopback OIDC, simulated plan and pack confirmation, creator-funded build and exact publish",t=>run(t,{fixture:true}));
+test("loopback creator meter protects campaign drafts, refreshes settled holds on reopen and stops at zero",t=>run(t,{fixture:true,campaign:true,creatorUsage:true}));
+test("loopback Core receipts recover a lost build, edit and tracked publication without repeating writes",t=>run(t,{fixture:true,operationReceipts:true}));
+test("conflicting refusals keep the original build, edit and publication pending until each receipt agrees",t=>run(t,{fixture:true,operationReceipts:"conflicting"}));
+test("separate OIDC agency and client, simulated pack, approved qualifier, build, edit, publish and renewal",t=>run(t,{fixture:true,campaign:true}));
+test("hosted agency behind loopback TLS, OIDC admission, simulated pack, publication, custom domains, restart and two isolated creators",t=>run(t,{fixture:true,campaign:true,hosted:true}));
+test("hosted agency private draft uses separate TLS origins and stops serving after sign-out, retries creator capacity refusals only on click",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true}));
+test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
+test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
+test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));

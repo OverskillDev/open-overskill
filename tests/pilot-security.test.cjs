@@ -32,6 +32,7 @@ process.env.OVERSKILL_PARTNER_API_KEY = 'test-partner-key-never-real';
 process.env.OVERSKILL_API_BASE = 'http://localhost:3000';
 process.env.OVERSKILL_MOCK = '1';
 const security = require(path.join(output, 'lib/pilot-security.js'));
+const attribution = {partner:'test-studio',display_name:'Test Studio',powered_by:'Overskill',show_attribution:true};
 const adapter = require(path.join(output, 'lib/overskill.js'));
 const route = (name) => require(path.join(output, 'app/api', name, 'route.js'));
 const preview = require(path.join(output, 'app/preview/[appId]/route.js'));
@@ -58,12 +59,31 @@ async function build(cookie, prompt = 'A members portal') {
 beforeEach(() => {
   delete global.__openOverskillPilot;
   delete global.__fmMock;
+  process.env.OVERSKILL_PARTNER_SLUG = 'test-studio';
   process.env.OVERSKILL_MOCK = '1';
   delete process.env.OVERSKILL_LIVE_ENABLED;
   delete process.env.OPEN_OVERSKILL_OPERATOR_TOKEN;
   delete process.env.OPEN_OVERSKILL_CREATOR_EMAIL;
   delete process.env.OVERSKILL_CREATOR_ID;
   global.fetch = async () => { throw new Error('Unexpected network request in security tests'); };
+});
+
+test('a stalled plan lookup is aborted within five seconds so the owner can still remove access', async t => {
+  process.env.OVERSKILL_MOCK = '0';
+  process.env.OVERSKILL_LIVE_ENABLED = '1';
+  process.env.OPEN_OVERSKILL_OPERATOR_TOKEN = 'test-operator-token-at-least-32-characters';
+  const controller = new AbortController();
+  const deadlines = [];
+  t.mock.method(AbortSignal,'timeout',ms=>{deadlines.push(ms); return controller.signal;});
+  let aborted = false;
+  global.fetch = async (_, {signal}) => new Promise((_,reject)=>{
+    signal.addEventListener('abort',()=>{aborted=true;reject(signal.reason);},{once:true});
+    controller.abort();
+  });
+  const result = await adapter.whiteLabelAccess();
+  assert.deepEqual(deadlines,[5000]);
+  assert.equal(aborted,true);
+  assert.equal(result.ok,false);
 });
 
 test('tracked deployment adapter uses creator credentials and the exact receipt query', async () => {
@@ -205,7 +225,10 @@ test('creator API never falls back to partner key and sends no callback URL', as
     return Response.json({ app_id: 'live-app', job_id: 'live-job' }, { status: 202 });
   };
   session.creatorKey = 'isolated-creator-secret';
-  await adapter.generate(session, { prompt: 'A build' });
+  await assert.rejects(adapter.generate(session, { prompt:'A build' }), { code:'attribution_unavailable' });
+  await assert.rejects(adapter.generate(session, { prompt:'A build', attribution:{...attribution,partner:'wrong-studio'} }), { code:'attribution_unavailable' });
+  await adapter.generate(session, { prompt: 'A build', attribution });
+  assert.equal(JSON.parse(calls[0].options.body).metadata.partner,attribution.partner);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].options.headers['X-API-Key'], session.creatorKey);
   assert.equal(calls[0].options.redirect, 'error');
@@ -368,6 +391,20 @@ test('identity support alone cannot provision before zero-credit onboarding is a
     assert.equal(calls[0].method, 'GET');
     assert.match(calls[0].url, /creators\/capabilities$/);
   }
+});
+
+test('the adapter requires synchronous customer permission even after the capability read succeeds',async()=>{
+  await liveSession();
+  const calls=[];
+  global.fetch=async(url,options)=>{
+    calls.push(options.method);
+    return capabilityResponse();
+  };
+  for(const beforeCreate of [undefined,()=>false,async()=>true]) {
+    await assert.rejects(adapter.provisionCreator({name:'Creator',externalCreatorId:'test-client',beforeCreate}),
+      {code:'creator_access_required'});
+  }
+  assert.deepEqual(calls,['GET','GET','GET']);
 });
 
 test('replayed creator without raw key requires explicit CAS recovery before any build', async () => {
@@ -536,4 +573,97 @@ test('locking the session during meter preflight prevents provider dispatch', as
   releaseRead();
   assert.equal((await generating).status,401);
   assert.ok(calls.every(x=>x.method==='GET'));
+});
+
+test('receipt lookup uses only the bound key, varies by both credentials and refuses cacheable acknowledgements', async () => {
+  process.env.OVERSKILL_MOCK = '0';
+  process.env.OVERSKILL_LIVE_ENABLED = '1';
+  process.env.OPEN_OVERSKILL_OPERATOR_TOKEN = 'test-operator-token-at-least-32-characters';
+  const key = 'a13fa9fc-835c-4aaa-8aa9-2a3045d1e212';
+  const session={mode:'live',creatorKey:'test-creator-only',creatorBinding:{id:11,keyId:5,teamId:8}};
+  const calls=[];
+  let headers={};
+  global.fetch=async(url,options)=>{
+    calls.push({url,options});
+    return Response.json({state:'accepted'},{headers});
+  };
+  try {
+    delete process.env.OPEN_OVERSKILL_OPERATION_RECEIPTS;
+    await assert.rejects(adapter.getOperationReceipt(session,'build',key),{code:'receipt_unavailable'});
+    await adapter.generate(session,{attribution,prompt:"Draft"});
+    await adapter.deployTracked(session,"abc");
+    await adapter.createCreatorPackPurchase(session,"starter",key,900,500);
+    for (const {options} of calls) assert.equal(options.headers["X-Creator-Operation"],undefined);
+    assert.equal(calls[2].options.headers["Idempotency-Key"],key);
+    process.env.OPEN_OVERSKILL_OPERATION_RECEIPTS='1';
+    await adapter.generate(session,{attribution,prompt:"Draft"},key);
+    await adapter.generate(session,{attribution,prompt:"Change",appId:"abc"},key);
+    await adapter.deployTracked(session,"abc",key);
+    assert.deepEqual(calls.map(({url})=>new URL(url).pathname),[
+      "/api/v1/generation_queue","/api/v1/managed_apps/abc/deploy","/api/v1/creator_credit_pack_checkouts",
+      "/api/v1/generation_queue/creator_operation_v1","/api/v1/generation_queue/creator_operation_v1",
+      "/api/v1/managed_apps/abc/deploy/creator_operation_v1",
+    ]);
+    for (const {options} of calls.slice(3)) {
+      assert.equal(options.headers["X-Creator-Operation"],"creator_operation_v1");
+      assert.equal(options.headers["Idempotency-Key"],key);
+    }
+    calls.length=0;
+    for(const [kind,ref] of [['unrecognized',key],['edit','invalid']]) {
+      await assert.rejects(adapter.getOperationReceipt(session,kind,ref),{code:'receipt_unavailable'});
+    }
+    assert.equal(calls.length,0);
+    for(const [cache,vary,ok] of [
+      ['private, no-store','X-API-Key, Idempotency-Key',true],
+      ['private, no-store','X-API-Key',false],
+      ['private, no-store','Idempotency-Key',false],
+      ['public, no-store','X-API-Key, Idempotency-Key',false],
+      ['private','X-API-Key, Idempotency-Key',false],
+    ]) {
+      headers={'cache-control':cache,vary};
+      const result=await adapter.getOperationReceipt(session,'edit',key);
+      assert.equal(result.ok,ok);
+      const {url,options}=calls.at(-1);
+      assert.equal(url,'http://localhost:3000/api/v1/creator_operation_receipts/edit');
+      assert.equal(options.headers['X-API-Key'],session.creatorKey);
+      assert.equal(options.headers['Idempotency-Key'],key);
+      assert.equal(options.body,undefined); assert.equal(options.cache,'no-store');
+      assert.equal(options.method,'GET'); assert.equal(options.redirect,'error');
+    }
+    assert.equal(calls.length,5);
+  } finally { delete process.env.OPEN_OVERSKILL_OPERATION_RECEIPTS; }
+});
+
+test('a private build cannot fall back to the untracked route or omit agency requirements',async t=>{
+  const previous=process.env;
+  t.after(()=>{process.env=previous;});
+  process.env={...previous,OVERSKILL_MOCK:'0',OVERSKILL_LIVE_ENABLED:'1',
+    OPEN_OVERSKILL_OPERATOR_TOKEN:'test-operator-token-at-least-32-characters',
+    OPEN_OVERSKILL_DRAFT_ZONE:'draft.example.invalid',OPEN_OVERSKILL_OPERATION_RECEIPTS:'1'};
+  const session={mode:'live',creatorKey:'test-creator-only',creatorBinding:{id:11,keyId:5,teamId:8}};
+  const key='a13fa9fc-835c-4aaa-8aa9-2a3045d1e212',calls=[];
+  global.fetch=async(url,options)=>{
+    calls.push({url,body:JSON.parse(options.body)});
+    return Response.json({app_id:'first'});
+  };
+  const input={attribution,prompt:'Draft',requiredPreview:'inline_v1'};
+  await adapter.generate(session,input,key);
+  await assert.rejects(adapter.generate(session,input),{code:'draft_unavailable'});
+  process.env.OPEN_OVERSKILL_AGENCY_PILOT_BUYER='one';
+  const closed={code:'draft_unavailable'};
+  const bounded={...input,requiredModelPolicy:'lite_low_v1',requestedModel:'overskill-lite',thinkingEffort:'low'};
+  for(const field of ['requiredPreview','requiredModelPolicy','requestedModel','thinkingEffort']) {
+    await assert.rejects(adapter.generate(session,{...bounded,[field]:undefined},key),closed);
+  }
+  await assert.rejects(adapter.generate(session,{...bounded,appId:'older'},key),closed);
+  await adapter.generate(session,bounded,key);
+  delete process.env.OPEN_OVERSKILL_OPERATION_RECEIPTS;
+  await assert.rejects(adapter.generate(session,bounded,key),closed);
+  assert.equal(calls.length,2);
+  for (const call of calls) {
+    assert.equal(new URL(call.url).pathname,'/api/v1/generation_queue/creator_operation_v1');
+    assert.equal(call.body.required_preview,'inline_v1');
+  }
+  assert.equal(calls[0].body.required_model_policy,undefined);
+  assert.equal(calls[1].body.required_model_policy,'lite_low_v1');
 });

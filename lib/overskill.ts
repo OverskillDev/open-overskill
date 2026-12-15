@@ -2,7 +2,9 @@
 // Live calls require an explicitly enabled local operator session.
 
 import * as mock from "./mock-engine";
-import { isDemoMode, requireLiveConfiguration, requireExternalCreatorId, PilotError, type PilotSession } from "./pilot-security";
+import { generationBody, payloadHash, trackedDeployBody, type DeploymentBody, type GenerationInput, type OperationKind, receiptsEnabled } from "./operation-receipt";
+import { getCustomerStore } from "./customer-store";
+import { isDemoMode, livePartnerSlug, requireLiveConfiguration, requireExternalCreatorId, PilotError, type PilotSession } from "./pilot-security";
 import type {
   OverskillResult,
   ProvisionResponse,
@@ -10,7 +12,6 @@ import type {
   StatusResponse,
   DeployResponse,
   AppSummary,
-  WhiteLabel,
   MessagesResponse,
 } from "./types";
 
@@ -58,24 +59,31 @@ function creatorKey(session: PilotSession): string {
 
 async function real<T>(
   path: string,
-  { method = "GET", body, key, idempotencyKey }: { method?: string; body?: unknown; key?: string; idempotencyKey?: string } = {},
+  { method = "GET", body, key, idempotencyKey, receipt, operation, timeoutMs = 60_000 }: { method?: string; body?: unknown; key?: string; idempotencyKey?: string; receipt?: boolean; operation?: boolean; timeoutMs?: number } = {},
 ): Promise<OverskillResult<T>> {
   requireLiveConfiguration();
   if (!key) throw new PilotError(503, "credential_required", "A scoped API credential is required.");
+  // Keep opt-in writes off legacy URLs even if a proxy drops the headers.
+  // A missing route must never lead to an automatic retry on the old URL.
+  const tracked = operation && idempotencyKey;
+  const endpoint = tracked ? path + "/creator_operation_v1" : path;
   let res: Response;
   try {
-    res = await fetch(`${config.apiBase}${path}`, {
+    res = await fetch(`${config.apiBase}${endpoint}`, {
       method,
       headers: {
         "X-API-Key": key,
         "Content-Type": "application/json",
         Accept: "application/json",
         ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+        // Checkout has a separate idempotency contract. Only the two builder
+        // writes below opt into Core's creator operation receipts.
+        ...(tracked ? { "X-Creator-Operation": "creator_operation_v1" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     return {
@@ -88,6 +96,14 @@ async function real<T>(
     };
   }
 
+  if (receipt && res.ok) {
+    const values = (name:string) => new Set(res.headers.get(name)?.toLowerCase().split(",").map(v=>v.trim()));
+    const cache = values("cache-control"), vary = values("vary");
+    if (!cache.has("no-store") || !cache.has("private") || cache.has("public") ||
+        !vary.has("x-api-key") || !vary.has("idempotency-key")) {
+      return {ok:false,status:502,json:{} as T};
+    }
+  }
   const text = await res.text();
   let json: T;
   try {
@@ -101,25 +117,41 @@ async function real<T>(
 
 // ---- public surface --------------------------------------------------------
 
-export async function provisionCreator(input: {
+type CreatorInput = {
   name: string;
   userEmail?: string;
   apiKeyScope?: string;
-  /** Server-derived verified customer identity; never copy this from request input. */
-  externalCreatorId?: string;
-}): Promise<OverskillResult<ProvisionResponse>> {
+} & (
+  // Sandbox identity comes only from server configuration. A customer identity
+  // must be accompanied by a synchronous, server-owned dispatch check.
+  { externalCreatorId?: never; beforeCreate?: never } |
+  { externalCreatorId: string; beforeCreate: () => true }
+);
+
+export async function provisionCreator(input: CreatorInput): Promise<OverskillResult<ProvisionResponse>> {
   if (isMock()) {
     return { ok: true, status: 201, mocked: true, json: mock.provision(input.name, input.userEmail) };
   }
-  const externalCreatorId = input.externalCreatorId === undefined ? requireExternalCreatorId() : requireExternalCreatorId({ OVERSKILL_CREATOR_ID: input.externalCreatorId });
+  const { externalCreatorId: customerId, beforeCreate } = input;
+  const externalCreatorId = customerId === undefined ? requireExternalCreatorId() : requireExternalCreatorId({ OVERSKILL_CREATOR_ID: customerId });
   // Older servers silently ignore unknown POST fields. Verify support with a
   // read before any creation so an undeployed contract cannot make duplicates.
-  const capability = await real<{ creator_identity?: { version?: number; key_recovery?: string; onboarding_profile?: string } }>("/api/v1/partner/creators/capabilities", { key: config.apiKey });
-  if (!capability.ok || capability.json.creator_identity?.version !== 1 || capability.json.creator_identity.key_recovery !== "compare_and_swap") {
+  const capability = await real<{ creator_identity?: { version?: number; key_recovery?: string; onboarding_profile?: string } }>(
+    "/api/v1/partner/creators/capabilities", { key: config.apiKey, timeoutMs: 5_000 },
+  ).catch(error => {
+    // A body stream can fail after receiving HTTP headers. No write has been
+    // dispatched, so this is still a failed capability read.
+    if (error instanceof PilotError) throw error;
+    return null;
+  });
+  if (!capability?.ok || capability.status !== 200 || capability.json.creator_identity?.version !== 1 || capability.json.creator_identity.key_recovery !== "compare_and_swap") {
     throw new PilotError(503, "creator_identity_unavailable", "This API has not confirmed stable creator provisioning support. No workspace creation was requested. Check the backend rollout and partner access.");
   }
   if (capability.json.creator_identity.onboarding_profile !== "api_creator_paid_v1") {
     throw new PilotError(503, "creator_onboarding_unavailable", "Workspace setup is not available for this operator yet. No workspace was created. Ask the operator to finish connecting its API onboarding profile.");
+  }
+  if (customerId !== undefined && beforeCreate?.() !== true) {
+    throw new PilotError(403, "creator_access_required", "Confirm workspace access before continuing.");
   }
   return real<ProvisionResponse>("/api/v1/partner/teams", {
     key: config.apiKey,
@@ -180,14 +212,17 @@ export async function getCreatorUsage(session: PilotSession): Promise<OverskillR
   return real<unknown>("/api/v1/creator_usage?period=30d", { key });
 }
 
-export async function generate(session: PilotSession, input: {
-  prompt: string;
-  appId?: string;
-  name?: string;
-  partnerContext?: string;
-  attribution?: WhiteLabel;
-  thinkingEffort?: string;
-}): Promise<OverskillResult<GenerateResponse>> {
+function approvedContinuation(session: PilotSession, stage: "edit" | "publish", appId: string, key: string | undefined, body: object) {
+  if (!receiptsEnabled() || !key || !appId || !session.apps?.has(appId) || !session.creatorBinding ||
+      !process.env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER) return false;
+  const db = getCustomerStore();
+  const creator = db.getCreator(session.id);
+  return creator.key === session.creatorKey && creator.binding?.keyId === session.creatorBinding.keyId &&
+    creator.binding?.id === session.creatorBinding.id && creator.binding?.teamId === session.creatorBinding.teamId &&
+    db.agencyDispatchAllowed(session.id,stage,appId,key,payloadHash(stage === "publish" ? "deploy" : "edit",appId,body));
+}
+
+export async function generate(session: PilotSession, input: GenerationInput, idempotencyKey?: string): Promise<OverskillResult<GenerateResponse>> {
   if (isMock()) {
     return {
       ok: true,
@@ -202,22 +237,36 @@ export async function generate(session: PilotSession, input: {
       }),
     };
   }
-  const body: Record<string, unknown> = {
-    prompt: input.prompt,
-    name: input.name,
-    // gap (a): the creator's whole context, so the app is built for THEM.
-    partner_context: input.partnerContext,
-    // gap (d): white-label the built app.
-    partner_attribution: input.attribution,
-    // white-label embed (#5189): let the partner surface iframe the preview.
-    partner_frame_ancestors: config.embedOrigins,
-    // Polling only until a verified, replay-safe webhook contract is provided.
-    thinking_effort: input.thinkingEffort,
-    // Partner attribution remains visible to the hosted service.
-    metadata: { partner: input.attribution?.partner || config.partnerSlug },
-  };
-  if (input.appId) body.app_id = input.appId;
-  return real<GenerateResponse>("/api/v1/generation_queue", { method: "POST", body, key: creatorKey(session) });
+  const key = creatorKey(session);
+  const partner = livePartnerSlug();
+  if (!partner || input.attribution?.partner !== partner) {
+    throw new PilotError(503, "attribution_unavailable", "Check the operator attribution before building.");
+  }
+  if (process.env.OPEN_OVERSKILL_DRAFT_ZONE !== undefined || input.requiredPreview || input.requiredModelPolicy ||
+      process.env.OPEN_OVERSKILL_AGENCY_PILOT_BUYER !== undefined || process.env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER !== undefined) {
+    const bounded = process.env.OPEN_OVERSKILL_AGENCY_PILOT_BUYER !== undefined ||
+      process.env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER !== undefined;
+    if (!receiptsEnabled() || !idempotencyKey || input.requiredPreview !== "inline_v1" ||
+        (bounded && (input.requiredModelPolicy !== "lite_low_v1" || input.requestedModel !== "overskill-lite" ||
+          input.thinkingEffort !== "low" || (input.appId &&
+            !approvedContinuation(session,"edit",input.appId,idempotencyKey,generationBody(input,config)))))) {
+      throw new PilotError(503, "draft_unavailable", "The private build configuration needs review. No request was sent.");
+    }
+  }
+  return real<GenerateResponse>("/api/v1/generation_queue", {
+    method: "POST", body: generationBody(input,config), key, idempotencyKey, operation: true,
+  });
+}
+
+export async function getOperationReceipt(session: PilotSession, kind: OperationKind, key: string) {
+  if (isMock() || session.mode !== "live" || !receiptsEnabled() || !session.creatorBinding ||
+      !["build","edit","deploy"].includes(kind) ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) {
+    throw new PilotError(409,"receipt_unavailable","No matching operation can be checked.");
+  }
+  return real<unknown>("/api/v1/creator_operation_receipts/"+kind, {
+    key:creatorKey(session), idempotencyKey:key, receipt:true, timeoutMs:15_000,
+  });
 }
 
 export async function getStatus(session: PilotSession, id: string): Promise<OverskillResult<StatusResponse>> {
@@ -241,8 +290,10 @@ export async function getApp(session: PilotSession, appId: string): Promise<Over
 
 export interface AppDeploymentStatus {
   app_id: string;
+  status?: string;
+  generation?: {status: string} | null;
   capabilities?: { deployment_tracking?: string };
-  deployment: { id: number; attempt_id?: number | null; environment: string; status: string; deployed_at: string | null } | null;
+  deployment: { id: number; attempt_id?: number | null; environment: string; status: string; deployed_at: string | null; production_url?: string | null } | null;
   urls: { preview?: string | null; production?: string | null; editor?: string | null };
 }
 export async function getDeploymentStatus(session: PilotSession, appId: string, deploymentId?: number): Promise<OverskillResult<AppDeploymentStatus>> {
@@ -251,9 +302,15 @@ export async function getDeploymentStatus(session: PilotSession, appId: string, 
 }
 
 /** Only call after the creator-scoped status advertises request-v1 tracking. */
-export async function deployTracked(session: PilotSession, appId: string): Promise<OverskillResult<DeployResponse & { tracking?: string }>> {
+export async function deployTracked(session: PilotSession, appId: string, idempotencyKey?: string,
+  body:DeploymentBody = trackedDeployBody): Promise<OverskillResult<DeployResponse & { tracking?: string }>> {
+  if ((process.env.OPEN_OVERSKILL_AGENCY_PILOT_BUYER !== undefined ||
+       process.env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER !== undefined || body !== trackedDeployBody) &&
+      (!("expected_job_id" in body) || !approvedContinuation(session,"publish",appId,idempotencyKey,body))) {
+    throw new PilotError(403,"supervised_publish_closed","No matching publication was reserved. No request was sent.");
+  }
   return real(`/api/v1/managed_apps/${encodeURIComponent(appId)}/deploy`, {
-    method: "POST", key: creatorKey(session), body: { track_deployment: true },
+    method: "POST", key: creatorKey(session), body, idempotencyKey, operation: true,
   });
 }
 
@@ -305,7 +362,8 @@ export async function checkAuth(): Promise<OverskillResult<{ authenticated: bool
 
 /** The operator key is never used for a creator's balance or generation. */
 export function whiteLabelAccess() {
-  return real<Record<string, unknown>>("/api/v1/partner/white_label", { key: config.apiKey });
+  // A slow entitlement lookup must not keep emergency access removal out of reach.
+  return real<Record<string, unknown>>("/api/v1/partner/white_label", { key: config.apiKey, timeoutMs: 5_000 });
 }
 
 /** Read existing creator metadata only. This endpoint cannot create or rotate. */
@@ -313,4 +371,27 @@ export function lookupCreator(externalId: string, email: string) {
   return real<ProvisionResponse>("/api/v1/partner/creators/lookup", {
     method:"POST", key:config.apiKey, body:{external_creator_id:externalId, user_email:email},
   });
+}
+
+// Only the authenticated creator's key and saved app ID reach these endpoints.
+type DomainRequest = {action:"list"} | {action:"detail"; domainId:number} | import("./app-domains-types").DomainChange;
+export async function appDomains(session: PilotSession, appId: string, request: DomainRequest) {
+  if (isMock() || session.mode !== "live" || !session.apps.has(appId) || !/^[a-zA-Z0-9_-]+$/.test(appId)) {
+    throw new PilotError(404, "app_not_found", "App not found in your workspace.");
+  }
+  const base = "/api/v1/managed_apps/" + encodeURIComponent(appId) + "/custom_domains";
+  const key = creatorKey(session);
+  const call = (path: string, method: "GET" | "POST" | "DELETE", body?: unknown) =>
+    real<Record<string, unknown>>(path, { method, key, body });
+  if (request.action === "list") return call(base, "GET");
+  if (request.action === "add") return call(base, "POST", { domain: request.domain });
+  if (!Number.isSafeInteger(request.domainId) || request.domainId <= 0) throw new PilotError(400, "invalid_domain", "Select a saved domain.");
+  const path = base + "/" + request.domainId;
+  switch (request.action) {
+    case "detail": return call(path, "GET");
+    case "check": return call(path + "/check_status", "POST");
+    case "primary": return call(path + "/set_primary", "POST");
+    case "remove": return call(path, "DELETE");
+    default: throw new PilotError(400, "invalid_domain", "Unknown domain action.");
+  }
 }

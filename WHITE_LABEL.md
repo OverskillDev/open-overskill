@@ -1,6 +1,6 @@
 # White label operator handbook
 
-[Start with a guided example](EXAMPLES.md) to try a baking school, client portal or coaching calendar as an operator and a separate creator.
+[Start with the agency walkthrough](EXAMPLES.md#run-an-agency-with-two-clients) to publish a qualification quiz for two independent clients. Other examples cover a client portal, baking school and coaching calendar.
 
 Use Open Overskill to run one branded builder with individual creator workspaces. You host the interface, manage customer access and provide first-line support. Overskill runs generation, app hosting and credit accounting. Creators pay for their own builds through existing packs.
 
@@ -12,7 +12,7 @@ The downloadable starter and local demo are available now. Hosted white label is
 | I need to | Open |
 | --- | --- |
 | Review the offer, setup and operator questions | `/white-label` |
-| Check access, preview branding, review usage or pause a creator | `/admin` |
+| Check access, preview branding, manage invitations, review usage or pause a creator | `/admin` |
 | Build, edit, preview, publish, buy credits or check a receipt | `/workspace` |
 | Find customer answers or contact the operator | `/help` |
 | Connect to an existing product | `/guide` and [partner API](https://www.overskill.com/developers/partners) |
@@ -21,47 +21,69 @@ The downloadable starter and local demo are available now. Hosted white label is
 
 ## 1. Try the full local demo first
 
-For a guided setup, [give a coding agent this prompt](SETUP_WITH_AN_AGENT.md). To set up manually, use Node 22.23 or newer with SQLite support. Run these commands from a clean clone.
+For a guided setup, [give a coding agent this prompt](SETUP_WITH_AN_AGENT.md). To set up manually, use Node 22.23 or newer with SQLite support. Run these commands from a clean checkout of the starter version that includes this handbook.
 
 ```sh
-npm ci
+npm ci --include=dev
 npm run setup
 npm run doctor -- --customer
-npm run dev
 ```
 
+Check for `ready: true`, `demo: true` and `target: "customer"` before running `npm run dev`.
+
 1. Visit [White label](http://127.0.0.1:3577/white-label). Choose **Explore the console** and **Explore as Alice**. Alice is the local administrator.
-2. Choose **Start with a template** for a client portal, internal tool or creative studio, or enter your own settings. Review the builder and assistant names, initials, sign-in headline, accent color and help address. Add a design instruction such as “Use readable labels and wide margins.” Check the preview and choose **Save changes**.
+2. Choose **Start with a template** for a client portal, internal tool or creative studio, or enter your own settings. [Add a logo and color](#brand-your-builder), check the names, sign-in headline and help address, then add a design instruction such as “Use readable labels and wide margins.” Check the preview and choose **Save changes**.
 3. In another browser profile visit [the workspace](http://127.0.0.1:3577/workspace). Choose Bob and create a demo workspace. Build an app, inspect the preview, request an edit and select **Publish demo**. Sign out and return as Bob. The saved app should still be there.
 4. Refresh Alice’s console. Open **Creators** and match Bob’s account reference from **Credits & account**. Pause Bob, check that new builds stop, then resume. Look under **Activity** to see both changes.
 
 Demo accounts and credits work only on loopback. No demo identity, saved app or balance is promoted into a live account. The demo makes no charges or model calls and publishes no website.
 
+**Where will clients see my name?** Save the builder name and initials in Admin. A name you type on the example page stays in that tab. In the local starter, the next build or edit uses the saved name. The artwork portal displays it in the header with your initials. A quiz keeps the client’s business name at the top and credits your builder beside “Powered by Overskill” at the bottom. Previously published demos keep their original branding until the client edits the app and chooses **Publish demo** again.
+
 ## 2. Choose the operator plan
 
-Ask Sales to confirm that your intended use, creator count, domain, identity provider, support process and launch date are supported. Ask for the approved operator workspace, activation steps, attribution requirements and any additional terms. Keep the confirmation.
+### Before your first installation
 
-- **Ultra** starts at $199 monthly in the current catalog. Check [current pricing](https://www.overskill.com/pricing). After approval, select Ultra and review the billing period, amount due, renewal and workspace before placing an order. Existing subscribers should use **Manage plan** in Billing. A new subscription can create a separate workspace.
+You can ask about hosting before you have an Admin account. Open `/white-label` in the starter and choose **Ask about hosting**. Select **I’m comparing plans** or **I already subscribe to Overskill**, then choose one or two clients. These choices only change the wording on this page.
+
+1. Review the request. Choose **Open email draft** or **Copy message**. If copying is unavailable, select the text manually. Send it yourself to [Sales](mailto:sales@overskill.com). Leave out keys, payment details and client information.
+2. Ask Sales for the exact agency workspace number in their reply. Give your host that number after activation. If you already subscribe or have a pending payment, check that workspace in [Billing](https://www.overskill.com/account/billing) before ordering anything. Ask Sales to confirm availability, the price, renewal and cancellation terms, approved client count and activation steps in writing. Check your domain, login provider and support arrangements too.
+3. If a purchase is needed, use the path Sales confirms for that workspace. Stop if another workspace appears. Your agency pays for the plan and provides hosting. Each client starts at zero and buys their own credits. **Powered by Overskill** stays visible.
+4. Wait for confirmation that Overskill has activated the approved workspace. Give your host the workspace number and [hosting guide](HOSTED_PILOT.md). The host verifies access before installation. Once the builder is available, use **Admin → Check activation** on its own address. The local demo cannot verify a subscription.
+
+### If you already have a hosted builder
+
+- **Ultra** is a subscription. Check [current pricing](https://www.overskill.com/pricing). After approval, select Ultra and review the billing period, amount due, renewal and workspace before placing an order. Existing subscribers should use **Manage plan** in Billing. A new subscription can create a separate workspace.
 - **Enterprise** is quoted. Arrange access, limits and renewal with your representative. Confirm which workspace is covered. A discretionary waiver or old capability label alone does not unlock the program.
 - **Existing customers** should check Admin before buying again. An Enterprise-named credit pack funds usage only. It does not change an operator subscription.
 
-Return to Billing and confirm a successful subscription in the intended workspace. Open Admin to check access again. A checkout redirect does not activate the builder. Keep the workspace number and receipt for support.
+### Review Ultra for the right workspace
+
+1. On an existing hosted builder, copy the agency workspace number from **Admin**. If your builder is still being set up, follow [Before your first installation](#before-your-first-installation) instead.
+2. In the same browser, sign in to Overskill as the administrator of that workspace and select it. Signing in to the branded builder alone does not sign you in to Overskill.
+3. Return to **Admin** and choose **Check activation**. If Sales has confirmed eligibility and **Review Ultra** is available, open it. Confirm the existing workspace, plan, billing interval, amount due and renewal terms. Stop if the page names another workspace, asks to create one or shows an unexpected offer.
+4. If checkout stops, check that you selected the correct workspace. Review earlier orders and pending payments in Billing before trying again. If you used a different account, return to Admin after switching accounts. Never pay twice to fix access. If no verified link is available, ask Sales to check the original workspace. Do not substitute a generic checkout link.
+5. Return to Billing and confirm a successful subscription in the intended workspace. Open Admin to check access again. A checkout redirect does not activate the builder. Keep the workspace number and receipt for support.
 
 | Admin state | What to do |
 | --- | --- |
-| Choose an eligible operator plan | Verify the correct workspace and current paid plan. Check with Sales before upgrading. |
-| Activation pending | The plan qualifies. Request activation for this workspace and confirm the approved creator capacity. Avoid a second purchase. |
+| Choose an eligible operator plan | Check the workspace and any existing subscription. Review the eligibility request in Admin and confirm terms with Sales before upgrading. |
+| Activation pending | The plan qualifies. Review the activation request in Admin, confirm the approved creator capacity with Sales and check again after approval. Avoid a second purchase. |
 | Builder, Creators and Activity tabs visible | Administration is enabled. Test the separate setup, pack, generation and publication capabilities before inviting customers. |
-| Cannot verify access | Check the administrator identity, workspace number, API URL, key scope and server version. New hosted actions fail closed. Existing records remain on disk. |
+| We couldn’t verify your plan | Check the administrator identity, workspace number, API URL, key scope and server version. Existing records remain on disk. You can still [remove access](#invite-or-remove-a-client) on a builder with managed invitations. |
+
+When Admin verifies your workspace, it can prepare a message for Sales. Check the number in the draft against your billing account. **Copy message** copies the wording. **Open email draft** opens your mail app so you can review it before sending. Neither button purchases a plan or activates a workspace. If verification fails, retry or contact support before making another purchase.
 
 ## 3. Connect the installation
+
+For the first agency pilot, use the [hosting and recovery checklist](HOSTED_PILOT.md). This pilot admits a separate administrator and up to two invited creators.
 
 A host administrator completes these steps once. Use a separate domain, data directory, issuer configuration and operator workspace for each independent installation. Never point a new operator at another operator’s data.
 
 1. Run one Node process with a persistent, encrypted disk and restricted service account. Create an absolute data directory owned by that account with mode `0700`. Use a managed secret store. Keep database backups and the key in separate protected locations. The local database includes personal information, app prompts and messages.
 2. Configure a hostname you control, for example `build.example.com`. Point DNS at your HTTPS reverse proxy according to the host’s instructions. Install a certificate covering that hostname. Forward only the configured host to the loopback process on port 3577. Preserve the original Host and Origin, disable caching of authenticated pages and APIs, and prevent untrusted clients from reaching the backend directly. Keep the operator sandbox, examples and local diagnostics private. The starter does not buy domains or issue certificates.
 3. Create an OpenID Connect web application. Use authorization code flow with PKCE and scopes `openid profile email`. Register exactly `https://build.example.com/api/customer/callback`. Require verified email. Record the exact issuer and the administrator’s stable subject for this client. Use the provider’s account security controls and multifactor authentication.
-4. Obtain the approved operator’s server-side full-access partner key. Keep it in the secret store. The browser never receives this key. Use the following values with [.env.example](.env.example). Omit demo defaults in production.
+4. Obtain the approved operator’s server-side full-access partner key. Keep it in the secret store. The browser never receives this key. Confirm the client accounts with the agency owner and [verify each identity with the provider](CUSTOMER_AUTH.md#invite-the-first-agency-clients). Use the following values with [.env.example](.env.example). Omit demo defaults in production.
 
 | Server setting | Value |
 | --- | --- |
@@ -69,80 +91,272 @@ A host administrator completes these steps once. Use a separate domain, data dir
 | `OPEN_OVERSKILL_DATA_DIR`, `OPEN_OVERSKILL_ENCRYPTION_KEY` | Private persistent path and a stable, random 32-byte key encoded as base64 |
 | `OPEN_OVERSKILL_OIDC_ISSUER`, `OPEN_OVERSKILL_OIDC_CLIENT_ID`, `OPEN_OVERSKILL_OIDC_CLIENT_SECRET` | Trusted HTTPS issuer, application ID and provider secret when required |
 | `OPEN_OVERSKILL_ADMIN_SUBJECT` | Exact OIDC subject for the single administrator. An email or display name cannot confer access. |
+| `OPEN_OVERSKILL_CREATOR_SUBJECTS` | Private JSON list of one or two distinct creator accounts. [Choose the format before first setup](#invite-or-remove-a-client). Exclude the administrator. |
 | `OPEN_OVERSKILL_PARENT_TEAM_ID` | Numeric ID of the approved operator workspace, never a customer workspace |
-| `OVERSKILL_API_BASE`, `OVERSKILL_PARTNER_SLUG`, `OVERSKILL_PARTNER_API_KEY` | Approved API origin, assigned operator slug and server credential |
-| `OVERSKILL_PARTNER_EMBED_ORIGINS` | Approved HTTPS origins for displaying app previews. Include the exact builder origin. Ask support to register the same HTTPS origin for checkout returns. |
+| `OVERSKILL_API_BASE`, `OVERSKILL_PARTNER_SLUG`, `OVERSKILL_PARTNER_API_KEY` | Approved API origin, agreed installation slug and server credential |
+| `OVERSKILL_PARTNER_EMBED_ORIGINS` | Set only the exact HTTPS builder origin for app previews. Ask support to register the same HTTPS origin for checkout returns. |
 | `OPEN_OVERSKILL_OPERATOR_TOKEN` | Separate random value of at least 32 characters for the local adapter. Never use this for customer sign-in. |
 | `OVERSKILL_MOCK`, `OVERSKILL_LIVE_ENABLED` | Use `0` and `1` only in an approved environment. Live operations can spend real credits. |
 
-5. Run the following checks. The doctor reads local configuration without verifying a subscription or contacting providers. Resolve every missing or invalid setting before startup.
+**Choose a permanent app attribution label with your host before initialization.** Use a distinct, non-personal `OVERSKILL_PARTNER_SLUG` for this installation. Use 2–64 lowercase ASCII letters and digits with single hyphens between words. The example `forma-studio` is fictional. The shared `open-overskill` label is reserved for demos. Avoid emails, secrets, customer names and billing identifiers. Record the agreed value alongside the installation configuration. Doctor checks syntax. The hosted launcher checks the storage binding. It cannot verify uniqueness across installations.
 
-```sh
-npm run doctor -- --customer --production
-npm run typecheck
-npm run build
-npm run start
-```
+The builder sends the same label in `partner_attribution.partner` and `metadata.partner` on each build and edit. Your display name can change independently. Overskill attribution stays visible. The label grants no account access, billing rights or referral credit. Keep it unchanged on restart and restore. If you have a volume from before this check, follow the [host’s upgrade instructions](HOSTED_PILOT.md#upgrade-a-backup-made-before-partner-slugs-were-pinned) before switching versions.
 
-6. Open `/admin`, sign in with the designated identity, and check the workspace number. The first active preflight binds this database to its operator and issuer. A mismatch stops access. Restore the original configuration if it changed accidentally. Changing the issuer or moving tenants requires a reviewed migration.
-7. Save the brand and verify it at `/workspace` and `/help`. On hosted installations the root opens the workspace once settings have been saved. When moving domains, update DNS, TLS, origin, callback and preview permissions together. Finish open sessions and verify fresh sign-in from the new host.
+5. Build a clean package without live credentials and run `npm run test:hosted`. After approval, supply settings through the service’s secret store. Run `npm run doctor -- --customer --production` locally, then `npm run hosted:verify` to confirm the workspace and access with Overskill. Stop on any error. For a [first installation](HOSTED_PILOT.md#first-installation-only) on a confirmed empty volume, use `npm run hosted:init -- --verify` once. On every boot run `npm run hosted:check` and `npm run start:hosted`. Keep ordinary `npm run start` for local use.
+6. Open `/admin`, sign in with the designated identity and check the operator number. The volume is bound to the operator, installation slug, issuer, client ID, origin, encryption key and invitation mode. Managed invitations also bind the administrator identity. A mismatch stops startup. Restore the original configuration if it changed accidentally. Changing a binding requires a reviewed migration.
+7. Save the brand and verify it at `/workspace` and `/help`. The dedicated host sends visitors directly to the workspace. For a domain move plan the data migration, DNS, TLS, OIDC callback, preview permissions and checkout return together. Verify fresh sign-in before admitting clients.
 
 ## 4. Run the builder
 
-**Brand and assistant.** The sign-in headline, initials, accent, support address and names are public. Design instructions travel with new builds and edits. Keep them free of sensitive information. They guide the builder without replacing its system instructions. Managed attribution remains visible. Provider sign-in, payments, generated apps and service email can retain their own branding. For deeper customization see [components](COMPONENTS.md).
+### Brand your builder
 
-**Limits.** Set a saved-app limit of 1–100 and a daily build limit of 1–1,000 per creator. On first save the suggested values are 100 and 50. The app limit blocks creation while allowing edits to existing apps. Edits and new builds both count toward the daily limit, which resets at midnight UTC. A definitively rejected submission releases its slot. Uncertain submissions stay counted to prevent retries. These counters measure actions inside this installation. They do not represent money or cap spend. Operator capacity is a separate service limit.
+1. In **Admin → Builder**, enter up to three initials as a fallback. Choose **Upload logo** or **Replace logo**. Use a visible PNG or JPEG up to 2 MB, 4,096 pixels per side and 16 megapixels total. A simple square icon works best. The browser centers the full image inside a 128 × 128 square and sends only the resized pixels when you save. Keep the original file separately.
+2. Choose a preset for new campaigns. For a custom builder accent, use the color picker or enter six hex digits with a leading `#` in **Brand hex color**, such as `#341C72`. Labels and links adjust for contrast. Clear the field or select a preset to reset the accent. Clients can choose their own campaign colors.
+3. Set **Support email** to a monitored public mailbox. **Brand preview** shows your edits as you type. Choose **Save changes** to apply them to the builder.
+4. On a hosted installation, find **Check client sign-in → Copy workspace link**. Paste the address into a private window where you’re signed out. Your usual window keeps your administrator account. Check the sign-in headline, logo, tab icon and colors in both themes. Open **Help** and verify the email link under **Still stuck?**.
+5. In the administrator window, choose **Go to Creators** to check the invitation and any pause. If your host manages the list, ask them to confirm the account. Send the link privately after that check. Copying the address grants no access and sends no email.
 
-**Access.** Creators lists signed-in accounts in pages of 25, including people who have yet to create a workspace. Match the full account reference before acting. Pause prevents new workspace creation, checkout, generation and publishing here. It preserves reads, balances and saved work. It cannot recall an issued checkout, stop queued work or unpublish an app. Resume to allow new actions. For a security incident restrict access at the identity provider and host immediately, revoke affected sessions and contact support.
+Use **Discard** to undo unsaved edits. To return to initials, choose **Remove logo → Save changes**. The brand is public across this installation. Managed attribution remains visible. Provider sign-in, checkout, generated apps and service email can retain their own branding. Design instructions travel with new builds and edits. Keep them free of sensitive information. For deeper customization see [components](COMPONENTS.md).
 
-**Changes.** Activity shows the latest ten administrator actions. The database records actor, action, target and time. It does not store a restore point with each action. Save known-good brand settings separately. If another tab saved first, reload and review the current values before saving. To transfer administration, change the administrator subject in the secret store, restart and verify both identities. Use the same issuer. Revoke the departing administrator’s sessions separately.
+### Who can see a generated app?
 
-**Billing and continuity.** Use Billing to review renewal, receipts and the effective date before changing or canceling a plan. Contact the account representative for negotiated plans. Ineligible or suspended operators lose new hosted actions. Preserve records, communicate service changes and arrange customer access with support before canceling. Cancellation does not automatically refund packs, transfer ownership, delete customer data or take published apps offline. Check the applicable agreement with Sales.
+Use only fictional projects in the hosted pilot. A builder login and selected audience protect the library and the client's workspace. Anyone with a standard hosted preview link can see the draft. For installations with [private drafts](HOSTED_PILOT.md#private-drafts-for-static-apps), choose **View private draft** in the signed-in client workspace. Check the quiz in both desktop and mobile views. This mode supports static app files. Live integrations and submissions stay off during preview. Other creators may be able to copy the implementation, including code, endpoints and example records. Publishing or withdrawing a template does not close that access. Keep links internal. Never include customer data, proprietary work, credentials or private integration URLs.
+
+In the local demo, saved app previews require the owner’s demo session. That behavior is specific to the demo. A hosted app must enforce permissions for its own records independently of builder access.
+
+### Share agency templates
+
+**One client or everyone?** If a quiz is for Northwind Design alone, use a selected audience. Never switch to **All active creators** to clear a warning. That shares the template with every eligible client, including future clients.
+
+1. In **Admin → Templates → New template**, replace the sample with your own marketing quiz. Name it, write the headline and question, then pair each of two to five answers with a recommendation. Choose the button text. Click each answer in the preview to review it. Use only public copy you control. Omit client information, links, tracking codes and credentials.
+2. **All active creators** includes future eligible creators on this installation. Use **Selected creators** for client-specific material. For [managed invitations](#invite-or-remove-a-client), select the business labeled **Awaiting first sign-in** to prepare a quiz before the client arrives. Check the exact approved business first. On a verified sign-in, the selection follows that account. Match the full reference for returning clients against **Credits & account**. Two people may have the same display name. A paused client can stay selected but needs active access and a provisioned workspace to start a copy. On direct installations the list supports up to 100 selected accounts.
+3. **Publish template** adds it to the private builder library. If a client signs in while you are editing and the audience changes, download the draft, reload and check the latest audience before publishing. This creates no customer app or public URL. The library holds 25 current templates. **Edit** and publish the next version to change content or audience. **Withdraw** removes the template from the picker. Neither action updates or revokes a copy already made. A creator with a stale draft must refresh and select an available version.
+4. Clients who already have the builder open can choose **Refresh templates** under **Your apps** without losing an unsent idea. A first-time client with zero credits can check for a shared template in **Credits & account** before buying. If none appear, confirm the selected account and audience. Clients personalize their own business name, question, color and destination. Use a plain HTTPS link to a calendar or funnel. Remove tracking parameters, credentials, ports and fragments. Review the destination for each client. The local preview reveals the address without navigating. No answers are sent to HighLevel or ClickFunnels by this demo.
+5. In an approved live installation the standard build sends a structured description through the creator’s own generation path. In **Build conversation**, each template request shows the business, accent, question and destination chosen for that turn. Older requests keep their original links. Choose **Review quiz links** to compare the saved result, button and address for each answer with the actual preview. This list is available even when editing is closed. Reading it doesn’t visit the links or approve a publication. The output can vary. Test every answer, action and destination before publishing. **Edit campaign** uses the saved copy and costs a build in live mode. After changing a destination in chat, check it again in the saved settings before applying another structured edit.
+
+This editor supports a single-question qualifier. It cannot import arbitrary app source, copy an existing client’s records, authorize a CRM, verify destination ownership or assign a domain on a client’s behalf. The admin console does not grant access to a client’s saved campaign or billing details. Back up the database with the rest of the installation. Restoring an older backup can restore withdrawn templates and earlier audiences. Check sharing before allowing sign-ins again.
+
+### Verify where leads arrive
+
+Have the client verify the booking page or form in the account they control. Keep a short checklist for each published version with the client, public address, answer, expected destination, test time and outcome. Check the main link as well as every override on desktop and phone. Verify the final business name and calendar after any redirects.
+
+The standard quiz sends visitors to the link. It does not collect contacts, sync answers to a CRM or count conversions. A successful publication or a click alone tells you nothing about a completed booking. [Check each answer’s destination](#send-each-answer-to-the-right-place) before running traffic. Arrange an approved test destination or suppress follow-up messages with the client before a test submission.
+
+If a link crosses client accounts, stop traffic and alert the client. Protect any visitor information. Have the creator correct the existing app, publish the edit and repeat the signed-out checks. Changing the agency template or removing builder access leaves a published app in place.
+
+### Move a quiz between agency builders
+
+**Starting with the [local agency demo](EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client)?** Choose **Download offline quiz** to play the quiz in a browser. In this version, an agency admin can also open that original, unmodified HTML file in **Admin → Templates → Import quiz**. Check the name and headline in **Review imported quiz**, remove private details and choose an audience before publishing. Import creates a separate draft and leaves the original file and quiz alone.
+
+The HTML shows the builder and client names. Import copies only the quiz wording. It leaves out branding, client names, the visitor’s answer selection, domains, booking or CRM links and signed-in accounts. Anything typed into the wording itself carries over.
+
+**Using the hosted pilot?** In **Admin → Templates → Import quiz**, select the same original file from **Download offline quiz**. The browser checks it locally. No file is uploaded. Check the headline, question, button and every answer. Choose **Selected creators**, match the intended client’s account and publish. Ask the client to open **Your apps → Refresh templates**. This shares a template. The client still has to build and publish an app separately.
+
+**If the file doesn’t open**, check whether the import hint mentions offline quizzes. An older builder may require quiz JSON. Use the original download, up to 16 KB. A browser’s saved copy or a hand-edited file may fail the format check. In the original quiz editor choose **Need a JSON file? → Download quiz data (JSON)**. For the invitation website’s developer export, click **Developer export · Test builds only**, confirm the client and headline, then choose **Download quiz data (JSON)**. In Admin, open the JSON file and review the wording again. A file can contain someone else’s wording, even if it passes the format check.
+
+**Moving a published quiz between libraries?** Keep a private copy before withdrawing a template or closing the old builder.
+
+1. In **Admin → Templates**, choose **First appointment** for a booking flow or **Funnel health check** for an offer. Change the wording, preview each result, select an audience and publish. You can also use an existing quiz.
+2. In **Your library**, choose **Download** on the published version. The `.quiz.json` file contains its name, headline, question, answer and recommendation pairs, and button text. It excludes the source identifiers, recipient list, revision history, client styling, booking destinations, connections and account records. Anything typed into the quiz wording remains part of the file.
+3. In the other builder, choose **Import quiz** and open that file. Review the draft, especially when somebody else wrote the copy. Import runs in your browser. No template is saved until you publish. Each quiz needs a distinct name. Reusing a starter or importing a matching name adds a copy label. **Cancel** discards the draft.
+4. Choose a new audience. To test privately, select a single verified creator and match their account reference. **Publish template** creates an independent version 1. Confirm the invited creator sees it and another creator does not. Updating or withdrawing either template leaves the other one intact.
+5. Have each client add their own business name, color and public HTTPS destination. Test the correct destination on desktop and mobile. A quiz file does not carry client apps, visitor records, custom domains, integrations, receipts or credits.
+
+**If another administrator tab saves first**, publishing stops. The current tab keeps your edits until you close it or reload. Use **Download draft** before reloading. Review the latest library, import the file as a new quiz, then choose the audience again. To update an existing version instead, open its latest version and reapply the intended edits. Downloading creates a local copy of the validated wording and leaves the library unchanged.
+
+For JSON imports, use a UTF-8 file up to 16 KB in `open-overskill-quiz` version 1 format. If the offline file won’t open in Admin, download quiz data from the original demo tab or choose **Download** in the template library. Extra or duplicate fields, unknown versions, embedded links, markup and common credential patterns are rejected. Automated checks cannot recognize every confidential phrase. Keep a separate installation backup for recovery. Downloading a file does not revoke copies that somebody else already holds.
+
+### Invite or remove a client
+
+**New hosted builders.** To let the agency decide when each client can sign in, have the host configure a named list in `OPEN_OVERSKILL_CREATOR_SUBJECTS` before `npm run hosted:init`. Replace the examples with the exact OIDC subjects for this application and distinct client names of up to 64 characters. Start each name with a letter or number. The names appear in Admin and Activity, so leave out emails and private identifiers. Use internal testers and fictional businesses during the pilot.
+
+```json
+[
+  {"subject":"client-a","label":"Northwind Design"},
+  {"subject":"client-b","label":"Cedar Fitness"}
+]
+```
+
+**Existing builders with direct access** keep their list of subject strings such as `["client-a","client-b"]`. Those accounts already have permission to sign in. The host edits the list and restarts on the original volume to change access. The local demo and direct installations have no **Client invitations** panel. Never mix formats, switch modes on an existing volume or initialize a new database to change access.
+
+**Agency approval.** On an active hosted plan, the designated administrator can invite one or two named clients from the host’s approved list. First check the saved brand and support email in a signed-out window.
+
+1. Open **Admin → Creators → Client invitations**. Check the client name and choose **Invite**. If a name is missing or incorrect, stop and ask the host to verify the account. Changing a name or subject and restarting withdraws that entry’s access. The replacement needs a new invitation.
+2. **Invite** grants sign-in access. The builder sends no email. You can [assign a template](#share-agency-templates) now. In that client’s active row, choose **Preview invitation → Copy message**. If copying is blocked, copy the selected text manually. Use **Copy workspace link** for just the address. Send the message or link privately to the client.
+3. **Awaiting first sign-in** means the client can start a fresh sign-in with their approved, verified account. The link alone grants no access. Choose **Refresh creators** after they sign in. **Access granted** confirms the account is linked. Match its reference for later changes. The client [creates a workspace](#5-help-a-creator) separately and starts with zero credits.
+4. Choose **Remove access** and confirm the client name to withdraw an invitation before or after the first sign-in. This ends that client’s builder sessions and blocks new sign-ins. Existing accounts remain listed as **Sign-in removed**. Saved work, receipts, balances and published sites remain in place. Pending work and open checkouts can still finish.
+   Connected client workspaces check for removal every 15 seconds while timers run. The old app view, embedded preview and receipt close when the builder confirms the session ended. An offline or sleeping browser can keep showing the old screen. Removal cannot recall downloaded content or revoke a separate preview link. Handle preview access and published pages separately.
+5. If you withdraw an invitation before first sign-in, its quiz selection becomes **Unavailable**. Reinviting creates a new invitation. Edit the template, remove the expired selection and explicitly select the new one. The same rule applies after a backup restore clears invitations. For clients who already signed in, check **Templates** for quizzes shared with the removed account. Previous selections remain recorded. If access should end permanently, edit the quiz, explicitly remove the unavailable recipient, and publish the next version for the remaining recipients. Withdraw the quiz if nobody should receive it. This leaves existing copies unchanged.
+6. To restore access, choose **Reinvite**. For a client who has signed in before, choose **Preview return message → Copy message** on their active row and send it privately. They use the same `/workspace` link and verified account to finish setup or reopen saved work. If work is missing, contact support before starting over. A paused client still needs **Resume** separately.
+
+**If the plan is inactive, activation is pending or the plan check is unavailable**, sign in to `/admin`. The limited view shows only current invitations and still allows **Remove access**. Inviting, reinviting and other changes require active access. If a request times out, reload and check the list before trying again. If the builder is unreachable or an account is at risk, restrict access at the host and identity provider, revoke affected sessions and contact support.
+
+### Manage the installation
+
+**Limits.** In **Admin → Builder**, set saved apps (1–100) and build requests per day (1–1,000). The same settings apply separately to each creator. This version enforces **100 saved apps and 50 requests per day** even before the first save. If you upgrade an installation with no saved settings, tell your clients about the daily limit. Existing saved settings, counts, apps and credits carry over.
+
+**Read the counts.** In **Admin → Creators**, choose **Refresh creators**. At the app limit, a client can still edit a saved app. At the daily limit, new builds and edits wait until midnight UTC or a limit increase. Each build or edit takes one request. A definite rejection frees it. Pending and uncertain submissions keep their place. Lowering a limit preserves past work and usage. Raising one leaves paused accounts paused. These counts cover this installation only. They cannot tell you the cost of a build, set a spending ceiling or change how many creator accounts your plan allows.
+
+**Pause or resume.** Creators lists accounts that have signed in, including people who have yet to create a workspace. Match the full account reference before acting. **Pause** prevents new workspace creation, checkout, generation and publishing here. A paused client can still sign in, open saved work and check a balance or receipt. The builder hides the payment link on refresh. Pause cannot recall an issued checkout, stop queued work or unpublish an app. Choose **Resume** to allow new actions. Ask the client to select **Refresh limits** in **Credits & account** and check the existing receipt before paying.
+
+**Changes.** Activity shows the latest ten administrator actions. The database records actor, action, target and time. It does not store a restore point with each action. Save known-good brand settings separately. If another tab saved first, reload and review the current values before saving.
+
+**Change the administrator.** If the builder uses managed invitations, arrange the transfer with support. For direct access, change the administrator subject in the secret store, restart and verify both identities. Use the same issuer. Revoke the departing administrator’s sessions separately.
+
+**Billing and continuity.** Use Billing to review renewal, receipts and the effective date before changing or canceling a plan. Contact the account representative for negotiated plans. If eligibility ends, clients with current workspace credentials and sign-in access can review saved work and receipts. New setup, builds, publishing and purchases are blocked. Preserve records, communicate service changes and arrange customer access with support before canceling. Cancellation does not automatically refund packs, transfer ownership, delete customer data or take published apps offline. Check the applicable agreement with Sales.
+
+**After the agency regains access.** In Admin choose **Check activation** for the original operator workspace. Ask each client to select **Refresh access** in their own tab. Check the available balance and any holds before resuming work. A client whose credential also expired needs to [verify their original account](CUSTOMER_AUTH.md#renew-expired-access). A separate client pause stays in effect until an administrator lifts it.
+
+**If you see Restored pilot**, your host recovered this installation from a backup. Compare the current list of approved clients and pauses with your own records before reinviting anyone. Ask support to reconcile payments and unfinished work. Sign in again and check the original invitation, app and receipt references. Recent work may be missing. A new invitation or a plan change cannot authorize a purchase, build, edit or publication on this copy. Use **Recovery help** for the client instructions.
 
 **Lost setup response.** If the existing account shows “recovery required,” verify the creator and account reference first. In **Creators** use **Locate existing workspace**. This reads the verified account binding without creating a workspace. **Recover lost access** appears only when the binding is known and the credential is missing. Confirming rotates the key once and invalidates the previous one. The key stays encrypted on the server. The original expiration remains. If lookup fails, the key expired, or rotation was interrupted, stop and contact support. Never reset the account to force another signup.
 
 **Interrupted renewal.** Ask the creator to refresh the workspace. If it still shows expired, verify the account reference and open **Creators → Check interrupted renewal**. This option requires a recorded renewal request. It checks for a newer, unexpired key on that same workspace. Only if that lookup succeeds, confirm **Recover lost access** and have the creator refresh again. An operator cannot grant a new term this way. Escalate mismatches to support.
 
-**Host stopped during a credential change.** A restart can leave a pending operation locked. Preserve the database and log timestamps. Ask support to reconcile the original request with the current workspace and key identifier before clearing any lock. Do not repeat the request or reset the account.
+**Host stopped during setup or recovery.** Preserve the original volume. Follow the [restart and recovery steps](HOSTED_PILOT.md#recover-interrupted-setup). The client can use **Check workspace status** without submitting another setup request. If **Setup failed** appears without a lookup option, check the invitation and operator eligibility with support. Never clear a pending request manually.
 
-**Integration.** An existing product can link to the workspace and share an approved OIDC provider. For a custom frontend, follow `/guide` and use your own authenticated server. The workspace and console block framing. The app preview uses an isolated frame. This version does not include a drop-in embedded agent, workspace tool marketplace or managed multi-tenant hosting.
+**Integration.** Link your client portal to `/workspace` and `/help` on the builder domain. On the hosted builder, `/guide` opens the setup section at `/white-label#setup`. In the local starter it opens the operator and API walkthrough. For shared sign-in or a custom frontend, follow [customer authentication and durable workspaces](CUSTOMER_AUTH.md) from the same release and use your own authenticated server. The workspace and console block framing. The app preview uses an isolated frame. This version does not include a drop-in embedded agent, workspace tool marketplace or managed multi-tenant hosting.
 
 ## 5. Help a creator
 
-1. Sign in using the original provider account, verify email and choose **Create workspace**. A matching email cannot claim an older account. A new live workspace starts with zero credits. Returning creators keep existing balances.
-2. Under **Credits & account**, review a pack and select **Buy existing pack**. Review the amount again on Whop. Return and choose **Refresh purchase**, then **Refresh balance** if needed. Only a confirmed grant affects the balance. A changed quote requires a new review. No operator markups or model keys are supported.
+**Before spending credits**, [check what the host has enabled](HOSTED_PILOT.md#supervise-the-first-paid-build). A restricted trial can end at the first preview. Confirm who can make a purchase, which actions are available and who handles billing questions. Client domains stay off during restricted trials.
+
+**To practice without spending**, [review one edit and one publication](HOSTED_PILOT.md#review-one-edit-and-one-publication) in the local demo. This simulates both steps. A working draft alone cannot confirm that live publication is available. Stop if the preview changes, the account differs or the service cannot verify the result.
+
+1. After the agency confirms access, open its `/workspace` address, choose **Continue securely** and sign in with the approved provider account and verified email. For first setup, choose **Create workspace**. A matching email cannot claim an older account. A new live workspace starts with zero credits. Returning creators keep existing balances.
+2. Under **Credits & account**, review a pack and select **Buy existing pack**. Review the amount again on Whop. Return and choose **Refresh purchase**. To see the updated balance, expand **Usage and billing details** if shown, then choose **Refresh usage and credits**. Only a confirmed grant affects the balance. A changed quote requires a new review. No operator markups or model keys are supported.
 3. Choose **New app**, describe the result and select **Build app**. Inspect the preview. Ask for a specific edit and wait for completion. Under **Your apps**, reopen the saved app after signing out and back in.
 4. Choose **Publish** only when ready for a public site. Share the confirmed published link. Pending, verifying and preview states are not confirmation. A terminal publication issue can be refreshed against the same receipt.
-5. Use **Credits & account** to check available usage data. When only a balance is reported, detailed usage can be unavailable. Reserved or unavailable funds can prevent a new build. For a refund review, include the receipt reference and time. Never send card numbers, authentication cookies, private keys, passwords or login links.
+5. In **Credits & account → Workspace limits**, check saved apps and today’s requests. Choose **Refresh limits** after your agency makes a change. Returning to the tab also checks your access. Check available credits separately. When only a balance is reported, detailed usage can be unavailable. Reserved or unavailable funds can prevent a new build. For a refund review, include the receipt reference and time. Never send card numbers, authentication cookies, private keys, passwords or login links.
+
+### What if a second tab changed the app?
+
+If you see **This app changed**, choose **Refresh state** in the editor. Your unsent text stays in the box. Check the latest preview, revise your request if needed, then choose **Send app changes** once. Refreshing does not submit the edit. The rejected edit uses no credits or daily build slot. The other tab’s accepted work can still use credits.
+
+### I saw an error. Did my request go through?
+
+An error can arrive after work has started. If the builder shows a pending or unconfirmed request, stay in the same workspace. Choose **Check build receipt**, **Check edit receipt** or **Check publication receipt** when offered. This checks the original request without submitting another one.
+
+If the client already has a publication reference, ask them to open that app in **Your apps**. For **Publication unconfirmed**, choose **Check link again**. The app may already be live. For **Publication failed**, choose **Check request again**. Both actions read the existing request. Record the reference and approximate time privately. Wait for **Open app** and check that version before sharing. Avoid a second publication or a new purchase while investigating.
+
+- **Still waiting** means the outcome is unclear. A build or edit can still count against today's limit. Keep the app reference and approximate time for support. Avoid submitting a second request, even after signing back in.
+- **Accepted** means work started. Wait for the updated preview or **Open app**. Check the result before sharing a link.
+- **Rejected** means this attempt did not start. Check the reason and the latest saved version before trying again. In a supervised trial, ask the host whether another attempt is approved.
+
+### Send each answer to the right place
+
+A marketing agency can give several businesses one quiz. Each creator sets their own links. The template file contains no client links or custom routing.
+
+1. Select **Try a template before buying** on the empty balance screen or choose **New app → Campaign templates**. Pick a quiz. You can try the answers in the editor even at zero credits.
+2. Enter the business name and question. If your calendar is still being set up, leave **Booking or funnel URL** blank and save your quiz. Before building, add a public HTTPS address here, even if every answer has its own link. Use a fictional business and example URLs in the pilot.
+3. Open **Links by answer**. Each checked answer needs button text and a valid link before you save. Uncheck it to use the template button and the default URL. Try this example.
+
+| Visitor answer | Button | Destination |
+| --- | --- | --- |
+| Just exploring | Explore packages | A ClickFunnels offer page |
+| Ready to talk | The default booking button | A HighLevel calendar |
+| Existing customer | Contact support | A help page |
+
+4. Try each answer and check the displayed button and address. No link opens from the editor. To pause, choose **Save & review credits** or, if funded, **Save for later**. Wait for **Quiz saved** before closing. Saving is free. It creates no app, checkout or public preview.
+5. Sign back in with the same account and choose **Resume quiz** under **Your apps** or **Credits & account**. Confirm your available balance after any purchase. Review every link, then choose **Build from template**. An accepted build moves your work into **Your apps**. If the outcome is uncertain, check the receipt before doing anything else.
+6. A live build or edit uses credits. Review every generated button and verify the exact URL in the resulting app. Recheck after publishing. To remove a custom link, open **Edit campaign**, uncheck that answer and select **Apply changes**. Confirm that the default now appears before republishing.
+
+**Saving and access.** Each creator can save one unbuilt quiz. If you left the main link blank, the saved quiz shows a reminder until you add it and save again or build. Resume it to save changes or choose **Discard quiz** and confirm before saving another. Cancel leaves the last save intact. A stale tab cannot overwrite it. Reload to check the current save. If the agency changes the version or audience, the old save may be unavailable. Check with the agency before discarding it. Unsaved form changes, prompts and edits to existing apps still need their original tab.
+
+**For the host.** The builder stores the saved fields encrypted on its private volume until discarded or used in a confirmed submission. Volume backups can retain earlier saves. Use a version of the restore checker that supports a blank main link for unfinished quizzes. Earlier versions reject these backups. Restoring an older backup can bring back an older version. Check access and reconcile any subsequent orders and builds before resuming. The administrator’s template download omits client answers and destinations. After a build the hosted preview has separate visibility rules. Keep using fictional data in this pilot.
+
+These buttons direct visitors to other sites. They do not authorize a CRM, sync a contact or send quiz answers to the destination. Check the external site’s own access and data collection rules separately.
+
+### Change a campaign after publication
+
+Suppose your agency gives you a quiz that books consultations. You want to point it at a new HighLevel calendar or ClickFunnels offer.
+
+1. Reopen the original app under **Your apps**. Choose **Edit campaign**, change the destination and select **Apply changes**. This edit uses workspace credits on a live installation.
+2. When **Unpublished changes** appears, check the question, every result and the exact booking or funnel address in the new preview. Use **Check live site → Open live site** to compare the previous release in a new tab. The check also shows DNS and HTTPS status where enabled. It cannot change a domain or publish an edit. In the local demo, **Check demo site** shows the simulated domain status and **Previous demo** opens the owner-only copy.
+3. If you see a warning that the app changed in another tab, choose **Refresh state**. Check the latest preview again. Refreshing never publishes the update.
+4. Select **Publish** once. Choose **Open app** to check the live result in a new tab. If the new tab can’t confirm it, close that tab and reopen the saved app under **Your apps**. Use **Copy public link** for the visitor address. Both actions check the publication again. If the link can’t be confirmed, choose **Check link again**. This won’t publish or copy anything. Wait for **Open app** and choose **Copy public link** again. If the warning persists, keep the link private and give support the reference shown. If your browser blocks copying, copy the selected address manually. Open it in a signed-out browser and check every answer. The URL can stay the same across updates. Confirm the new question and destination before sending visitors to the page. In the demo, choose **Publish demo** and reload the owner-only demo link.
+
+If publication remains unconfirmed, refresh the same request and contact support with the app name and time. Avoid submitting a second request based on an older working link. A booking link alone does not send quiz answers or connect a CRM.
+
+### Review activity or find an earlier payment
+
+Under **Credits & account → Workspace limits**, the client can choose a day on the chart or focus it and use the arrow keys. **Last 30 days** includes today and the preceding 29 UTC dates. A day is active when it has at least one request here. New apps, edits and pending requests count toward activity. A confirmed rejection releases the original request. Check the separate balance for available credits. These counts cannot tell you how many credits a job consumed.
+
+For the current order choose **Refresh purchase**. Once the receipt shows **Payment confirmed**, choose **View balance** to jump to the workspace credits. This does not start a build. For a prior pack, expand **Previous purchases** and use **Older** or **Newer**. Find the original date, price, pack size and receipt reference. **Check status** asks Overskill about that one purchase, then refreshes the workspace balance. It cannot start or resume a payment. Earlier receipts cover this client's confirmed orders in this installation, including reversals. A failed check leaves the saved state visible with a warning. Keep the Whop confirmation for anything missing and contact the billing responder.
+
+**A client came back before payment was confirmed.** Ask the client to sign in with the account that started the purchase. **Waiting for payment confirmation** means the original order is still pending. **Refresh purchase** checks the same receipt. If the order stays pending or the client left checkout unfinished, have the billing responder check the original order before suggesting any next payment step. Leave the saved quiz and workspace intact. Never ask the client to pay a second time as a test.
+
+**Two tabs disagree about a payment.** Ask the client to close any old payment page, keep one workspace tab open and refresh the original receipt. Compare the receipt reference, workspace and available balance. Check **Previous purchases** for older orders. If the status is unclear, escalate privately to the payment team before the client tries again.
+
+**Payment processing**, **Payment failed** or **Checkout expired** all mean the client should leave the old payment link closed. Use **Refresh purchase** on the same order. While the page is open it checks a processing payment for up to two minutes. A late confirmation can still appear on the original receipt. For a failure, an expired order or a status that stays unclear, ask the billing responder to check the receipt before another attempt. A payment confirmation alone cannot authorize a supervised build.
+
+### Help a client after a payment reversal
+
+Ask the client to keep unsaved work open and [check available credits and holds](CUSTOMER_AUTH.md#funding-before-a-build) in a separate tab under **Credits & account**. They can read their saved work when new builds pause. A refund can remove the remaining credits from a pack. A dispute can reverse the full grant after some credits were used. Both can show **Payment reversed**. A pending or partial refund can still show **Payment confirmed**.
+
+Have the authorized payment responder check the original payer, settlement and ledger entries for that workspace. Do not ask the client to pay again to investigate a missing payment. Do not infer a cash refund, amount owed or resolution date from a negative credit balance. The agency cannot move credits between clients or issue refunds through this console.
+
+### Connect a client domain
+
+Your **builder** address is where the agency and clients sign in. An **app** address is where visitors use one published campaign. A **booking or funnel link** is where the campaign sends a prospect. A HighLevel calendar or ClickFunnels funnel link does not grant the app permission to read contacts, save answers or sync form submissions.
+
+| Address | Who manages it | Example |
+| --- | --- | --- |
+| Builder | Agency and host | `build.youragency.example` |
+| Campaign | Signed-in client and DNS administrator | `quiz.client.example` |
+| Next step | Client’s booking or funnel administrator | `https://book.client.example/intro` |
+
+The examples above illustrate the roles. Use your actual addresses for live service. A client needs an enabled installation, an active operator, a confirmed publication and room for another domain on that app or workspace. **Buying credits adds no domains.** A client without an allowance can keep using **Open app**. The builder cannot buy or renew a domain, grant an allowance, edit a DNS zone or change the agency login address.
+
+1. In the client’s account open **Your apps**, pick the published campaign, and verify the existing link. Start with a dedicated, unused subdomain. Get the owner’s consent. Record the previous DNS settings privately. Avoid a name used for a website, mail, login or the builder itself.
+2. Choose **Custom domains**. Enter the hostname alone without `https://`, `www.`, a port or a path. Confirm **I manage this domain** and choose **Connect domain**. The first working address may become primary automatically. Registration with the app service does not prove ownership.
+3. Open **DNS records**. In the DNS provider, copy each record’s type, name, value and TTL. For a subdomain the name displayed is complete. If the provider adds the zone suffix, enter only the portion before it. Set the routing CNAME to DNS only. Stop if a record conflicts. Ask your DNS administrator to review it before replacing anything.
+4. Root domains need a provider that supports a root CNAME or equivalent flattening. The displayed `@` and `www` records can affect both sites. DNS ownership and certificate records may arrive later. Follow the current records and use only one validation method for each name. If your host cannot support them, use an unused subdomain. Keep verification records in place for renewal.
+5. Choose **Check status** after the records propagate. DNS verification and HTTPS activation are separate. If you switch tabs while checking DNS, choose **Refresh domains** when you return. A working app can outlast a domain removed by a teammate. Once **Visit site** appears, open the exact address in a signed-out browser on desktop and mobile. Verify this client’s brand, every quiz result and the booking destination. Confirm that a visitor cannot open drafts, billing or another client’s data. Only then share it. Use **Make primary** on a working address if needed.
+6. To retire an address, arrange an alternate working link and update campaign traffic first. Select **Remove domain**, type the full hostname and choose **Confirm removal**. Verify the address is detached, have the DNS administrator remove stale routing and validation records, and confirm the replacement works. The app and its balance remain. Do not hand off a name with stale records.
+
+If setup stalls, reopen **Custom domains** to read the provider’s current list. An unconfirmed change can block another request. Avoid repeated submissions. Send the agency the app reference, affected hostname, time and current DNS and HTTPS labels through a private channel. Omit cookies, validation values and private keys. Before cancelling access, agree who will maintain each active address and who can remove it. A paused account or suspended installation may need operator help.
 
 ## Troubleshooting and maintenance
+
+**A build, edit or publication stops responding.** Return to the same account and open **Your apps**. If offered, use **Check build receipt**, **Check edit receipt** or **Check publication receipt**. Checking looks up the earlier request. It never submits the work again. A confirmed build can still fail later. For publication, wait for **Open app** and verify the result before sharing it.
+
+If a request stays on hold, give support the app or build reference and approximate time with time zone. Keep prompts, passwords and keys private. An explicit decline removes an unfinished first app or restores the previous version. In a supervised trial, stop and contact support. A decline does not renew the trial allowance. On a standard installation, review your access and balance before choosing whether to send a new request. See [operator recovery](HOSTED_PILOT.md#recover-a-build-or-edit) for service requirements.
 
 | Symptom | Next action |
 | --- | --- |
 | Sign-in loops or secure login is missing | Check the exact hostname, HTTPS, issuer, client, verified email and callback. Start from a fresh browser tab. Keep one login attempt per browser. |
-| Setup refused, duplicate account or capacity reached | Check the approved operator and capacity. Ask support to reconcile the original identity. Never create a second account to recover an existing workspace. |
+| Client sees the guest list message | [Check the invitation](#invite-or-remove-a-client) and the exact provider account. Ask the client to open a fresh workspace tab and sign in again. Avoid reusing a sign-in attempt started before the invitation. |
+| The agency has reached its workspace limit | Confirm available capacity with support. Once confirmed, have the client return with the same verified account and choose **Create workspace** again. Removing an invitation does not delete a workspace. |
+| Too many workspaces requested at once | Have the client wait one minute before choosing **Create workspace** again with the same account. Refreshing the page never retries setup. |
+| Setup pending, needs review or duplicate account | Choose **Check workspace status**. Ask support to reconcile the original identity, including failures recorded by an older installation. Never clear a hold or create a second account. |
 | No packs or no balance | Check activation and creator access. Confirm pack support with the service. A blank balance is unknown. Do not manually grant credits. |
-| Pending, failed, expired or duplicate payment | Refresh the saved purchase. If unresolved, ask support to reconcile it before paying again. Include time, amount and receipt. A refund updates the service ledger. |
+| Pending, failed, expired or duplicate payment | In **Credits & account**, choose **Refresh purchase**. Give support the account reference, receipt reference, UTC time, pack size and original price privately. If there is no receipt, share the request reference privately and [ask the host to check the original request](HOSTED_PILOT.md#trace-a-pack-request-without-a-receipt). Resolve any uncertainty before another payment. |
+| Return link differs from the latest receipt | Check the account and workspace. Choose **Return to workspace** and open **Credits & account → Previous purchases**. If the receipt is missing, use the original payment confirmation for support. Avoid rebuying or sharing the checkout link. |
+| Payment reversed or partial reversal | Check the balance separately. A dispute or refund can cause a reversal. The receipt shows original totals. A pending or partial refund can still show **Payment confirmed**. Have the billing responder verify the payer, refund amount, credit adjustment and remaining usage before confirming the outcome. |
+| App or daily limit reached | Check **Workspace limits**. At the app limit, open an existing app. At the daily limit, wait for the displayed reset or ask the administrator to change the limit. Buying credits won’t raise either limit. |
+| New actions paused or limits unavailable | Refresh limits. For a pause, ask the agency to verify the account reference and resume access. If limits still won’t load, contact support before submitting anything. |
+| Supervised build failed or cancelled | Keep the saved app and choose **Review credits**. **Check build status** reads the same job. [Contact support](HOSTED_PILOT.md#recover-a-build-or-edit) with the app reference and time before trying again. |
 | Build interrupted or uncertain | Refresh the existing app. Keep the operation record. Do not repeat a potentially accepted request. |
 | Empty preview | Confirm the exact HTTPS origin is approved for previews and the current job completed. Check frame permissions with the host. |
 | Publication stalled, failed or superseded | Refresh the original app. Contact support with the publication reference before reissuing a request. Never substitute another deployment’s URL. |
 | Access worked previously but now fails | Check eligibility, identity and credential expiry. A Free workspace credential expires within 30 days, even with paid credits. After expiry, use **Verify your account** and **Confirm renewal** within five minutes. Escalate unresolved, revoked or unavailable access to support. |
 | Lost credentials or corrupted storage | Stop writes, retain current files, and restore a consistent backup with the matching key in isolation. Contact support for reviewed key recovery. Do not edit the ledger, rotate a lost key blindly or recreate the creator. |
 
-Use a SQLite-aware online backup or take a consistent offline snapshot including WAL data. Verify restore regularly in an isolated environment with provider access disabled. Before starting the restored service, follow the [offline restore check](CUSTOMER_AUTH.md#offline-restore-check) on a standalone copy. Confirm the original key can decrypt creator records, review pending writes and reconcile restored sessions and pauses before reopening access. Preserve the original installation identity. Restrict and audit backup access. For deletion, export, domain changes or offboarding, agree on data handling with the operator and Overskill support. This release has no automated account portability or deletion workflow.
+Hosted administrators can [back up and restore the agency](HOSTED_PILOT.md#back-up-and-restore-the-agency) to a separate private volume. Restored users must sign in again. A hosted restore clears all managed invitations. Check current approvals and pause settings before inviting anyone back. Verify client access, interrupted work and payments with the operator before reopening. For other installations, follow the [offline restore check](CUSTOMER_AUTH.md#offline-restore-check) on a consistent, standalone SQLite snapshot. Preserve the original installation identity. Restrict and audit backup access. For deletion, export, domain changes or offboarding, agree on data handling with the operator and Overskill support. This release has no automated account portability or deletion workflow.
 
 Creators can contact the configured operator at `/help`. Operators can contact [support@overskill.com](mailto:support@overskill.com) with the workspace number, account reference, affected app or receipt, UTC time and sanitized error. Use [sales@overskill.com](mailto:sales@overskill.com) for plans, agreements and capacity.
 
 ## Acceptance checks for the host
 
-Run in a clean checkout with no live secrets or environment files. The browser suite needs Chromium and OpenSSL with `-addext` support.
+Use a clean checkout in a POSIX shell before running `npm run setup`. Leave any existing environment files and customer storage in their original checkout. Keep the test environment free of live credentials. The browser suite needs Chromium, WebKit and OpenSSL with `-addext` support.
 
 ```sh
-npm ci
+npm ci --include=dev
 npm run typecheck
-node --test tests/*.cjs
+npm test
 npm run build
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run test:e2e
 ```
 

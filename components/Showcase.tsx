@@ -1,23 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, Clipboard,
-  Code2, Github, Link2, Pencil, RotateCcw, Sparkles, Terminal, Users,
+  Code2, Github, Link2, Pencil, RotateCcw, Sparkles, Terminal,
 } from "lucide-react";
 import { BrandMark, BrandName } from "@/components/BrandMark";
-import { examples, findExample, sourceUrl, type Example } from "@/lib/showcase";
-import { examplePreview } from "@/lib/example-preview";
+import { examples as allExamples, findExample, sourceUrl, quizAdmin, type Example } from "@/lib/showcase";
+import { exampleMark, examplePreview } from "@/lib/example-preview";
 import s from "./showcase.module.css";
+import { AgencyExample, initialBrand } from "./AgencyExample";
 
+// Keep the quiz and the optional billing guide in the same fictional agency.
+// The sample name stays in memory and never enters a URL or an account.
+export const SampleAgency = createContext({
+  builder:initialBrand, client:0, setClient:(_index:number)=>{},
+});
+
+const examples = [...allExamples].sort((a,b) => Number(b.id === "agency") - Number(a.id === "agency"));
 const source = sourceUrl + "/blob/main/";
-const setup = [
-  "git clone " + sourceUrl + ".git",
-  "cd open-overskill",
-  "npm ci",
+const setupSteps = [
+  "npm ci --include=dev",
   "npm run setup",
   "npm run doctor -- --customer",
-  "npm run dev",
 ].join("\n");
 
 function Copy({label, value, icon = false}: {label:string; value:()=>string; icon?:boolean}) {
@@ -47,10 +52,20 @@ function Copy({label, value, icon = false}: {label:string; value:()=>string; ico
   </div>;
 }
 
-function Examples({example, select, local}: {example:Example;select:(e:Example)=>void;local:boolean}) {
+function Examples({example, select, mode, agencyName}: {example:Example;select:(e:Example)=>void;mode:"demo"|"agency"|"website";agencyName:string}) {
   const [edited, setEdited] = useState(false);
   const [brand, setBrand] = useState("");
   const [naming, setNaming] = useState(false);
+  const [lastId, setLastId] = useState(example.id);
+  const previewName = brand || (example.id === "agency" ? agencyName.trim() : "");
+  // Tab clicks, the starter shortcut and browser history can all change the app.
+  // Never present an edit to one example as an edit to another.
+  if (lastId !== example.id) {
+    setLastId(example.id);
+    setEdited(false);
+    setNaming(false);
+    setBrand("");
+  }
   const tabs = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLSpanElement>(null);
   useEffect(()=>{
@@ -64,11 +79,12 @@ function Examples({example, select, local}: {example:Example;select:(e:Example)=
     }
     place(!indicator.style.width);
     const onResize=()=>place(true);
-    window.addEventListener("resize",onResize);
-    return ()=>window.removeEventListener("resize",onResize);
+    const observer=new ResizeObserver(onResize);
+    observer.observe(bar);
+    return ()=>observer.disconnect();
   },[example.id]);
   const choose = (item:Example) => {
-    select(item); setEdited(false); setNaming(false);
+    select(item);
     window.history.replaceState(window.history.state,"","/?example="+item.id+"#examples");
   };
   function move(event:KeyboardEvent<HTMLButtonElement>, index:number) {
@@ -77,7 +93,8 @@ function Examples({example, select, local}: {example:Example;select:(e:Example)=
     event.preventDefault();choose(examples[dest]);
     tabs.current?.querySelectorAll("button")[dest].focus();
   }
-  return <section id="examples" aria-label="Interactive builder examples" className={s.gallery}>
+  return <section aria-label="Interactive builder examples" className={s.gallery}>
+    <p className={s.demoFlag}>Scripted demo · Fictional brands · No live AI or charges</p>
     <div className={s.toolbar}>
       <div className={"t-tabs "+s.tabs} role="tablist" aria-label="Choose your audience" ref={tabs}>
         <span className="t-tabs-pill" ref={pill} aria-hidden="true"/>
@@ -94,12 +111,12 @@ function Examples({example, select, local}: {example:Example;select:(e:Example)=
           setBrand(String(new FormData(event.currentTarget).get("brand") || "").trim());
           setNaming(false);
         }}>
-          <label>Preview your builder name<input name="brand" maxLength={36} placeholder={example.name} defaultValue={brand} autoFocus autoComplete="off"
+          <label>Preview your builder name<input name="brand" maxLength={36} placeholder={example.name} defaultValue={previewName} autoFocus autoComplete="off"
             onKeyDown={e=>{if(e.key==="Escape")setNaming(false)}}/></label>
           <button type="submit">Apply</button>
           <button type="button" onClick={()=>setNaming(false)}>Cancel</button>
-        </form> : <div className={s.logo}><span>{example.mark}</span>
-          <button type="button" onClick={()=>setNaming(true)} aria-label="Preview your builder name" title="Preview your builder name">{brand || example.name} <Pencil size={14}/></button>
+        </form> : <div className={s.logo}><span>{exampleMark(example,previewName)}</span>
+          <button type="button" onClick={()=>setNaming(true)} aria-label="Preview your builder name" title="Preview your builder name">{previewName || example.name} <Pencil size={14}/></button>
         </div>}
         {brand && !naming && <button className={s.clear} onClick={()=>setBrand("")}>Private preview · Reset name</button>}
         <p className={s.audience}>{example.description}</p>
@@ -113,83 +130,185 @@ function Examples({example, select, local}: {example:Example;select:(e:Example)=
             {edited ? <>Undo edit <RotateCcw size={15}/></> : <>Try this edit <ArrowRight size={15}/></>}
           </button>
         </div>
-        <small>Interactive sample · No AI calls or charges</small>
+
       </div>
       <iframe key={example.id+String(edited)} className={s.frame} title={example.title+" interactive example"}
-        sandbox="" referrerPolicy="no-referrer" srcDoc={examplePreview({demoExample:{id:example.id,edited}},brand)} />
+        sandbox="" referrerPolicy="no-referrer" srcDoc={examplePreview({demoExample:{id:example.id,edited}},previewName)} />
     </div>
     <div className={s.caption}>
-      <span>Try your name with the pencil. Shared links use the original sample.</span>
-      <a href={local?"/admin?example="+example.id:"#setup"}>Set up this example <ArrowRight size={16}/></a>
+      <span>The pencil changes the name on this screen. Shared links show the original.</span>
+      {mode === "agency" ? <a href="#setup">See quiz setup <ArrowRight size={16}/></a> :
+        <a href={mode==="demo"?"/admin?example="+example.id:"#setup"}>Set up this example <ArrowRight size={16}/></a>}
     </div>
   </section>;
 }
 
-export function Showcase({local, initial}: {local:boolean; initial?:string}){
+type ShowcaseProps = {
+  local: boolean;
+  // The standalone page describes the download on GitHub. An installation
+  // describes its own Admin, even when demo accounts have been disabled.
+  installed?: boolean;
+  initial?: string;
+  operatorLink?: ReactNode;
+  afterExamples?: ReactNode;
+  headerAction?: ReactNode;
+  footerAction?: ReactNode;
+};
+
+export function Showcase({local, installed=local, initial, operatorLink, afterExamples, headerAction, footerAction}: ShowcaseProps){
+  const agency = installed && !local;
+  const mode = local ? "demo" : agency ? "agency" : "website";
+  const gallery=useRef<HTMLDetailsElement>(null);
+  const [brand,setBrand]=useState(initialBrand);
+  // The website tells the gym story. Installed demos retain their original client.
+  const firstClient = mode === "website" ? 1 : 0;
+  const [client,setClient]=useState(firstClient);
+  const [guideVersion, setGuideVersion]=useState(0);
+  function resetAgency(){
+    setBrand(initialBrand);
+    setClient(firstClient);
+    setGuideVersion(version=>version+1);
+  }
   const [example, setExample] = useState<Example>(findExample(initial) ?? examples[0]);
   useEffect(()=>{
     function readUrl(){
       const params=new URLSearchParams(window.location.search);
       setExample((params.getAll("example").length===1 && findExample(params.get("example"))) || examples[0]);
     }
-    readUrl();window.addEventListener("popstate",readUrl);
-    return ()=>window.removeEventListener("popstate",readUrl);
+    function respond() {
+      readUrl();
+      if (gallery.current && (location.hash === "#examples" || (!location.hash && findExample(new URLSearchParams(location.search).get("example"))))) {
+        gallery.current.open=true;
+        gallery.current.scrollIntoView({block:"start"});
+      }
+    }
+    respond();
+    window.addEventListener("hashchange",respond);
+    window.addEventListener("popstate",respond);
+    return ()=>{window.removeEventListener("hashchange",respond);window.removeEventListener("popstate",respond);};
   },[]);
-  const operator = local ? "/white-label" : source+"WHITE_LABEL.md";
+  const operator = installed ? "/white-label" : source+"WHITE_LABEL.md";
+  const setup = local ? setupSteps : `git clone ${sourceUrl}.git\ncd open-overskill\n${setupSteps}`;
   return <div className={s.site}>
     <header className={s.nav}>
       <a href="/" className="wordmark" aria-label="Open Overskill home"><BrandMark/><span><BrandName lightClassName="wordmark-light"/></span></a>
       <nav aria-label="Main navigation">
-        <a href="#examples">Examples</a>
-        <a href={operator}>White label</a>
-        <a href={local?"/guide":"#setup"}>Quickstart</a>
-        <a href={sourceUrl}><Github size={16}/> GitHub <ArrowUpRight size={13}/></a>
+        <a href="#access">What’s available</a>
+        {operatorLink ?? <a href={operator}>White label</a>}
+        <a href="#examples" onClick={()=>{if(gallery.current)gallery.current.open=true}}>More examples</a>
+        <a href="#setup" className={s.navSource}><Code2 size={16} aria-hidden/>{agency ? "Quiz setup" : local ? "Get the code" : "Free starter setup"}</a>
+        {headerAction}
       </nav>
     </header>
     <main>
-      <section className={s.hero}>
-        <a className={s.license} href={source+"LICENSE"}><i/> MIT LICENSE <span>/</span> NEXT.JS + TYPESCRIPT <ArrowUpRight size={13}/></a>
-        <h1>We open sourced<br/><em>Overskill’s builder UI.</em></h1>
-        <p>Give your customers an AI app builder with your name on it. Fork the starter interface, admin console and API adapter. Overskill runs live generation.</p>
-        <div className={s.actions}>
-          <a className="button primary" href="#examples">Try the examples <ArrowRight size={16}/></a>
-          <a className="button secondary" href={sourceUrl}><Github size={17}/> Get the source</a>
+      <AgencyExample mode={mode} brand={brand} setBrand={setBrand} client={client} setClient={setClient} onReset={resetAgency}/>
+      <section className={s.access} id="access" aria-labelledby="real">
+        <h2 id="real">What can I use today?</h2>
+        <div className={s.paths}>
+          <article>
+            <span>{local ? "Local demo · Sample clients" : agency ? "Agency installation" : "Free · Open-source starter"}</span>
+            <h3>{installed ? "Give a client your quiz" : "Run the artwork approval demo"}</h3>
+            <p id="starter-scope">{installed
+              ? "This installation can turn your offline quiz into a reusable template. In Admin, choose who gets a copy. Only your selected clients can use it here."
+              : "The GitHub starter can’t import your quiz yet. Use Download offline quiz above to keep a playable copy. In the starter, try preset edits and approve a sample design."}{installed && " The version on GitHub may differ."}</p>
+            {installed ? <a href="#setup">{local ? "Share a quiz with a demo client" : "See quiz setup"} <ArrowRight size={15} aria-hidden/></a> :
+              <a href="/?example=agency#examples" onClick={event=>{
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0 || !gallery.current) return;
+                event.preventDefault();
+                // Stay on the same document so the quiz, name and results survive.
+                window.history.pushState(null,"",event.currentTarget.href);
+                setExample(examples[0]);
+                gallery.current.open=true;
+                gallery.current.querySelector<HTMLElement>("#tab-agency")?.focus({preventScroll:true});
+                gallery.current.scrollIntoView({block:"start"});
+              }}>Try the artwork portal <ArrowRight size={15} aria-hidden/></a>}
+            <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-describedby="starter-scope"><Github size={17} aria-hidden/>{installed ? "Get the code on GitHub" : "Get the starter on GitHub"} <ArrowUpRight size={15} aria-hidden/></a>
+            {!installed && <a href="#setup">See starter setup <ArrowRight size={15} aria-hidden/></a>}
+          </article>
+          <article>
+            <span>Paid pilot · Not open yet</span>
+            <h3>Give clients your own AI builder</h3>
+            <p>The hosted service hasn’t launched. After approval, your agency would pay for the builder on its own domain. Each client would buy their own AI credits. Buying a plan alone won’t turn on live AI.</p>
+            {installed
+              ? <a href="/white-label#eligibility">Ask about the pilot <ArrowRight size={15} aria-hidden/></a>
+              : <a href={`mailto:sales@overskill.com?subject=Open%20Overskill%20agency%20pilot&body=${encodeURIComponent("Can my agency join the branded builder pilot? Please confirm the exact agency workspace number, plan, price, renewal and cancellation terms, domain setup and activation steps before we buy.")}`}>Ask about the pilot by email <ArrowUpRight size={15} aria-hidden/></a>}
+          </article>
         </div>
       </section>
-      <Examples local={local} example={example} select={setExample}/>
+      <details ref={gallery} className={s.more} id="examples">
+        <summary><span>More examples</span><ChevronRight aria-hidden size={20}/></summary>
+        <p>These apps come with the free starter. Choose one and try a preset edit. <a href="#agency">Try the working quiz</a> separately. Your quiz edits stay in this tab until you reload.</p>
+        <Examples mode={mode} example={example} select={setExample} agencyName={brand}/>
+      </details>
+      <SampleAgency.Provider key={guideVersion} value={{builder:brand.trim() || initialBrand, client, setClient}}>{afterExamples}</SampleAgency.Provider>
       <section className={s.steps} id="setup">
         <div>
-          <div className={s.kicker}>Run it yourself</div>
-          <h2>Make {example.name}<br/>your own.</h2>
-          <p>Start with Node.js 22.23 or newer. The local demo uses fictional accounts and simulated builds. No key or card required.</p>
-          <ol>
-            <li>Open {local ? <a href={"/admin?example="+example.id}>Admin</a> : <code>127.0.0.1:3577/admin?example={example.id}</code>} in the local demo. Explore as Alice, load {example.name} and save.</li>
-            <li>Open <code>/workspace</code> in a private window. Continue as Bob, create a workspace and choose <strong>{example.title}</strong>.</li>
-            <li>Build, try the suggested edit, then publish the demo. Sign back in to reopen the same app.</li>
-          </ol>
+          {agency ? <>
+            <div className={s.kicker}>Agency installation · Live settings</div>
+            <h2>Share a quiz from Admin.</h2>
+            <p>This page uses sample data. Admin changes can affect real clients. Use the approved agency account.</p>
+            <ol>
+              <li>Choose <strong>Download offline quiz</strong>. Open the file to play the quiz as a visitor.</li>
+              <li>In <a href="/admin">Admin</a>, choose <strong>Templates → Import quiz</strong>. Select the file you just played and check the headline.</li>
+              <li>Choose <strong>Selected creators</strong> and verify the client’s account before sharing. Publishing a template does not publish an app.</li>
+            </ol>
+          </> : local ? <>
+            <div className={s.kicker}>Local demo · Fictional accounts</div>
+            <h2>Give one client your quiz.</h2>
+            <p>You’re already running the starter. Alice runs the agency. Bob is her client. This demo uses no live AI or payments.</p>
+            <ol>
+              <li><a href="#quiz-editor" onClick={()=>{
+                const editor=document.getElementById("quiz-editor");
+                if (editor instanceof HTMLDetailsElement) editor.open=true;
+              }}>Edit this client’s quiz</a> and choose <strong>Download offline quiz</strong>. Open the file to try it as a visitor.</li>
+              <li><a href={quizAdmin} target="_blank" rel="noopener noreferrer">Open quiz setup in a new tab</a>. Choose <strong>Explore as Alice</strong>, save the agency brand and follow the steps to create Bob’s workspace in a private window.</li>
+              <li>As Alice, choose <strong>Templates → Import quiz</strong> and open that same file. Check the headline, select only Bob and publish the template. Bob can now use his own copy.</li>
+            </ol>
+          </> : <>
+            <div className={s.kicker}>Public code · Local demo</div>
+            <h2>Run {example.name} on your computer.</h2>
+            <p>This free starter runs a separate demo with fictional accounts and preset edits. Quiz import is still in testing. To keep the quiz you edited above, choose Download offline quiz. You can play that file without installing anything.</p>
+            <ol>
+              <li>Run the setup commands, then open <code>127.0.0.1:3577/admin?example={example.id}</code>. Explore as Alice, load {example.name} and save.</li>
+              <li>Open <code>/workspace</code> in a private window. Continue as Bob, create a workspace and choose <strong>{example.title}</strong> from the gallery demo.</li>
+              <li>Try a sample edit and publish a private preview. Sign back in to open it again.</li>
+            </ol>
+          </>}
         </div>
-        <div className={s.install}>
+        {agency ? <div className={s.install}>
+          <p>Check activation and client access before sharing. Live AI can use paid credits. The pilot requires separate approval.</p>
+          <a href="/white-label#setup">Review agency setup <ArrowUpRight size={15} aria-hidden/></a>
+          <a href="/help">Client help <ArrowUpRight size={15} aria-hidden/></a>
+        </div> : <div className={s.install}>
+          <p>{local ? "For a fresh copy, run these commands in a clean starter folder." : "Run these commands in a new folder."} Use Node.js 22.23 or newer. No key or card required.</p>
           <div className={s.code}>
             <div><span><Terminal size={16}/> Terminal</span><Copy label="Copy commands" value={()=>setup}/></div>
             <pre><code>{setup}</code></pre>
           </div>
-          <a href={source+"SETUP_WITH_AN_AGENT.md"}>Set up with a coding agent <ArrowUpRight size={15}/></a>
-          <a href={source+"EXAMPLES.md"}>Read the full walkthrough <ArrowUpRight size={15}/></a>
-        </div>
+          <p>When the check shows <code>ready: true</code> and <code>demo: true</code>, run <code>npm run dev</code>.</p>
+          {local ? <p>Open <code>SETUP_WITH_AN_AGENT.md</code> in this starter for the setup prompt or <code>EXAMPLES.md</code> for the full walkthrough.</p> : <>
+            <a href={source+"SETUP_WITH_AN_AGENT.md"}>Set up with a coding agent <ArrowUpRight size={15}/></a>
+            <a href={source+"EXAMPLES.md"}>See starter examples on GitHub <ArrowUpRight size={15}/></a>
+          </>}
+        </div>}
       </section>
       <section className={s.details}>
-        <div className={s.kicker}>From demo to launch</div>
-        <h2>What comes with the code?</h2>
-        <div className={s.grid}>
-          <article><Code2/><h3>Run your own builder</h3><p>Change the brand, assistant, prompts and support contact. Give creators separate workspaces and set app and daily build limits.</p><a href={operator}>Operator handbook <ChevronRight size={15}/></a></article>
-          <article><Users/><h3>Add it to your product</h3><p>Use the composer, conversation and preview components in your app. Connect your identity provider and keep credentials on your server.</p><a href={local?"/guide#components":source+"COMPONENTS.md"}>Explore components <ChevronRight size={15}/></a></article>
-          <article><Sparkles/><h3>Connect live generation</h3><p>Overskill manages generation, runtime and billing. Approval is required. Each creator funds their own workspace. Attribution stays visible.</p><a href="https://www.overskill.com/developers/partners">Partner API <ArrowUpRight size={15}/></a></article>
-        </div>
-        <details><summary>Is all of Overskill open source?</summary><p>The MIT license covers the original starter code, including the example builder and server adapter. The generation pipeline, hosted services, model access and brand rights are separate.</p></details>
+        <h2>Before you start</h2>
+        <details><summary>Is this a real client app?</summary><p>The quiz works here and in the HTML file you save. We wrote it as an example. The agency, its clients and their links are fictional. Choosing an answer won’t book a call or send a lead. Reloading resets your edits.</p></details>
+        <details><summary>How would a gym take real bookings?</summary><p>The offline quiz stops at sample times. In a live app, the gym would link each result to its own HighLevel calendar or ClickFunnels page. Visitors would finish booking there. The gym should test every link and confirm the appointment in its calendar. A link alone doesn’t sync quiz answers to a CRM.</p></details>
+        <details><summary>Can I use my own brand, templates and domain?</summary><p>The starter lets you change the builder name, theme and prompts. For a live site, you’ll need your own hosting and domain setup. {installed ? "In Admin, you can share templates with selected clients. Client domains need separate setup." : "Agency template sharing and client domain setup are still in testing."} Powered by Overskill stays visible.</p></details>
+        <details><summary>Can I add the builder to my own product?</summary><p>You can use the <a href={local?"/guide#components":source+"COMPONENTS.md"}>builder components</a>. The <a href={operator}>operator handbook</a> covers sign-in and access. <a href="https://www.overskill.com/developers/partners">Partner API</a> access requires approval.</p></details>
+        <details><summary>Is all of Overskill open source?</summary><p>The <a href={source+"LICENSE"}>MIT license</a> covers the original starter code, including the example builder and server adapter. The generation pipeline, hosted services, model access and brand rights are separate.</p></details>
         <details><summary>Can I sell access to my own branded builder?</summary><p>Confirm eligibility and commercial terms with <a href="mailto:sales@overskill.com">sales@overskill.com</a> before buying a plan. The demo doesn’t grant resale rights. Subscribing alone won’t activate hosted white label.</p></details>
         <details><summary>What does the demo publish?</summary><p>Demo publishing creates a private preview for the signed-in local creator. It doesn’t put an app online, send a booking, approve client work or charge a card. For verified login and deployment, read the <a href={source+"CUSTOMER_AUTH.md"}>hosting guide</a>.</p></details>
       </section>
     </main>
-    <footer className={s.footer}><span>Open Overskill · Powered by Overskill</span><a href={sourceUrl}>GitHub</a><a href={operator}>Setup &amp; support</a><a href="https://www.overskill.com">Overskill <ArrowUpRight size={14}/></a></footer>
+    <footer className={s.footer}>
+      <span>Open Overskill · Powered by Overskill</span>
+      <a href={sourceUrl}>GitHub</a>
+      <a href={operator}>Setup &amp; support</a>
+      <a href="https://www.overskill.com">Overskill <ArrowUpRight size={14}/></a>
+      {footerAction}
+    </footer>
   </div>;
 }
