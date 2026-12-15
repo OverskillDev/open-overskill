@@ -164,3 +164,24 @@
 @media(max-width:365px){
  .site .nav nav:has(form) a:nth-child(2){display:none}
 }
+
+.helpButtons {margin-top:auto;display:grid;gap:4px}
+.helpButtons button,.closeHelp {cursor:pointer;display:flex;align-items:center;gap:7px;min-height:44px;font-size:15px;font-weight:560;text-align:left;transition:color var(--duration-quick)}
+.helpButtons button+button,.closeHelp {color:var(--faint)}
+.helpButtons button:hover,.closeHelp:hover,.helpButtons button[aria-expanded=true] {color:var(--green)}
+.helpButtons button[aria-expanded=true] svg {transform:rotate(90deg)}
+.helpButtons button:focus-visible,.closeHelp:focus-visible {outline:2px solid var(--green);outline-offset:3px}
+.planHelp {max-width:880px;margin:32px auto 0}
+.planHelp>h3 {font-size:clamp(22px,3vw,30px);font-weight:600;letter-spacing:-.04em;line-height:1.2;scroll-margin-top:32px}
+.planHelp>h3:focus {outline:none}
+.planHelp>p {margin:12px 0 18px;line-height:1.55;color:var(--faint)}
+.planHelp dl {border-block:1px solid var(--line)}
+.planHelp dl div {display:grid;grid-template-columns:30% 1fr;gap:16px;padding:18px 0}
+.planHelp dl div+div {border-top:1px solid var(--line)}
+.planHelp dt {font-weight:600}
+.planHelp dd {line-height:1.6;color:var(--faint)}
+.planHelp dd strong,.planHelp dd a,.planHelp>p a {color:var(--ink)}
+.planHelp dd a,.planHelp>p a {text-decoration:underline;text-underline-offset:3px}
+.planHelp dd svg {display:inline}
+@media(max-width:680px){.planHelp dl div {grid-template-columns:1fr;gap:4px}}
+@media(prefers-reduced-motion:reduce){.helpButtons button,.closeHelp {transition:none}}

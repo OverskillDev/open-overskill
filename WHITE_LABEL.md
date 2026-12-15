@@ -42,6 +42,16 @@ Demo accounts and credits work only on loopback. No demo identity, saved app or 
 
 ## 2. Choose the operator plan
 
+### Which address do I need?
+
+| Your situation | Where to go |
+| --- | --- |
+| An agency invited me to build an app | Use the agency’s workspace link and the account it invited. Ask the agency to resend a missing link. You don’t need an agency subscription. |
+| I paid for the builder or my payment is pending | Check the original agency workspace in [Overskill Billing](https://www.overskill.com/account/billing). Keep the original order open. Ask [Sales](mailto:sales@overskill.com) to confirm the workspace and activation before buying anything else. |
+| My host installed the builder | Open the builder on your agency’s domain as the owner. Choose **Admin → Check activation** before inviting clients. |
+
+The sample page can’t check a subscription or sign anyone into a client account. A quiz download is a standalone file. It contains no workspace access.
+
 ### Before your first installation
 
 You can ask about hosting before you have an Admin account. Open `/white-label` in the starter and choose **Ask about hosting**. Select **I’m comparing plans** or **I already subscribe to Overskill**, then choose one or two clients. These choices only change the wording on this page.

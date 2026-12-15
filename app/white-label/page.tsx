@@ -2,7 +2,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { quizAdmin } from "@/lib/showcase";
 import { SiteHeader } from "@/components/SiteHeader";
 import { customerMode } from "@/lib/customer-configuration";
-import { FirstInstallationDraft } from "../admin/Admin";
+import { FirstInstallationDraft } from "@/components/AgencyInquiry";
 import s from "../admin/operator.module.css";
 // The host supplies deployment settings at startup, after the production build.
 export const dynamic = "force-dynamic";
