@@ -3260,6 +3260,111 @@ test("local agency brand portability keeps installation settings and requires an
   }});
 });
 
+test("hosted agency paired import saves only the brand until the owner chooses a quiz audience",t=>
+  run(t,{fixture:true,hosted:true,campaign:true,scenario:verifyPairedImport}));
+async function verifyPairedImport(owner,_,origin,_open,state) {
+  state.status="active";
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  const field=label=>owner.getByLabel(label,{exact:true});
+  const name=field("Builder name"), save=button(owner,"Save changes");
+  await name.waitFor();
+  const read=()=>browserRead(owner,"/api/operator");
+  const initial=await read();
+  const content={title:"First visit",headline:"Choose a first session",question:"How do you like to train?",
+    choices:[{label:"On my own",result:"Start with a gym tour."},{label:"In a group",result:"Try a class."}],
+    cta:"See available times"};
+  const json=(name,data)=>({name,mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))});
+  const profile=JSON.parse(sampleBrandFile().toString());
+  const brand=json("identity.json",profile);
+  const quiz=json("session.json",{format:"open-overskill-quiz",version:1,content});
+  const review=owner.getByRole("region",{name:"Review brand",exact:true});
+  const writes=[];
+  owner.on("request",req=>{
+    if(!["GET","HEAD","OPTIONS"].includes(req.method())) writes.push(req);
+  });
+  async function choose(files) {
+    const summary=owner.locator("summary").filter({hasText:"Move a brand between builders"});
+    if(!await summary.evaluate(el=>el.parentElement.open)) await summary.click();
+    const [picker]=await Promise.all([owner.waitForEvent("filechooser"),button(owner,"Import both files").click()]);
+    assert.ok(picker.isMultiple());
+    assert.ok(await field("Brand and quiz files").evaluate((input,chosen)=>input===chosen,picker.element()));
+    await picker.setFiles(files);
+  }
+  // Reject the entire selection, even when the first item was valid.
+  const invalidQuiz=json("second.json",{format:"open-overskill-quiz",version:1,content,recipients:["private-recipient"]});
+  const invalidBrand=json("third.json",{...profile,support:"private-recipient@example.invalid"});
+  for(const files of [[brand],[brand,quiz,invalidQuiz],[brand,brand],[quiz,quiz],[quiz,invalidBrand],[brand,invalidQuiz]]) {
+    await choose(files);
+    const error=owner.getByRole("alert").filter({hasText:/^Choose one brand JSON/});
+    await error.waitFor();
+    assert.doesNotMatch(await error.innerText(),/private-recipient/);
+    assert.equal(await review.count(),0);
+    assert.equal(await name.inputValue(),initial.settings.name);
+    assert.ok(await save.isDisabled());
+  }
+  await choose([quiz,brand]);
+  await review.waitFor();
+  const summary=await review.textContent();
+  for(const text of [profile.name,content.title,content.question,"2 answers"]) assert.ok(summary.includes(text),text);
+  await snapshot(owner,"paired-import-review");
+  await button(review,"Cancel import").click();
+  await review.waitFor({state:"hidden"});
+  assert.ok(await save.isDisabled());
+  await owner.setViewportSize({width:390,height:844});
+  await choose([brand,quiz]);
+  await review.scrollIntoViewIfNeeded();
+  await snapshot(owner,"paired-import-review-phone");
+  await button(review,"Use in preview").click();
+  assert.equal(await name.inputValue(),profile.name);
+  await button(owner,"Discard").click();
+  assert.equal(await name.inputValue(),initial.settings.name);
+  assert.equal(await button(owner,"Review quiz").count(),0);
+  assert.equal((await read()).revision,initial.revision);
+  await choose([quiz,brand]);
+  await button(review,"Use in preview").click();
+  assert.equal(writes.length,0);
+  await save.click();
+  await button(owner,"Review quiz").waitFor();
+  const saved=await read();
+  const {format,version,...appearance}=profile;
+  assert.deepEqual(saved.settings,{...initial.settings,...appearance});
+  assert.deepEqual(saved.templates,initial.templates);
+  assert.equal(writes.length,1);
+  assert.equal(new URL(writes[0].url()).pathname,"/api/operator");
+  assert.deepEqual(writes[0].postDataJSON(),{action:"settings",revision:initial.revision,settings:saved.settings});
+  async function checkDraft(source,title) {
+    await button(source,"Review quiz").click();
+    await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+    assert.equal(await field("Template name").inputValue(),title);
+    assert.equal(await field("Question").inputValue(),content.question);
+    assert.equal(await field("Button text").inputValue(),content.cta);
+    assert.deepEqual(await owner.locator("textarea").evaluateAll(nodes=>nodes.map(n=>n.value)),content.choices.map(c=>c.result));
+    for(const label of ["All active creators","Selected creators"]) assert.equal(await field(label).isChecked(),false);
+    await button(owner,"Publish template").click();
+    await owner.getByRole("alert").filter({hasText:/Choose who/}).waitFor();
+  }
+  await checkDraft(owner,content.title);
+  assert.equal(writes.length,1);
+  await field("All active creators").check();
+  await button(owner,"Publish template").click();
+  await owner.getByText(/Version 1 published/).waitFor();
+  const published=await read();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].postDataJSON(),{action:"template",revision:saved.revision,content,recipients:null});
+  assert.equal(published.templates.length,initial.templates.length+1);
+  // A repeat import with a matching brand opens an independent draft, never the existing template.
+  await button(owner,"Builder").click();
+  await choose([brand,quiz]);
+  await checkDraft(review,"Copy of "+content.title);
+  await button(owner,"Cancel").click();
+  await button(owner,"Import quiz").waitFor();
+  const after=await read();
+  assert.equal(after.revision,published.revision);
+  assert.deepEqual(after.templates,published.templates);
+  assert.equal(writes.length,2);
+}
+
 test("agency keeps unsaved branding through validation and concurrent saves without replaying writes",t=>run(t,{scenario:verifyBrandRecovery}));
 async function verifyBrandRecovery(owner,_,origin) {
   await owner.goto(origin+"/admin");
@@ -4955,7 +5060,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
   try {
     if(scenario) {
       page=await open(375);
-      await scenario(owner,page,origin,open);
+      await scenario(owner,page,origin,open,state);
       assert.deepEqual(state.errors,[]);
       return;
     }

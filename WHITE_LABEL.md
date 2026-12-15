@@ -136,6 +136,16 @@ Use **Discard** to undo unsaved edits. To return to initials, choose **Remove lo
 
 If your agent set up a demo, keep the brand you liked. Use this method for another local builder or an approved installation where you already have administrator access.
 
+**Already have two files from an agent?** In the destination builder, open `/admin` and check your workspace. Go to **Builder → Move a brand between builders → Import both files**. Select `builder-brand.json` and the `.quiz.json` file together. File order doesn’t matter. The browser checks both before it shows a preview.
+
+- **Check the proposal.** Match the quiz title, question and answer count to the right client. Compare the brand fields. Choose **Cancel import** if either file is wrong.
+- **Choose what clients see.** Select **Use in preview**, check the logo, help address and limits, then choose **Save changes** for the builder. Only the brand settings change. If the brand already matches, skip the save.
+- **Review the private quiz.** Choose **Review quiz**. Test every answer in **Visitor preview**. The audience starts empty. Choose **Cancel** to leave the quiz unshared, or [share it with an approved client](#share-agency-templates). Publishing a template leaves the visitor app unpublished.
+
+Keep both original files. The quiz draft stays in this tab until you share it. If you close the tab after saving the brand, import the quiz alone in **Templates**. If your device only selects one file at a time, use the steps below. If your library is full, make room before importing a quiz.
+
+**Moving only the brand**
+
 1. In the original builder, open **Admin → Builder → Move a brand between builders**. Save or discard any edits first. Choose **Download brand**. The file contains the saved builder name, initials, headline, assistant name, palette and optional hex color. Read the text before sharing it.
 2. In the destination, check the workspace and choose **Import brand** in the same section. Open `builder-brand.json`. Compare the current and proposed values. **Cancel import** leaves the form alone. **Use in preview** fills in the form for review.
 3. Keep or replace the destination logo. A saved logo takes precedence over initials. Check the support mailbox, limits and design instructions separately. Choose **Save changes** when ready, or **Discard**. If another administrator saved changes, compare their values before continuing.

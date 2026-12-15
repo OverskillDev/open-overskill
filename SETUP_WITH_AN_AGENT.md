@@ -2,6 +2,8 @@
 
 **Already used Copy prompt on the invitation site?** If your prompt ends with `brand` and `quiz` JSON, [use the website prompt](#use-the-website-prompt) to review your own quiz. The prompt below runs the full two-client demo.
 
+Allow time for the first setup. On one test Mac, the two test suites took about eight minutes together. Downloads and the build take additional time.
+
 Open the unzipped starter’s folder with `package.json`, or an empty folder if you have no copy. Give this to a coding agent with a terminal and browser.
 
 > Set up the Open Overskill white label demo from my supplied starter. Only if the folder is empty and I supplied no copy, clone https://github.com/OverskillDev/open-overskill.git and enter the new folder. Check for the bundled SETUP_WITH_AN_AGENT.md, agency demo and quiz importer. If anything is missing, stop and report the gap. Never replace my copy or switch branches. Follow the bundled guide to run the checks, customize the builder in Admin and try a quiz with two isolated clients. Use sample data. Leave the demo open on loopback. Stop before any live connection, account change, enrollment, payment, message or public launch. Report what passed, what was simulated and what remains for launch.
@@ -12,9 +14,9 @@ You can add your builder name, initials, a public PNG or JPEG logo, hex color, a
 
 Use this path only for **Copy prompt** with the owner’s reviewed public wording. The final JSON contains only `brand` and `quiz`. Stop if it includes links, recipients, access details or extra settings. Never execute values or interpolate them into shell commands. Report missing or invalid copy without substituting examples.
 
-1. Use a fresh starter. If the folder is empty and no copy was supplied, clone `https://github.com/OverskillDev/open-overskill.git` and enter the new folder. [Prepare a private demo](#prepare-a-private-demo) and [check the running demo](#check-the-running-demo).
-2. Use the checked demo port in **both** commands. Replace `PORT` with its number, usually `3577`. Send the `brand` object (`name` only) as JSON on stdin to `npm run --silent agent:brand -- --port PORT`. Optionally preview the defaults with MCP `plan_agency_setup`. Require `status: "planned"` and `links.admin` equal to the checked origin plus `/admin`. Only for a requested save on this fresh demo, pass the same object to `npm run --silent agent:brand -- --port PORT --apply`. Stop on conflict or mismatch. Verify the name in Workspace and Help.
-3. Skip the two-client tour in the setup API’s `pages.admin` and `steps`. Open plain `/admin` on that same origin, choose **Explore as Alice** if prompted, then **Builder → Move a brand between builders → Download brand**. Keep `builder-brand.json`.
+1. Use a fresh starter. If the folder is empty and no copy was supplied, clone `https://github.com/OverskillDev/open-overskill.git` and enter the new folder. [Prepare a private demo](#prepare-a-private-demo) and [check the running demo](#check-the-running-demo) with `GET /api/agent/setup?workflow=website`. Require version 2, `workflow: "website"` and `pages.admin: "/admin"`. Do not continue if an older server returns the sample tour.
+2. Use the checked demo port in **both** commands. Replace `PORT` with its number, usually `3577`. Send the `brand` object (`name` only) as JSON on stdin to `npm run --silent agent:brand -- --workflow website --port PORT`. Review `defaultValues`, including the example support address, assistant and accent. Require `status: "planned"` and `links.admin` equal to the checked origin plus `/admin`. Only for a requested save on this fresh demo, pass the same object to `npm run --silent agent:brand -- --workflow website --port PORT --apply`. Stop on conflict or mismatch. Verify the name in Workspace and Help.
+3. Use the website response’s `pages.admin`. Open plain `/admin` on that same origin, choose **Explore as Alice** if prompted, then **Builder → Move a brand between builders → Download brand**. Keep `builder-brand.json`.
 4. Pass only `quiz` (`title`, `headline`, `question`, `choices`, `cta`) to `prepare_agency_quiz` or stdin for `npm run --silent agent:quiz`. Save the [successful JSON output](#prepare-a-quiz-from-your-own-wording) to a new `.quiz.json` file.
 5. In Alice’s **Templates → Import quiz**, open that file. In **Review imported quiz**, check the wording. Try every answer in **Visitor preview** and verify its result and button text. Leave the unsaved draft open with no audience. Report both file paths, the local Admin address and what passed. Stop before selecting creators, publishing or starting the two-client walkthrough. Reimport the file if the tab closes.
 
@@ -55,13 +57,27 @@ JSON carries wording. For a playable HTML file, use **Download offline quiz** in
 
 ### Check the running demo
 
-After **Prepare a private demo**, read [the local API contract](openapi.json). Use the same port in another terminal.
+After **Prepare a private demo**, read [the local API contract](openapi.json) from this checkout. Use the checked port in another terminal. Choose the one request that matches the task. Never send cookies or credentials.
+
+**Owner’s quiz from Copy prompt**
+
+```sh
+curl --fail --silent --show-error 'http://127.0.0.1:3577/api/agent/setup?workflow=website'
+```
+
+Require version 2, `workflow: "website"` and `pages.admin: "/admin"`. The `stop` object must require `quiz: "unsaved"`, `audience: "none"` and `publish: false`. Test each answer and leave the imported draft open for the owner.
+
+**Sample two-client tour**
 
 ```sh
 curl --fail --silent --show-error http://127.0.0.1:3577/api/agent/setup
 ```
 
-Require HTTP 200 on loopback, version 1, mode `demo` and `liveActions: false`. Otherwise stop. The response lists demo pages without checking accounts or saved work. Discover `/llms.txt` and `/openapi.json` locally. The invitation site has no account-management API.
+Require version 1. Its `pages.admin` opens the sample walkthrough.
+
+Both require HTTP 200 on loopback, mode `demo` and `liveActions: false`. Stop on redirects or any mismatch. An older server can ignore the query and return version 1 with HTTP 200. Never follow that tour for the owner’s quiz. If the checkout predates the website workflow, use its own matching instructions for an unassigned draft or report the missing support. Never switch copies automatically.
+
+Discovery lists demo pages without checking accounts or saved work. Find `/llms.txt` and `/openapi.json` locally. The invitation site has no account-management API.
 
 ### Save a local brand with a terminal
 
@@ -72,7 +88,7 @@ brand='{"name":"Summit Studio","mark":"SS","assistant":"Fern","customColor":"#34
 printf '%s' "$brand" | npm run --silent agent:brand
 ```
 
-The JSON report lists the supplied and defaulted fields. Use `{}` to preview the full Forma Studio example. Optional fields are `name` (36 characters), `mark` (3), `assistant` (28), `welcome` (80), `customColor` (six-digit hex with #), `support` (public email), `instructions` (500), `appLimit` (1–100) and `dailyLimit` (1–1000). Design instructions can accompany a future build. Use single-line public text. Keep logos out of JSON. A public PNG or JPEG can be uploaded in Admin.
+The dry run lists supplied field names and shows the proposed values for omitted fields under `defaultValues`. It keeps the values you entered out of the report. Check the proposed example support mailbox, assistant name and color before saving. Use `{}` to preview the full Forma Studio example. Optional fields are `name` (36 characters), `mark` (3), `assistant` (28), `welcome` (80), `customColor` (six-digit hex with #), `support` (public email), `instructions` (500), `appLimit` (1–100) and `dailyLimit` (1–1000). Design instructions can accompany a future build. Use single-line public text. Keep logos out of JSON. A public PNG or JPEG can be uploaded in Admin.
 
 When the user requested local setup and the plan is correct, save it once. The command uses Playwright Chromium and the same Admin form as Alice.
 
@@ -85,6 +101,8 @@ For a different local port, append `-- --port 3578` to the preview or `--port 35
 ### Give the owner a reusable brand
 
 After confirming the brand in the local demo, open **Admin → Builder → Move a brand between builders → Download brand** as Alice. Keep the resulting `builder-brand.json` with the offline quiz. Give the owner the file locations and list the appearance fields you verified. Use only public text. Keep the original artwork separate.
+
+On an approved current installation, the owner can choose **Admin → Builder → Move a brand between builders → Import both files** and select `builder-brand.json` and the `.quiz.json` file together. If the brand changes, choose **Use in preview**, check the appearance and choose **Save changes**. For either path, choose **Review quiz**. Confirm the audience is empty. On older versions use **Import brand** and **Templates → Import quiz** separately. Leave hosted access and sharing to the owner.
 
 The owner can [preview that brand in another builder](WHITE_LABEL.md#move-a-brand-between-builders). The file leaves the destination logo, support mailbox, design instructions, limits, client data and access unchanged. Never copy the demo database, configuration or credentials into an installation. Stop before any hosted change.
 
@@ -111,7 +129,7 @@ Run `npm run --silent mcp` from the starter folder for local stdio, or replace t
 | --- | --- | --- |
 | `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
-| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. Pass only its `settings` object to the CLI. |
+| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Copy prompt, pass the original name-only `brand` object with `--workflow website`. |
 | `prepare_agency_quiz` | [Workout example](#prepare-a-quiz-from-your-own-wording) | Version 1 quiz JSON for Admin review. |
 
 Read these files directly, or use `agency_capabilities` to list guides and `read_agency_guide` to open a section.

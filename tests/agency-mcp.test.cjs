@@ -114,6 +114,12 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.match(website, /plain `\/admin`/);
     const plan = await call("plan_agency_setup", { name: "Willow Agency" });
     const instructions = plan.walkthrough.join(" ");
+    for (const source of [website, instructions]) {
+      assert.ok(source.includes("/api/agent/setup?workflow=website"));
+      assert.ok(source.includes("version 2"));
+      assert.ok(source.includes("--workflow website --port PORT"));
+      assert.ok(source.includes("defaultValues"));
+    }
     assert.match(instructions, /website prompt.*--port PORT.*links[.]admin.*plain \/admin.*unsaved, unassigned draft/);
     assert.doesNotMatch(instructions, /Bob|Cara|Publish demo|Selected creators|\/admin[?]/);
     const example = guide.split("<<'JSON'\n")[1].split("\nJSON\n")[0];

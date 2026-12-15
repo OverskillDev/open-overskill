@@ -22,9 +22,17 @@ function handler(env) {
   return load(join(root, "app/api/agent/setup/route.ts")).GET;
 }
 const host = "127.0.0.1:3577";
-const probe = (env = {}, headers = {}) => handler(env)(new Request("http://"+host+"/api/agent/setup", {
+const website = "?workflow=website";
+const probe = (env = {}, headers = {}, query = "") => handler(env)(new Request("http://"+host+"/api/agent/setup"+query, {
   headers: { host, ...headers },
 }));
+
+function exact(s) {
+  if (Object.hasOwn(s,"const")) return s.const;
+  assert.equal(s.additionalProperties, false);
+  assert.deepEqual(s.required, Object.keys(s.properties));
+  return Object.fromEntries(s.required.map(k=>[k,exact(s.properties[k])]));
+}
 
 test("demo discovery matches the local OpenAPI response and exposes no account configuration", async () => {
   assert.equal(spec.openapi, "3.1.1");
@@ -36,12 +44,14 @@ test("demo discovery matches the local OpenAPI response and exposes no account c
   assert.equal(r.headers.get("cache-control"), "no-store");
   const body = await r.json();
   const schema = spec.components.schemas.Setup;
-  function exact(s) {
-    if (Object.hasOwn(s,"const")) return s.const;
-    assert.equal(s.additionalProperties, false);
-    return Object.fromEntries(s.required.map(k=>[k,exact(s.properties[k])]));
-  }
   assert.deepEqual(body, exact(schema));
+  assert.deepEqual(body, {
+    version: 1, mode: "demo", liveActions: false,
+    pages: { example: "/?example=agency#agency", admin: "/admin?example=agency&walkthrough=quiz",
+      workspace: "/workspace", help: "/help" },
+    docs: { index: "/llms.txt", api: "/openapi.json" },
+    steps: ["preview_brand", "save_in_demo", "import_quiz", "verify_client_isolation"],
+  });
   assert.match(spec.paths["/api/agent/setup"].get.description, /optional two-client tour.*website prompt.*plain \/admin.*unassigned quiz draft/);
   assert.equal(body.liveActions, false);
   assert.equal(body.mode, "demo");
@@ -50,15 +60,56 @@ test("demo discovery matches the local OpenAPI response and exposes no account c
   assert.equal((await probe({ OPEN_OVERSKILL_ORIGIN: "http://127.0.0.1:3589" },{ host:"127.0.0.1:3589" })).status,200);
 });
 
+test("website discovery offers only plain Admin and stops at a private unsaved draft", async () => {
+  const get = spec.paths["/api/agent/setup"].get;
+  const [parameter] = get.parameters;
+  assert.equal(parameter.name, "workflow");
+  assert.equal(parameter.in, "query");
+  assert.equal(parameter.required, false);
+  assert.deepEqual(parameter.schema.enum, ["website"]);
+  const variants = get.responses["200"].content["application/json"].schema.oneOf;
+  assert.deepEqual(variants.map(s => s.$ref), ["#/components/schemas/Setup", "#/components/schemas/WebsiteSetup"]);
+  const alt = "127.0.0.1:3589";
+  const r = await probe({ OPEN_OVERSKILL_ORIGIN: "http://"+alt, OPEN_OVERSKILL_OPERATOR_TOKEN: "private-test-marker" },
+    { host: alt, origin: "http://"+alt }, website);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.equal(r.headers.has("set-cookie"), false);
+  const body = await r.json();
+  assert.deepEqual(body, exact(spec.components.schemas.WebsiteSetup));
+  assert.equal(body.version, 2);
+  assert.equal(body.workflow, "website");
+  assert.equal(body.mode, "demo");
+  assert.equal(body.liveActions, false);
+  assert.equal(body.pages.admin, "/admin");
+  assert.ok(body.steps.includes("verify_every_answer"));
+  assert.equal(body.steps.at(-1), "stop_at_unassigned_draft");
+  assert.deepEqual(body.stop, { quiz: "unsaved", audience: "none", publish: false });
+  assert.doesNotMatch(JSON.stringify(body), /walkthrough|verify_client_isolation|private-test-marker/);
+});
+
+test("unsupported and ambiguous queries never default to a client tour", async () => {
+  const get = handler({});
+  for (const query of ["?workflow", "?workflow=", "?workflow=Website", "?workflow=tour",
+    "?version=2", website+"&workflow=website", website+"&workflow=tour", website+"&other=1", "?other=1&workflow=website"]) {
+    const r = await get(new Request("http://"+host+"/api/agent/setup"+query, { headers: { host } }));
+    assert.equal(r.status, 404, query);
+    assert.equal(r.headers.get("cache-control"), "no-store");
+    assert.equal(await r.text(), "");
+  }
+});
+
 test("live, hosted and mismatched origins disclose no demo capabilities", async () => {
   for (const [env,headers] of [
     [{OVERSKILL_MOCK:"0"}],[{OVERSKILL_MOCK:"false"}],[{OPEN_OVERSKILL_HOSTED:"1"}],
     [{OVERSKILL_LIVE_ENABLED:"1"}],[{OPEN_OVERSKILL_ORIGIN:"http://wrong.invalid"}],
     [{},{host:"wrong.invalid"}],[{},{origin:"https://wrong.invalid"}],
   ]) {
-    const r=await probe(env,headers);
-    assert.equal(r.status,404);
-    assert.equal(await r.text(),"");
+    for (const query of ["",website]) {
+      const r=await probe(env,headers,query);
+      assert.equal(r.status,404);
+      assert.equal(await r.text(),"");
+    }
   }
 });
 

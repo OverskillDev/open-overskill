@@ -154,9 +154,15 @@
 .shell .transfer button { min-height:42px; gap:6px; font-size:13px; }
 .transfer :focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .shell .transfer [role="alert"] { color:var(--danger); }
+.pairReview { display:grid; flex:1 0 100%; min-width:0; gap:6px; padding:14px 0 4px; margin-top:8px; border-top:1px solid var(--border); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.shell .pairReview small { margin:0; }
+.shell .pairReview button { justify-self:start; margin-top:5px; min-height:44px; }
+.shell .pairReview .kicker { font-size:10px; letter-spacing:.1em; }
+.shell .quizNext button.inline { margin:0 0 0 6px; padding:10px; min-height:44px; }
+.brandReview:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .brandReview { margin-top:16px; padding:16px; background:var(--background); border:1px solid var(--border); border-radius:12px; }
 .brandReview h3 { margin:0; font-size:17px; font-weight:600; }
-.brandReview dl { margin:13px 0; font-size:14px; }
+.brandReview dl { margin:13px 0; font-size:14px; overflow-wrap:anywhere; }
 .brandReview dl > div { padding:8px 0; border-top:1px solid var(--border); }
 .brandReview dt, .brandReview dd > span { color:var(--muted-foreground); }
 .brandReview dt { font-size:12px; }
@@ -174,7 +180,7 @@
 .example h2 { margin:6px 0; }
 .example p { font-size:14px; margin:8px 0 14px; }
 .example .inline { display:inline; text-decoration:underline; }
-.quizNext { margin-top:18px; border-top:1px solid var(--border); padding-top:16px; }
+.quizNext { margin-top:18px; border-top:1px solid var(--border); padding-top:16px; overflow-wrap:anywhere; }
 .quizNext h3 { font-size:16px; line-height:1.4; letter-spacing:-.02em; font-weight:600; }
 .quizNext p { font-size:14px; margin:8px 0 14px; }
 .handoffActions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; }
