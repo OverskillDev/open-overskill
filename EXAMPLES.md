@@ -4,18 +4,31 @@ Try a branded builder from both sides. Alice runs the installation. Bob and Cara
 
 ## Take a quiz from the preview to a client
 
+**Already downloaded a quiz?** Keep the original HTML file from **Download offline quiz**. You can play it without the builder. To give a sample client access, [start a clean demo](#start-a-clean-demo), then [open quiz setup as the agency](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz). Skip to step 5 and use your file in step 7. The import copies the wording. You choose the brand, client and destinations in your own installation.
+
+If your file is `cedar-fitness-first-appointment.html`, you already have the gym quiz. Try **I want a workout plan**. You should see a one-on-one session. The original file shows sample times. The client’s local demo shows the address you set without opening it. Neither creates an appointment.
+
+**Starting from scratch?** Follow all eight steps with the design studio.
+
 [Start a clean demo](#start-a-clean-demo) and open [One template, two client quizzes](http://127.0.0.1:3577/?example=agency#agency). Northwind and Cedar are fictional examples. **Changing the sample name won’t rename your saved builder.** Reloading the preview clears your edits. The brand you save in Admin, templates you publish and apps you build stay in your local installation.
 
 1. With **Northwind Design** selected, expand **Edit this client’s quiz**. Keep **First appointment** as the starting template. Set **Quiz headline** to *Find your first consultation* and **Button text** to *Choose a time*.
 2. Pick an answer, click **Choose a time**, then select **Tuesday at 10 am**. You’ll see the time you picked. The quiz sends nothing to HighLevel and books no appointment. On a phone, **Try quiz** takes you to the preview and **Go to editor** takes you back.
 3. Switch to **Cedar Fitness**. Check that its gym quiz still has its original wording. Return to **Northwind Design** and check your headline.
 4. Choose **Download offline quiz**. Keep `northwind-design-first-appointment.html`. You can open it in a browser to play the quiz and see the builder and client names. Use this same unmodified file for the local import.
-5. Choose **Open agency admin**. The [quiz setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz) opens in a new tab. Your edits stay in the original tab. Nothing transfers automatically. Choose **Explore as Alice**, then **Load Forma Studio → Save changes** or keep your existing saved brand.
+5. If you’re in the preview, choose **Open agency admin** to open [quiz setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz) in a new tab. Nothing transfers automatically. In Admin, choose **Explore as Alice**, then **Load Forma Studio → Save changes** or keep your existing saved brand.
 6. In a separate private browser profile, open the [workspace](http://127.0.0.1:3577/workspace) and choose **Continue as Bob → Create demo workspace**. Find Bob’s full account reference in **Credits & account**.
-7. Return to Alice’s Admin tab. Choose **Continue to Templates → Import quiz** and open Northwind’s original HTML download. In **Review imported quiz**, check the template name and the headline *Find your first consultation*. Remove any private details in the wording. The draft has no audience. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**. **All active creators** would include future clients.
-8. As Bob, open **Your apps** and choose **Refresh templates**. Under **Campaign templates**, choose **First appointment** or the name Alice saved. Enter *Northwind Design* and choose Lagoon. To try pausing here, leave the main link blank, choose **Save for later** and wait for **Quiz saved**. Sign out, continue as Bob and choose **Resume quiz**. Set **Booking or funnel URL** to `https://book.example.com/northwind`. Choose **Build from template**, try the quiz and choose **Publish demo**. Reopen the saved app from **Your apps**. In a separate profile, create Cara’s demo workspace and confirm she cannot see the template or open Bob’s app.
+7. Return to Alice’s Admin tab. Choose **Continue to Templates → Import quiz** and open your original HTML download. In **Review imported quiz**, check the template name and headline against your file. For Northwind, look for *Find your first consultation*. Remove any private details in the wording. The draft has no audience. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**. **All active creators** would include future clients.
+8. As Bob, open **Your apps → Refresh templates**. Find **First appointment** or the name Alice saved under **Campaign templates**. Use the matching example below. To save before you have a calendar, enter the business name, leave the main link blank and choose **Save for later**. When **Quiz saved** appears, sign out. Return as Bob and choose **Resume quiz**.
 
-**Which file works where?** You can play the original file from **Download offline quiz** and use that same file in **Admin → Templates → Import quiz** in this version. Check the name first. If you have `cedar-fitness-first-appointment.html`, that’s Cedar’s quiz. Switch back to Northwind before downloading again. If an older builder asks for JSON, choose **Edit this client’s quiz → Need a JSON file? → Download quiz data (JSON)**. Northwind’s file is `consultation-first-appointment.quiz.json` and Cedar’s is `fitness-first-appointment.quiz.json`. Both local and hosted Admin accept quiz JSON, including files downloaded from the template library.
+   | Business name | Sample booking or funnel URL |
+   | --- | --- |
+   | Cedar Fitness | `https://book.example.com/cedar` |
+   | Northwind Design | `https://book.example.com/northwind` |
+
+   Enter the sample link in **Booking or funnel URL**, choose **Build from template**, try the quiz and choose **Publish demo**. Reopen the saved app from **Your apps**. In a separate profile, create Cara’s demo workspace and confirm she cannot see the template or open Bob’s app.
+
+**Which file works where?** You can play the original file from **Download offline quiz** and use that same file in **Admin → Templates → Import quiz** in this version. Check the name first. Use `cedar-fitness-first-appointment.html` for Cedar or `northwind-design-first-appointment.html` for Northwind. If an older builder asks for JSON, open **Edit this client’s quiz**. Choose **Need a JSON file?** in the local demo or **Developer export · Quiz JSON** on the preview site, then **Download quiz data (JSON)**. Northwind’s file is `consultation-first-appointment.quiz.json` and Cedar’s is `fitness-first-appointment.quiz.json`. Both local and hosted Admin accept quiz JSON, including files downloaded from the template library.
 
 **What changes?** Import copies the quiz wording into a new draft. The original file stays as it was. Branding, client names, selected answers, accounts, domains and booking or CRM links stay out of the import. Anything you type into the wording itself carries over.
 
