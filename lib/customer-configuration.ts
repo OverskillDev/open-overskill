@@ -185,6 +185,16 @@ export function hostedConfiguration(env: CustomerEnvironment = process.env) {
     ...(supervised ? { supervised } : {}), ...(draftZone ? { draftZone } : {}) };
 }
 
+// Managed invitations and private drafts also work on ordinary installations.
+// Check the host's intended mode before the first write pins the buyer and roster.
+export function agencyPilotSetup(config: ReturnType<typeof hostedConfiguration>) {
+  if (!config.supervised?.agency)
+    throw new PilotError(503, "agency_pilot_required", "Configure the supervised agency buyer before initializing.");
+  if (config.supervised.offer)
+    throw new PilotError(503, "agency_pilot_offer_must_be_unset", "Remove the offer before the first installation.");
+  return { agencyPilot: true, offerConfigured: false } as const;
+}
+
 // An archive cannot pass the runtime check. The old format is used only to
 // authenticate a pre-attribution upgrade and to keep invitation references stable.
 export function hostedVolumeSignature(key: Buffer, config: ReturnType<typeof hostedConfiguration>, archive = false, legacyUnpinned = false) {

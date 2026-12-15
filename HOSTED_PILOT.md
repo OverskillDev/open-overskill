@@ -72,6 +72,17 @@ The SQLite backup includes the resized logo, accent and support address. Keep or
 
 ### First installation only
 
+**If you have explicit approval for the supervised private agency pilot**, follow the host’s private configuration instructions first. Confirm the two clients, designated buyer and operator workspace with the owner. Leave the offer unset. Managed invitations control access. They do not establish supervision. Keep service traffic closed.
+
+1. The host runs `npm run agency:doctor` to inspect the settings locally. Expect `ready` to be true.
+2. Run `npm run agency:verify` to check the workspace and active operator access with Overskill. Expect `operatorVerified` to be true.
+3. Only on the approved empty volume, run `npm run agency:init` once. It repeats the remote verification before creating storage. Expect `operatorVerified` to be true again.
+4. Run `npm run agency:check` to check the original volume locally, then continue with [startup](#each-start-and-restart).
+
+Expect exit code zero, `agencyPilot` true and `offerConfigured` false at every step. For `agency_pilot_required` ask the host to verify the private pilot settings. For `agency_pilot_offer_must_be_unset` ask the billing owner to reconcile prior activity. Stop on any error. Preserve existing storage. Never fall back to the generic setup commands to get past a failed check. The first installation does not authorize spending or verify a previous payment.
+
+#### Other installation modes
+
 Run `npm run doctor -- --customer --production` with the service environment. Look for **Managed invitations**. If you see **Direct access**, the listed clients can enter without an owner invitation. Before initializing a new agency, use the [named client format](CUSTOMER_AUTH.md#invite-the-first-agency-clients) and check again. Confirm the agreed `OVERSKILL_PARTNER_SLUG` for attribution. An absent, invalid or demo label blocks startup. The original label is required on every restart and restore. The diagnostic checks the configured values locally. You still need to verify the operator, sign-in, storage and permissions.
 
 **Confirm the agency before saving anything.** Ask the agency owner to confirm their existing Overskill workspace number. A demo name, client ID or matching email cannot identify the agency. After approval, run `npm run hosted:verify` as the service user with the same runtime settings. Wait for `"operatorVerified":true`.

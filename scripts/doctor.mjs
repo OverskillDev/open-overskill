@@ -2,8 +2,11 @@
 // Read-only diagnostics. Never log environment values or raw loader errors.
 try {
   const args = process.argv.slice(2);
-  if (args.some((arg) => !["--production", "--customer"].includes(arg)) || new Set(args).size !== args.length) throw new Error("unsupported_arguments");
+  if (args.some((arg) => !["--production", "--customer", "--agency-pilot"].includes(arg)) || new Set(args).size !== args.length) throw new Error("unsupported_arguments");
   const customerCheck = args.includes("--customer");
+  const agencySetup = args.includes("--agency-pilot");
+  if (agencySetup && !(customerCheck && args.includes("--production"))) throw new Error("unsupported_arguments");
+  let setup;
   const { default: nextEnv } = await import("@next/env");
   const { loadPilotRules, loadCustomerRules } = await import("./load-pilot-rules.mjs");
   if (args.includes("--production")) process.env.NODE_ENV = "production";
@@ -59,6 +62,10 @@ try {
   if (customerCheck) {
     const customer = loadCustomerRules(combinedEnv, rules);
     const hosted = combinedEnv.OPEN_OVERSKILL_HOSTED === "1";
+    if (agencySetup && !hosted) {
+      invalid.push("agency_pilot_required");
+      hints.push("This check requires the approved private agency configuration. Keep the local demo separate.");
+    }
     const { isBuiltin } = await import("node:module");
     const { isAbsolute, resolve, join } = await import("node:path");
     const { lstatSync, accessSync, constants } = await import("node:fs");
@@ -123,10 +130,19 @@ try {
       // remains authoritative, including for future checks with no field hint.
       try {
         const config = customer.hostedConfiguration(combinedEnv);
+        if (agencySetup) setup = customer.agencyPilotSetup(config);
         hints.push(config.managedAdmin
           ? "Managed invitations. New clients start without access. The agency owner grants access in Admin → Creators."
           : "Direct access. Listed clients can sign in without an owner invitation. Keep this format for existing direct installations only. Use named clients for new installations.");
+        if (agencySetup) hints.push("Private agency pilot with two named clients and no offer. The host must still verify operator access.");
+        else if (config.managedAdmin) hints.push("For a supervised private agency installation, run npm run agency:doctor before initialization. Managed invitations alone do not enforce supervision.");
       } catch (error) {
+        if (agencySetup && ["agency_pilot_required", "agency_pilot_offer_must_be_unset"].includes(error?.code)) {
+          invalid.push(error.code);
+          hints.push(error.code === "agency_pilot_required"
+            ? "Confirm the agency buyer, both named clients, private drafts, operation receipts and Lite settings with the host."
+            : "Leave the agency offer unset during installation. Review any existing order separately.");
+        }
         const field = {
           hosted_live_required: "OPEN_OVERSKILL_HOSTED",
           hosted_origin_invalid: "OPEN_OVERSKILL_ORIGIN",
@@ -167,7 +183,7 @@ try {
   if (invalid.includes("OVERSKILL_MOCK")) hints.push("Use OVERSKILL_MOCK=1 for demo or OVERSKILL_MOCK=0 for deliberate live setup.");
   hints.push("Next environment precedence is applied, including shell overrides. No network, provisioning or file writes were performed.");
   const ready = guardReady && missing.length === 0 && invalid.length === 0;
-  console.log(JSON.stringify({ ready, demo, environment: process.env.NODE_ENV, ...(customerCheck ? { target: "customer" } : {}), missing, invalid, hints }, null, 2));
+  console.log(JSON.stringify({ ready, demo, environment: process.env.NODE_ENV, ...(customerCheck ? { target: "customer" } : {}), ...(ready && setup), missing, invalid, hints }, null, 2));
   if (!ready) process.exitCode = 1;
 } catch {
   console.log(JSON.stringify({
