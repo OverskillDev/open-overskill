@@ -261,11 +261,11 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
             <p>After approval, confirm the workspace number with Sales. Wait for activation before your host sets up the builder on your domain.</p>
           </>}
           {help==="return" && <>
-            <p>This preview can’t check your account. The invitation code only opens the demo.</p>
+            <p>The invitation code only opens the demo. The paid pilot is closed, even if you already have an Overskill plan. This preview can’t check your account.</p>
             <dl>
               <div><dt>Invited by an agency?</dt><dd>Use the workspace link your agency sent and sign in with the invited account. Ask your agency for a missing link. You don’t need an agency subscription.</dd></div>
-              <div><dt>Paid or payment pending?</dt><dd>Check the original agency workspace in <a href="https://www.overskill.com/account/billing" target="_blank" rel="noopener noreferrer">Overskill Billing <ArrowUpRight size={14} aria-hidden/></a>. Don’t buy again. Ask Sales to confirm the workspace number and activation before installation.</dd></div>
-              <div><dt>Builder already installed?</dt><dd>Open your agency’s builder address as the owner. Choose <strong>Admin → Check activation</strong> before inviting clients.</dd></div>
+              <div><dt>Paid for Overskill or waiting for payment confirmation?</dt><dd>Check the original agency workspace in <a href="https://www.overskill.com/account/billing" target="_blank" rel="noopener noreferrer">Overskill Billing <ArrowUpRight size={14} aria-hidden/></a>. Don’t buy again. Ask Sales to confirm your workspace and eligibility.</dd></div>
+              <div><dt>Already running a builder on your own domain?</dt><dd>Open that address as the owner. Choose <strong>Admin → Check activation</strong> to see its status. This check won’t enroll you in the pilot.</dd></div>
             </dl>
             <p>For help with your plan, email <a href="mailto:sales@overskill.com">sales@overskill.com</a>. Keep payment details, passwords and API keys private.</p>
           </>}

@@ -341,6 +341,8 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
     setLogoChange(next === null && !report?.settings.logo ? undefined : next);
   }
   const active = report?.status === "active";
+  // A Billing link alone tells us neither whether someone paid nor why access is paused.
+  const reviewBilling = report?.status === "contact_sales" && report.upgradeUrl === "https://www.overskill.com/account/billing";
   return <main className={s.shell}>
     <header className={s.top}><a href="/white-label"><ArrowLeft size={15}/> White label</a><div><a href="/workspace">{hosted ? "Account" : "Open builder"} <ArrowUpRight size={15}/></a><ThemeToggle /></div></header>
     <div className={s.wrap}>
@@ -363,22 +365,33 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       </section>}
       {report && !active && <section className={s.card} aria-busy={busy}>
         {report.restoredPilot ? <p>Client invitations need an active plan. You can still remove access while support checks the plan. A plan change won’t reopen purchases or builds on this copy.</p> : <>
-          <h2 aria-live="polite">{report.status === "unavailable" ? "We couldn’t verify your plan" : report.status === "approval_required" ? "Your plan qualifies. Activation is pending." : "Choose an eligible operator plan"}</h2>
-          <p>{report.status === "unavailable" ? <>Check your connection and try again. If the problem persists, <a className={s.inline} href="mailto:support@overskill.com">contact support</a>. Avoid making another purchase.</> : report.status === "approval_required"
-            ? "No additional purchase is needed. Request activation for this workspace, then check again after approval."
-            : "Confirm eligibility with Sales first. Already subscribed or waiting for confirmation? Check Billing for this workspace. Don’t pay twice."}</p>
+          {reviewBilling ? <>
+            <h2 aria-live="polite">Check this workspace’s billing</h2>
+            <p>Sign in to Overskill as the administrator of workspace <strong>{report.teamId}</strong> and select it first. If you see a different or new workspace, stop and contact support.</p>
+            <p>Check your subscription and pending payments. <strong>Don’t pay twice.</strong> If your plan ended, confirm the terms with Sales before restarting it in the same workspace. Once Billing confirms your plan, return to Admin and choose Check activation.</p>
+          </> : <>
+            <h2 aria-live="polite">{report.status === "unavailable" ? "We couldn’t verify your plan" : report.status === "approval_required" ? "Your plan qualifies. Activation is pending." : "Choose an eligible operator plan"}</h2>
+            <p>{report.status === "unavailable" ? <>Check your connection and try again. If the problem persists, <a className={s.inline} href="mailto:support@overskill.com">contact support</a>. Avoid making another purchase.</> : report.status === "approval_required"
+              ? "No additional purchase is needed. Request activation for this workspace, then check again after approval."
+              : "Confirm eligibility with Sales first. Already subscribed or waiting for confirmation? Check Billing for this workspace. Don’t pay twice."}</p>
+          </>}
           <p>Clients with current workspace access can review saved work and receipts. New builds, edits and purchases are paused. If client access expires, restore the agency plan first, then ask the client to verify their account and renew access.</p>
-          {!busy && (report.status === "contact_sales" || report.status === "approval_required") && report.teamId &&
+          {!busy && !reviewBilling && (report.status === "contact_sales" || report.status === "approval_required") && report.teamId &&
             <ActivationDraft teamId={report.teamId} pending={report.status === "approval_required"}/>}
-          {!busy && report.status === "contact_sales" && (report.upgradeUrl
+          {!busy && !reviewBilling && report.status === "contact_sales" && (report.upgradeUrl
             ? <p>Sign in to Overskill as the administrator of workspace <strong>{report.teamId}</strong> and select it first. If a different or new workspace appears, stop and contact support. Before paying, confirm the amount, billing period and renewal terms. Return here to check activation.</p>
             : <p>No verified link is available. Ask Sales to confirm the purchase path for workspace {report.teamId} before paying.</p>)}
         </>}
         <div className={s.buttons}>
-          {!report.restoredPilot && !busy && report.status === "contact_sales" && report.upgradeUrl && <a className={s.secondary} href={report.upgradeUrl} target="_blank" rel="noopener noreferrer">{report.upgradeUrl === "https://www.overskill.com/account/billing" ? "Review billing" : "Review Ultra"} <ArrowUpRight size={15}/></a>}
+          {!report.restoredPilot && !busy && report.status === "contact_sales" && report.upgradeUrl && <a className={reviewBilling ? s.cta : s.secondary} href={report.upgradeUrl} target="_blank" rel="noopener noreferrer">{reviewBilling ? "Review billing" : "Review Ultra"} <ArrowUpRight size={15}/></a>}
           <button className={s.secondary} disabled={busy} onClick={() => void refresh()}><RefreshCw size={15}/>{busy ? "Checking…" : "Check activation"}</button>
           <a href="/white-label">View requirements</a>
         </div>
+        {!report.restoredPilot && !busy && reviewBilling && report.teamId &&
+          <details className={s.invitationMessage}>
+            <summary>New to white label or unsure about your plan? Ask Sales</summary>
+            <ActivationDraft teamId={report.teamId} pending={false}/>
+          </details>}
         {notice && <p role="status">{notice}</p>}
         {!!report.invitations?.length && <ClientInvitations invitations={report.invitations} disabled={busy} removalOnly
           onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
