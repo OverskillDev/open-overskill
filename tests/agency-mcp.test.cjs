@@ -8,12 +8,13 @@ const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
 
 const root = resolve(__dirname, "..");
 const marker = "fixture-never-display";
+const { execFileSync } = require("node:child_process");
 
 function serverCopy(t) {
   const copy = fs.mkdtempSync(join(tmpdir(), "agency-mcp-"));
   t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
   fs.mkdirSync(join(copy, "scripts"));
-  for (const file of ["agency-brand.mjs", "agency-mcp.mjs"]) {
+  for (const file of ["agency-brand.mjs", "agency-mcp.mjs", "agent-quiz.mjs"]) {
     fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
   }
   fs.symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
@@ -31,7 +32,7 @@ async function connect(t, mode, directory = root) {
   assert.equal(client.getServerVersion().name, "open-overskill");
   assert.equal(client.getNegotiatedProtocolVersion(), mode === "legacy" ? "2025-11-25" : mode.pin);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["agency_capabilities", "plan_agency_setup", "read_agency_guide"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["agency_capabilities", "plan_agency_setup", "prepare_agency_quiz", "read_agency_guide"]);
   for (const tool of tools) {
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.equal(tool.annotations.openWorldHint, false);
@@ -103,6 +104,29 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
   ]) await call("plan_agency_setup", input, true);
   assert.deepEqual(await call("plan_agency_setup"), plan);
 });
+
+for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("prepare_agency_quiz returns the CLI file and no sharing instructions in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const guide = await call("read_agency_guide", { guide: "SETUP_WITH_AN_AGENT.md", section: "Prepare a quiz from your own wording" });
+    const example = guide.split("<<'JSON'\n")[1].split("\nJSON\n")[0];
+    const content = JSON.parse(example);
+    const packet = await call("prepare_agency_quiz", content);
+    assert.deepEqual(packet, { format: "open-overskill-quiz", version: 1, content });
+    const cli = execFileSync(process.execPath, [join(root, "scripts/agent-quiz.mjs")], {
+      cwd: tmpdir(), input: example, encoding: "utf8", env: { PATH: process.env.PATH },
+    });
+    assert.equal(cli, JSON.stringify(packet, null, 2) + "\n");
+    const [choice] = content.choices;
+    for (const invalid of [
+      { audience: "all" }, { version: 1 }, { title: " " }, { choices: [choice] },
+      { choices: [choice, { ...choice, label: choice.label.toUpperCase() }] },
+      { choices: [choice, { ...choice, label: "Other", destination: "https://example.invalid" }] },
+      { question: "Use https://example.invalid/" + marker }, { cta: "a".repeat(43) },
+    ]) await call("prepare_agency_quiz", { ...content, ...invalid }, true);
+    assert.deepEqual(await call("prepare_agency_quiz", content), packet);
+  });
+}
 
 test("source reads only the public hosting guide and refuses a missing or linked copy", async t => {
   const copy = serverCopy(t);

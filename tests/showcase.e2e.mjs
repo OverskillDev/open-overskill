@@ -2,7 +2,7 @@
 // database and two independent browser profiles. No live keys or checkout.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -603,6 +603,40 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     await button(owner,"Import quiz").waitFor();
     await snapshot(owner,"quiz-examples-"+width);
     const before = saved();
+
+    // Pass the agent's actual stdout to Admin. Trying each outcome and
+    // downloading a copy must leave sharing and publication to the owner.
+    const qualifier = {
+      title: "Café growth check",
+      headline: "Where could your café win more business?",
+      question: "Which customers would you like to reach?",
+      choices: [
+        { label: "Morning commuters", result: "Offer a coffee and croissant for pickup before 9 am." },
+        { label: "Nearby cafés & offices", result: "Send a tasting menu for next week’s team lunch." },
+      ],
+      cta: "Plan my campaign",
+    };
+    const prepared = execFileSync(process.execPath, ["scripts/agent-quiz.mjs"], {
+      input: JSON.stringify(qualifier), env: { PATH: process.env.PATH, HOME: folder }, timeout: 15000,
+    });
+    assert.deepEqual(JSON.parse(prepared), { format: "open-overskill-quiz", version: 1, content: qualifier });
+    await importQuiz({name:"cafe.quiz.json", mimeType:"application/json", buffer:prepared});
+    await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+    for (const name of ["All active creators", "Selected creators"]) {
+      assert.equal(await owner.getByLabel(name).isChecked(), false);
+    }
+    const qualifierPreview = owner.getByRole("complementary",{name:"Visitor preview"});
+    for (const {label,result} of qualifier.choices) {
+      await button(qualifierPreview,label).click();
+      await qualifierPreview.getByText(result,{exact:true}).waitFor();
+    }
+    const [copy] = await Promise.all([owner.waitForEvent("download"), button(owner,"Download draft").click()]);
+    assert.deepEqual(JSON.parse(readFileSync(await copy.path())), JSON.parse(prepared));
+    await button(owner,"Cancel").click();
+    await button(owner,"Import quiz").waitFor();
+    assert.equal(await button(owner,"Edit "+qualifier.title).count(),0);
+    assert.equal(saved(),before);
+
     const bad = Buffer.concat([readFileSync(offlinePath), Buffer.from("private extra note")]);
     await importQuiz({name:"changed.html",mimeType:"text/html",buffer:bad});
     await owner.getByRole("alert").filter({hasText:/original file from Download offline quiz/}).waitFor();
