@@ -49,6 +49,8 @@ The owner can [preview that brand in another builder](WHITE_LABEL.md#move-a-bran
 
 For an approved private agency pilot, give the owner the [host’s first installation checklist](HOSTED_PILOT.md#first-installation-only). The service operator runs the four agency checks. Ask them to confirm that the two named clients and supervised buyer are configured with no offer. A managed invitation alone does not confirm a spending limit. Leave the runtime settings, customer identifiers and credentials with the host.
 
+If the host reports a failed plan check, ask only for `reason` and `nextAction`. Use the [first installation table](HOSTED_PILOT.md#first-installation-only) to explain who can resolve it. Stop there. Never retry a purchase or assume an agency plan funds a client. For approved pilots, prepare separate instructions for **Pack review** and **Quiz only**. Both can save a quiz for free. Only the named buyer can review prices. Leave invitations, verification and paid actions to people.
+
 ### Optional MCP server
 
 A client with local stdio support can start the installed server with `npm run --silent mcp` from the starter folder. Alternatively, replace the example absolute path in the following client configuration. No key, remote connection, shell plugin or paid subscription is needed.

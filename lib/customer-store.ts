@@ -411,8 +411,9 @@ export class CustomerStore {
       .update(JSON.stringify(["pending-quiz/v1",ref,grant])).digest("base64url");
   }
   invitationReport() {
-    return this.invitationRoster({members:true})?.map(({ref,label,grant,memberId}) => ({
+    return this.invitationRoster({members:true})?.map(({ref,label,grant,memberId,subject}) => ({
       ref, label, active:!!grant, previouslyInvited:grant !== undefined, ...(memberId ? {memberId} : {}),
+      ...this.pilotGuidance(subject),
       ...(!memberId && grant ? {pendingRecipient:this.pendingRecipient(ref,grant)} : {}),
     }));
   }
@@ -526,6 +527,11 @@ export class CustomerStore {
     return this.supervised && !!this.db.prepare("SELECT 1 FROM customer_operations WHERE kind='supervised-restored-v1' LIMIT 1").get();
   }
   get boundedAgency() { return this.pilot?.agency === true; }
+  // Display guidance only. Purchasing and generation still require separate checks.
+  pilotGuidance(subject: string) {
+    if (!this.pilot?.agency || !this.pilot.subjects.includes(subject) || this.restoredPilot) return {};
+    return { pilotRole: subject === this.pilot.buyer ? "pack_review" as const : "quiz_only" as const };
+  }
   // A supervised installation can quote exactly one named client. Until the
   // host has compared that client's actual offer, both clients can only plan.
   canReviewCatalog(id: string) {

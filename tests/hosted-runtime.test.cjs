@@ -60,7 +60,9 @@ function fixture(t) {
     assert.equal(report.ok, expected);
     if (expected) assert.equal(report.command, action);
     else {
-      assert.deepEqual(Object.keys(report).sort(), ["ok", "reason"]);
+      const guided = args.at(-1) === "--agency-pilot" && ["verify","init"].includes(action) &&
+        ["operator_plan_inactive","operator_activation_pending"].includes(report.reason);
+      assert.deepEqual(Object.keys(report).sort(), guided ? ["nextAction", "ok", "reason"] : ["ok", "reason"]);
       assert.match(report.reason, /^[a-z0-9_]+$/);
     }
     return report;
@@ -327,6 +329,38 @@ test("explicit agency pilot setup rejects an ordinary or legacy installation and
   request("check","original_volume_required","",{env,args:["--agency-pilot"]});
   assert.deepEqual(fs.readFileSync(file),before);
   assert.deepEqual(request("check",true,"",{env:ordinary}),{ok:true,command:"check"});
+});
+
+test("explicit agency pilot setup explains a stopped plan check without printing a link or creating storage", t => {
+  const {request, dir} = verificationFixture(t);
+  const env = {...agencyPilot,OPEN_OVERSKILL_CREATOR_SUBJECTS:JSON.stringify(pilotRoster)};
+  const billing = "https://www.overskill.com/account/billing";
+  const offer = billing + "/white_label/712345678";
+  const inactive = {status:"contact_sales",plan:null,entitled:false,provisioning_enabled:false};
+  const pending = {status:"approval_required",provisioning_enabled:false,upgrade_url:offer};
+  for (const action of ["verify","init"]) {
+    const ordinary = action === "init" ? ["--verify"] : [];
+    const args = [...ordinary,"--agency-pilot"];
+    for (const [upgrade_url, nextAction] of [
+      [billing,"review_billing"],
+      [offer,"confirm_ultra_with_sales"],
+      [undefined,"confirm_workspace_with_sales"],
+      [billing + "/white_label/712345679","confirm_workspace_with_sales"],
+      [offer + "?fixture-private","confirm_workspace_with_sales"],
+    ]) {
+      const access = {...inactive,upgrade_url};
+      const reason = "operator_plan_inactive";
+      assert.deepEqual(request(action,reason,"A",{env,args,access}),{ok:false,reason,nextAction});
+    }
+    const reason = "operator_activation_pending";
+    assert.deepEqual(request(action,reason,"A",{env,args,access:pending}),{ok:false,reason,nextAction:"wait_for_activation"});
+    request(action,"operator_workspace_mismatch","A",{env,args,access:{...inactive,team_id:712345679,upgrade_url:billing}});
+    request(action,"operator_access_unknown","A",{env,args,access:{...pending,entitled:false}});
+    // A supervised configuration alone cannot change the ordinary CLI contract.
+    request(action,"operator_plan_inactive","A",{env,args:ordinary,access:{...inactive,upgrade_url:offer}});
+    request(action,"operator_activation_pending","A",{env,args:ordinary,access:pending});
+    assert.deepEqual(fs.readdirSync(dir),[]);
+  }
 });
 
 test("explicit agency pilot setup verifies the operator twice and checks the original closed volume locally", t => {

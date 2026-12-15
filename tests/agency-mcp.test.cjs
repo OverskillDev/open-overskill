@@ -71,6 +71,10 @@ test("legacy stdio discovers local guides and reads setup sections from another 
   if (guides.includes("HOSTED_PILOT.md")) {
     const install = await call("read_agency_guide", { guide: "HOSTED_PILOT.md", section: "First installation only" });
     assert.match(install, /explicit approval/);
+    for (const action of ["review_billing", "confirm_ultra_with_sales", "confirm_workspace_with_sales", "wait_for_activation"])
+      assert.ok(install.includes(action));
+    assert.match(install, /Pack review.*Quiz only/);
+
     assert.match(install, /npm run agency:verify/);
   }
   await call("read_agency_guide", { guide: "WHITE_LABEL.md", section: "missing" }, true);

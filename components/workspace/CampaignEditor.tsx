@@ -13,7 +13,8 @@ export type QuizComparison = { original: CampaignInput; attempted: CampaignInput
 
 export const generationCostNotice = "Builds and edits use workspace credits. The final cost can exceed the estimated hold and leave a negative balance.";
 
-export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo }: {
+export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, quizOnly }: {
+  quizOnly?: boolean;
   demo: boolean;
   templates: CampaignTemplate[]; disabled: boolean; onSelect: (template: CampaignTemplate) => void; refresh: React.ReactNode;
 }) {
@@ -21,7 +22,7 @@ export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo }
     <div className={styles.sectionHeading}>
       <div className={templates.length ? undefined : styles.visuallyHidden}>
         <h2 id="campaign-library-heading" tabIndex={-1}>Campaign templates</h2>
-        <p>{demo ? "Start a new quiz from a template your agency shared." : "Try a quiz and its links here for free. Building a live app uses credits."}</p>
+        <p>{demo || quizOnly ? "Start a new quiz from a template your agency shared." : "Try a quiz and its links here for free. Building a live app uses credits."}</p>
       </div>
       {refresh}
     </div>
@@ -74,6 +75,7 @@ type Props = {
   template: CampaignTemplate; copy?: CampaignCopy; defaultColor: Color; demo: boolean;
   comparison?: QuizComparison;
   privatePreview?: boolean;
+  quizOnly?: boolean;
   supervised?: "closed" | "one" | "used" | "restored";
   saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
   busy: boolean; canGenerate: boolean; error: string; stale: boolean;
@@ -105,7 +107,7 @@ function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { 
   return changes;
 }
 
-export function CampaignEditor({ template, copy, saved, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, busy, canGenerate, error, stale,
+export function CampaignEditor({ template, copy, saved, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
   funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
@@ -130,8 +132,8 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
     copy.question === question.trim() && copy.color === color &&
     normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
   const needsLink = Boolean(onSave) && !link;
-  const disabled = busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
-  const checkCredits = !stale && funding && funding !== "ready";
+  const disabled = quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
+  const checkCredits = !quizOnly && !stale && funding && funding !== "ready";
 
   useEffect(() => {
     if (!refreshing.current || funding === "checking") return;
@@ -203,7 +205,7 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
         <span>Template v{template.version} · {template.title}</span>
         <h2 id="campaign-heading">Compare your edits</h2>
       </header>
-      <p>Start with the latest version. Check only the edits you want to keep from this tab. You can review the quiz for free before you save or build.</p>
+      <p>Start with the latest version. Check only the edits you want to keep from this tab. You can review the quiz for free before you save{!quizOnly && " or build"}.</p>
       {changes.map(({label,latest,mine}, index) => <label key={index}>
         <input type="checkbox" checked={selectedChanges.includes(index)} aria-label={"Use my edit for " + label}
           onChange={e => setSelectedChanges(e.target.checked ? [...selectedChanges,index] : selectedChanges.filter(i => i !== index))}/>
@@ -248,7 +250,7 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
               spellCheck={false} aria-describedby="destination-hint"
               onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
           </label>
-          <p id="destination-hint">{onSave && "You can save without this link. Add it before building. "}
+          <p id="destination-hint">{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
             Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
           <button type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
             aria-label="Links by answer" aria-describedby="route-count" onClick={() => setExpanded(!expanded)}>
@@ -307,6 +309,7 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
       </div>
       <p id="campaign-notice" className={styles.campaignNotice}>{demo
         ? "Local demo. Try an answer to see the result. Links stay inside the preview."
+        : quizOnly ? "Try each answer in the preview. Use fictional details. Only you can resume this quiz in your workspace."
         : supervised === "restored" ? "You can try the quiz here. Building and publishing are closed on this restored copy."
         : <>{generationCostNotice} Use fictional content only. {privatePreview ? "Open your private draft from your signed-in workspace. Publishing creates a separate public site." : "Anyone with the preview link can view your draft. Other creators may be able to copy the app."} {supervised
           ? copy
@@ -324,8 +327,8 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
           "Your credit balance is unavailable. Refresh to check again."}
       </p>}
       {!stale && onSave && <p className={styles.campaignNotice} id="quiz-save-notice">
-        {needsLink ? "Save now and add your booking or funnel link when you’re ready to build."
-          : saved ? "Save to update this quiz. Cancel keeps the last saved version." : "Save one quiz in your account for free."} Saving won’t start a build or a purchase.
+        {needsLink && !quizOnly ? "Save now and add your booking or funnel link when you’re ready to build."
+          : saved ? "Save to update this quiz. Cancel keeps the last saved version." : "Save one quiz in your account for free."}{!quizOnly && " Saving won’t start a build or a purchase."}
       </p>}
       {!stale && !copy && !onSave && !error && <p className={styles.campaignNotice}>
         Changes here won’t be saved. To update a saved quiz, close this form and choose Resume quiz.
@@ -342,14 +345,14 @@ export function CampaignEditor({ template, copy, saved, comparison, onSave, savi
             onRefreshCredits();
           }}><RefreshCw size={16} aria-hidden="true" className={funding === "checking" ? styles.spinner : undefined} />Refresh credits</button>}
         {!stale && onSave && <button type="button" aria-describedby="quiz-save-notice"
-          className={checkCredits || needsLink ? styles.primaryButton : styles.secondaryButton} disabled={busy}
+          className={quizOnly || checkCredits || needsLink ? styles.primaryButton : styles.secondaryButton} disabled={busy}
           onClick={e => {
             const details = fields(e.currentTarget.form!, "save");
             if (details) onSave(details);
           }}>{saving ? "Saving…" : checkCredits ? "Save & review credits" : "Save for later"}</button>}
         {stale ? <button className={styles.primaryButton} type="button" onClick={onRefresh} disabled={busy}>
           {copy ? "Refresh app" : "Refresh workspace"}
-        </button> : <button ref={submitButton} className={styles.primaryButton} type="submit" aria-describedby="campaign-notice" disabled={disabled}>
+        </button> : !quizOnly && <button ref={submitButton} className={styles.primaryButton} type="submit" aria-describedby="campaign-notice" disabled={disabled}>
           {busy && !saving ? <Loader2 size={16} className={styles.spinner} /> : <ArrowRight size={15} />}
           {busy && !saving ? "Starting…" : copy ? "Apply changes" : "Build from template"}
         </button>}

@@ -145,6 +145,7 @@ export function workspaceSummary(user: CustomerRecord, req?:Request) {
   return { ...(privateDrafts() ? {privatePreview:true} : {}), user: publicCustomer(user), operator: isOperator(user), mode: user.mode, provisioned: creator.state === "ready",
     setupStatus: ({unprovisioned:"new", provisioning:"pending", recovery_required:"review", failed:"failed", ready:"ready"} as const)[creator.state],
     ...(process.env.OPEN_OVERSKILL_HOSTED === "1" && isOperator(user) ? { administratorOnly: true } : {}),
+    ...(user.mode === "live" && db.pilotGuidance(user.subject).pilotRole === "quiz_only" && {quizOnly:true as const}),
     credential: user.mode === "live" && creator.provisioned ? { ...creatorCredentialExpiry(creator.provisioned),
       verifiedForRenewal: !!(req && creator.binding && hasRenewalGrant(req,user,creator.binding.keyId)) } : undefined,
     limits: db.workspaceLimits(user.id) };

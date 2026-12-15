@@ -41,15 +41,8 @@ async function access(user: CustomerRecord) {
   const {ok, json: info} = await whiteLabelAccess();
   const accessState = ok && operatorAccessState(info, expected);
   if (!accessState || user.issuer !== process.env.OPEN_OVERSKILL_OIDC_ISSUER) throw unavailable;
-  const {status, plan} = accessState;
+  const {status, plan, upgradeUrl} = accessState;
   if (status === "active") getCustomerStore().checkInstallation(expected, user.issuer, true);
-  // A generic checkout can start a different workspace in the browser.
-  // Only show Core's exact offer for the verified operator. Never rewrite a legacy link.
-  const allowed = [
-    "https://www.overskill.com/account/billing",
-    `https://www.overskill.com/account/billing/white_label/${expected}`,
-  ];
-  const upgradeUrl = status === "contact_sales" && typeof info.upgrade_url === "string" && allowed.includes(info.upgrade_url) ? info.upgrade_url : undefined;
   return {status, plan, teamId: info.team_id, upgradeUrl};
 }
 

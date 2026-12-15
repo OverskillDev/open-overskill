@@ -142,9 +142,20 @@ export function operatorAccessState(info: Record<string, unknown>, expected: str
   if (info?.version !== 1 || !Number.isSafeInteger(info.team_id) || String(info.team_id) !== expected) return null;
   const plan = info.plan === "ultra" || info.plan === "enterprise" ? info.plan : null;
   const {status} = info;
-  if ((status === "active" && plan && info.entitled === true && info.provisioning_enabled === true) ||
-      (status === "approval_required" && plan && info.entitled === true && info.provisioning_enabled === false) ||
-      (status === "contact_sales" && info.plan === null && info.entitled === false)) return {status, plan};
+  if (status === "active" && plan && info.entitled === true && info.provisioning_enabled === true)
+    return {status, plan};
+  if (status === "approval_required" && plan && info.entitled === true && info.provisioning_enabled === false)
+    return {status, plan, nextAction:"wait_for_activation"};
+  if (status === "contact_sales" && info.plan === null && info.entitled === false) {
+    // Admin can show the exact link supplied by Core. Setup only reports a
+    // next step. Never turn a missing or legacy link into an offer.
+    const upgradeUrl = info.upgrade_url;
+    if (upgradeUrl === "https://www.overskill.com/account/billing")
+      return {status, plan, upgradeUrl, nextAction:"review_billing"};
+    if (upgradeUrl === `https://www.overskill.com/account/billing/white_label/${expected}`)
+      return {status, plan, upgradeUrl, nextAction:"confirm_ultra_with_sales"};
+    return {status, plan, nextAction:"confirm_workspace_with_sales"};
+  }
   return null;
 }
 

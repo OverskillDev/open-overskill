@@ -13,6 +13,7 @@ const env = process.env;
 const command = process.argv[2];
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 let reason = "usage_hosted_verify_init_check_start_or_backup_restore_upgrade_attribution_trace_purchase_trace_operation_directory";
+let nextAction;
 
 function check(ok, code) {
   if (!ok) {
@@ -48,12 +49,13 @@ async function operatorRead(path, failure) {
   return body;
 }
 
-async function verifyOperator(customer, config) {
+async function verifyOperator(customer, config, agencySetup) {
   const access = await operatorRead("/api/v1/partner/white_label", "operator_access_unknown");
   check(access.version === 1 && Number.isSafeInteger(access.team_id), "operator_access_unknown");
   check(String(access.team_id) === config.team, "operator_workspace_mismatch");
   const state = customer.operatorAccessState(access, config.team);
   check(state, "operator_access_unknown");
+  if (agencySetup && state.status !== "active") nextAction = state.nextAction;
   check(state.status !== "contact_sales", "operator_plan_inactive");
   check(state.status === "active", "operator_activation_pending");
 
@@ -178,7 +180,7 @@ try {
   }
   const directory = env.OPEN_OVERSKILL_DATA_DIR;
   check(directory && isAbsolute(directory) && directory !== root && !directory.startsWith(root + "/"), "private_volume_required");
-  if (command === "verify" || checkedInit) await verifyOperator(customer, config);
+  if (command === "verify" || checkedInit) await verifyOperator(customer, config, agencySetup);
   if (command === "verify") {
     console.log(JSON.stringify({ ok:true, command, operatorVerified:true, ...setup }));
   } else if (snapshot) {
@@ -210,6 +212,6 @@ try {
       ...(checkedInit && {operatorVerified:true}), ...setup, ...(offer && {offer}) }));
   }
 } catch {
-  console.log(JSON.stringify({ ok:false, reason }));
+  console.log(JSON.stringify({ ok:false, reason, nextAction }));
   process.exitCode = 1;
 }
