@@ -143,6 +143,7 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
 }
 
 class InvalidTemplate extends Error {}
+class StaleTemplate extends Error {}
 class InvalidSettings extends Error {}
 class StaleSettings extends Error {}
 async function request(path: string, id?: string, data?: object) {
@@ -171,8 +172,9 @@ async function request(path: string, id?: string, data?: object) {
     if (response.status === 400) throw new InvalidTemplate(body.error || "Review the template fields.");
     // A known version conflict did not write anything. Preserve edits in this
     // tab only. An identity or access error must still clear the dashboard.
-    if (response.status === 409 && ["stale_settings","stale_template","template_limit"].includes(body.code)) {
-      throw new InvalidTemplate("This quiz wasn’t published. "+body.error+" Download draft before reloading to keep your wording. Import it as a new quiz and choose an audience again.");
+    if (response.status === 409 && ["stale_settings","stale_template"].includes(body.code)) throw new StaleTemplate();
+    if (response.status === 409 && body.code === "template_limit") {
+      throw new InvalidTemplate("This quiz wasn’t published. Download draft to keep your wording. Free a library slot before importing it.");
     }
   }
   if (!response.ok) throw new Error(body.error || "Unable to confirm access. Reload to check your session.");
@@ -275,6 +277,9 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const logo = logoChange === undefined ? draft?.logo : logoChange?.preview;
   const [tab, setTab] = useState("Builder");
   const [templateDirty, setTemplateDirty] = useState(false);
+  // A successful write resets the editor. Reviewing a newer revision must
+  // keep it mounted so the agency can finish editing this exact template.
+  const [templateReset, setTemplateReset] = useState(0);
   const [page, setPage] = useState(0);
   const [loadedAt, setLoadedAt] = useState<Date>();
   const [busy, setBusy] = useState(true);
@@ -343,12 +348,39 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       setLoadedAt(new Date());
       setLogoChange(undefined);
       setTemplateDirty(false);
+      setTemplateReset(value => value + 1);
       if ((hosted || (quizGuide && data.plan === "demo")) && action && "action" in action && action.action === "settings") setFocusNextStep(true);
       if (change || tab === "Creators") setNotice(message);
     } catch (e) {
+      if (e instanceof StaleTemplate) return {stale:true} as const;
       if (e instanceof InvalidTemplate) return e.message;
       setReport(undefined); setDraft(undefined); setLogoChange(undefined);
       setError(e instanceof Error ? e.message : "Could not load the dashboard.");
+    } finally { setBusy(false); }
+  }
+  async function templatePage(index:number) {
+    if (!identity?.user || !report) throw new Error("Sign in again to check your templates.");
+    const latest: Dashboard = await request("/api/operator?page="+index, identity.user.id);
+    if (latest.status !== "active" || latest.teamId !== report.teamId ||
+        latest.plan !== report.plan || latest.restoredPilot !== report.restoredPilot ||
+        !!latest.invitations !== !!report.invitations || !Number.isSafeInteger(latest.revision) ||
+        latest.revision < report.revision || !Array.isArray(latest.templates)) {
+      throw new Error("Couldn’t confirm the same active builder. Reload to check access.");
+    }
+    return latest;
+  }
+  async function reviewTemplate(minimumRevision:number) {
+    setBusy(true); setNotice(""); setReview(undefined);
+    try {
+      const me: Identity = await request("/api/customer/me");
+      if (!me.user || me.user.id !== identity?.user?.id) throw new Error("Account changed. Reload to continue.");
+      const latest = await templatePage(0);
+      if (latest.revision < minimumRevision) throw new Error("Couldn’t confirm the latest templates. Reload to check access.");
+      setIdentity(me); setReport(latest); setDraft(latest.settings); setPage(0); setLoadedAt(new Date());
+      return latest;
+    } catch (e) {
+      setReport(undefined); setDraft(undefined); setLogoChange(undefined); setTemplateDirty(false);
+      setError(e instanceof Error ? e.message : "Couldn’t confirm administrator access.");
     } finally { setBusy(false); }
   }
   useEffect(() => { void refresh(); }, []);
@@ -559,11 +591,10 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
                 </div>
               </>}</div>
           </aside>
-        </form> : tab === "Templates" ? <TemplateEditor key={report.revision} report={report} quizGuide={quizGuide && report.plan === "demo"}
-          busy={busy} onDirty={setTemplateDirty} onOpen={()=>setNotice("")}
+        </form> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
+          busy={busy} onDirty={setTemplateDirty} onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onBrowse={async index=>{
-            const latest: Dashboard = await request("/api/operator?page="+index, identity?.user?.id);
-            if (latest.status !== "active" || !!latest.invitations !== !!report.invitations) throw new Error("Check your access. Download draft before reloading to keep your wording.");
+            const latest = await templatePage(index);
             return { members:latest.members, total:latest.total, invitations:latest.invitations, revision:latest.revision };
           }}
           onChange={(change,message)=>refresh(change,page,message)} /> : tab === "Creators" ? <section className={s.card} aria-labelledby="creator-heading" aria-busy={busy}>

@@ -7,6 +7,7 @@ import s from "./operator.module.css";
 
 type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: boolean };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
+type Review = "needed" | "ready" | "changed" | "withdrawn" | "full";
 type Props = {
   report: Dashboard;
   quizGuide?: boolean;
@@ -14,8 +15,19 @@ type Props = {
   onDirty: (dirty: boolean) => void;
   onOpen: () => void;
   onBrowse: (index: number) => Promise<Accounts>;
-  onChange: (change: object, message: string) => Promise<string | undefined>;
+  onReview: (minimumRevision: number) => Promise<Dashboard | undefined>;
+  onChange: (change: object, message: string) => Promise<string | {stale:true} | undefined>;
 };
+
+// The first verified sign-in can bind an invitation without changing the
+// template version. Compare the original wording and always reset the audience.
+function sameTemplate(original: ManagedCampaign, latest: ManagedCampaign) {
+  return original.id === latest.id && original.version === latest.version &&
+    original.title === latest.title && original.headline === latest.headline &&
+    original.question === latest.question && original.cta === latest.cta &&
+    original.choices.length === latest.choices.length &&
+    original.choices.every(({label,result},i)=>label === latest.choices[i].label && result === latest.choices[i].result);
+}
 
 const example: CampaignContent = {
   title: "Project fit quiz",
@@ -66,7 +78,7 @@ function QuizPreview({ content }: { content: CampaignContent }) {
   </aside>;
 }
 
-export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onOpen, onBrowse }: Props) {
+export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [preview, showPreview] = useState(report.templates[0]);
   const [error, setError] = useState("");
@@ -74,6 +86,11 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
     members:report.members, total:report.total, invitations:report.invitations, revision:report.revision, page:0,
   });
   const [rosterError, setRosterError] = useState("");
+  const [review, setReview] = useState<Review>();
+  const reviewPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (review) reviewPanel.current?.focus();
+  }, [review]);
   const [loading, setLoading] = useState(false);
   const [reading, setReading] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -85,6 +102,7 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
     setError("");
     try {
       const latest = await onBrowse(page);
+      if (latest.revision !== report.revision) setReview("needed");
       setAccounts({ ...latest, page });
       setRosterError("");
     } catch (e) {
@@ -112,6 +130,8 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
       }
     }
     setError("");
+    // A cancelled edit can leave the roster newer than the library.
+    if (accounts.revision !== report.revision) setReview("needed");
     const needsAudience = imported || (!source && !!report.invitations);
     setDraft({ source, content:{ title, headline, choices, question, cta }, recipients:needsAudience ? undefined : source?.recipients ?? null, imported });
     if (source?.recipients) void browse(0);
@@ -141,7 +161,7 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
     }
   }
   function close() {
-    setError(""); setDraft(undefined); onDirty(false);
+    setError(""); setReview(undefined); setRosterError(""); setDraft(undefined); onDirty(false);
   }
 
   if (!draft) return <section className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)}>
@@ -202,6 +222,21 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
   </section>;
 
   const { source, content, recipients } = draft;
+  async function checkLatest() {
+    if (!draft || busy || loading || review !== "needed") return;
+    const latest = await onReview(Math.max(report.revision+1,accounts.revision));
+    if (!latest) return;
+    const updated = source && latest.templates.find(item=>item.id === source.id);
+    setAccounts({members:latest.members,total:latest.total,invitations:latest.invitations,revision:latest.revision,page:0});
+    showPreview(updated ?? latest.templates[0]);
+    setError(""); setRosterError("");
+    if (source && !updated) { setReview("withdrawn"); return; }
+    if (source && updated && !sameTemplate(source,updated)) { setReview("changed"); return; }
+    if (!source && latest.templates.length >= 25) { setReview("full"); return; }
+    setDraft({...draft,source:updated,recipients:undefined});
+    onDirty(true);
+    setReview("ready");
+  }
   const update = (next: Partial<Draft>) => { setError(""); setDraft({...draft,...next}); onDirty(true); };
   const edit = (next: Partial<CampaignContent>) => update({content:{...content,...next}});
   function choose(id: string) {
@@ -217,14 +252,14 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
   const missing = (recipients || []).filter(id=>!eligible.some(m=>m.id===id));
   const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
   const unavailable = roster ? missing : [];
-  const conflict = accounts.revision !== report.revision
-    ? "Builder settings changed. Download draft before reloading to keep your wording. Review the latest template and audience before publishing."
-    : recipients && rosterError ? rosterError
+  const needsAudience = review === "ready" && (recipients === undefined || recipients?.length === 0);
+  const blocked = !!review && review !== "ready";
+  const conflict = blocked ? "" : recipients && rosterError ? rosterError
     : unavailable.length ? "Remove unavailable recipients before publishing. Existing client copies stay unchanged." : "";
   const version = (source?.version ?? 0)+1;
   return <form className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)} onSubmit={async event=>{
     event.preventDefault();
-    if (busy || loading || conflict) return;
+    if (busy || loading || blocked || needsAudience || conflict) return;
     if (new Set(content.choices.map(c=>c.label.trim().toLowerCase())).size !== content.choices.length) {
       setError("Give each answer a different label."); return;
     }
@@ -234,7 +269,8 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
       action:"template", content, recipients,
       ...(source && {id:source.id, version:source.version}),
     },"Version "+version+" published. Existing copies are unchanged.");
-    if (problem) setError(problem);
+    if (typeof problem === "string") setError(problem);
+    else if (problem?.stale) { setError(""); setReview("needed"); }
   }}>
     <fieldset className={s.card} disabled={busy}>
       <h2 tabIndex={-1} ref={heading}>{source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
@@ -260,7 +296,26 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
         onClick={()=>edit({choices:[...content.choices,{label:"",result:""}]})}><Plus size={15}/> Add answer</button>}
       <label>Button text<input required maxLength={42} value={content.cta} onChange={e=>edit({cta:e.target.value})}/></label>
       <hr/>
-      <fieldset className={s.audience}>
+      {review && (blocked || needsAudience) && <div key={review} ref={reviewPanel} tabIndex={-1}
+        className={s.saveReview} aria-busy={busy} role={blocked ? "alert" : "status"}>
+        {review === "needed" ? <>
+          <p>Your edits aren’t published yet. The client list, templates or settings changed. Review them here without losing your edits. If you need to leave, choose Download draft before reloading.</p>
+          <div className={s.buttons}>
+            <button type="button" className={s.secondary} disabled={loading || busy} onClick={()=>void checkLatest()}>
+              {busy ? "Checking…" : source ? "Review latest template" : "Review latest settings"}
+            </button>
+          </div>
+        </> : review === "ready" ? <>
+          <h3>Choose the audience again</h3>
+          <p>{source ? "Version "+source.version+" is still current. " : ""}We kept your wording and cleared the audience. Check who should get this quiz before you publish.</p>
+        </> : <>
+          <h3>{review === "full" ? "Your library is full" : review === "changed" ? "This template changed" : "This template was withdrawn"}</h3>
+          <p>Download draft to keep your wording, then choose Cancel to see the latest library. {review === "changed"
+            ? "Open the newer version to compare before editing."
+            : "To start a separate quiz, import the draft when a slot is available."}</p>
+        </>}
+      </div>}
+      {!blocked && <fieldset className={s.audience}>
         <legend>Who can use this template?</legend>
         <small>Only active creators with a workspace can make a copy. All active creators includes future clients. Existing copies stay unchanged.</small>
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
@@ -288,15 +343,15 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
             {!roster && (accounts.page+1)*25<accounts.total && <button type="button" disabled={loading} onClick={()=>void browse(accounts.page+1)}>Next</button>}
           </div>
         </>}
-      </fieldset>
+      </fieldset>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
-        <button className={s.cta} disabled={loading || !!conflict}>{source ? "Publish version "+version : "Publish template"}</button>
+        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict}>{source ? "Publish version "+version : "Publish template"}</button>
         <button type="button" onClick={()=>{
           try { downloadQuiz(content); }
           catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t download the draft. Review your quiz and try again."); }
         }}><Download size={15}/>Download draft</button>
-        <button type="button" onClick={close}>Cancel</button>
+        <button type="button" disabled={loading} onClick={close}>Cancel</button>
       </div>
     </fieldset>
     <QuizPreview key={content.choices.length} content={content}/>

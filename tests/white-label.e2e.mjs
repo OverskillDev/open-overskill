@@ -768,6 +768,11 @@ async function verifyCreatorMeter(page,state) {
   await button(page,"Your apps").click();
   const saved=page.getByRole("button",{name:/Garden planner/});
   await saved.waitFor();
+  // An explicit check can report a running job without dispatching another one.
+  const check=button(page,"Refresh saved apps");
+  await Promise.all([page.waitForResponse(r=>r.url().includes("/api/workspace/apps/") && r.request().method()==="GET"),check.click()]);
+  await saved.getByText("Building",{exact:true}).waitFor();
+  assert.equal(state.builds,1);
   // Finish while the dashboard has stopped polling. Reopening that same job
   // must refresh the newly settled balance without a manual credits read.
   Object.assign(meter,{spent:260,held:0,running:false});
@@ -808,7 +813,15 @@ async function verifyCreatorMeter(page,state) {
   await sidebar.filter({hasText:/740 spendable · 740 on hold/i}).waitFor();
   // Zero available during work is temporary. A completed edit that uses
   // the final credit must offer funding while preserving the saved preview.
+  await button(page,"Your apps").click();
+  await saved.getByText("Building",{exact:true}).waitFor();
   meter.running=false;
+  await check.click();
+  await saved.getByText("Draft",{exact:true}).waitFor();
+  await amount(0);
+  assert.equal(state.builds,2);
+  assert.doesNotMatch(await sidebar.innerText(),/on hold|available after holds/i);
+  await saved.click();
   await button(page,"View existing credit packs").waitFor();
   await amount(0);
   assert.doesNotMatch(await sidebar.innerText(),/on hold|available after holds/i);
@@ -2076,9 +2089,17 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   await page.reload();
   await saved.waitFor();
   await page.getByText("Publication unconfirmed",{exact:true}).waitFor();
+  state.releaseStatus="failed";
+  await Promise.all([waitForRead(),button(page,"Refresh saved apps").click()]);
+  await page.getByText("Publication failed",{exact:true}).waitFor();
+  assert.equal(state.trackedReads,beforeHold+2);
+  assert.equal(state.publishes,1);
+  assert.equal(await copyPublic.count(),0);
+  await snapshot(page,"saved-app-publication-failed");
+  state.releaseStatus="unavailable";
   await Promise.all([waitForRead(),saved.click()]);
   await checkUnconfirmed();
-  assert.equal(state.trackedReads,beforeHold+2);
+  assert.equal(state.trackedReads,beforeHold+3);
   await snapshot(page,"publication-unconfirmed-reopened");
   state.releaseStatus="failed";
   await checkLink.click();
@@ -2996,6 +3017,156 @@ async function verifyBrandRecovery(owner,_,origin) {
   assert.equal((await browserRead(other,"/api/operator")).revision,latest.revision);
   await other.close();
 }
+
+async function verifyListProgress(_owner,page,origin) {
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob",{exact:true}).click();
+  await button(page,"Create demo workspace").click();
+  const idea=page.getByLabel("Describe your new app");
+  const writes=[];
+  page.on("request",r=>{
+    if (r.method()==="POST" && r.url().startsWith(origin+"/api/workspace/")) writes.push(new URL(r.url()).pathname);
+  });
+  await idea.fill("Referral tracker");
+  await button(page,"Build app").click();
+  await button(page,"Your apps").click();
+  const card=page.getByRole("button",{name:/Referral tracker/});
+  await card.getByText("Building",{exact:true}).waitFor();
+  const original=await browserRead(page,"/api/workspace");
+  const app=original.apps[0], path=origin+"/api/workspace/apps/"+app.id;
+  const refresh=button(page,"Refresh saved apps");
+  const check=async()=>{
+    const [response]=await Promise.all([page.waitForResponse(r=>r.url()===path),refresh.click()]);
+    assert.equal(response.request().method(),"GET");
+    assert.equal(response.request().headers()["x-open-overskill-customer"],original.user.id);
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh saved apps"]')?.disabled);
+  };
+  await idea.fill("Unsent idea for my next app");
+  await page.route(path,r=>r.fulfill({status:503,json:{message:"Check again"}}),{times:1});
+  await check();
+  await card.getByText("Status unavailable",{exact:true}).waitFor();
+  await card.scrollIntoViewIfNeeded();
+  await snapshot(page,"saved-app-unavailable");
+  assert.equal(await idea.inputValue(),"Unsent idea for my next app");
+  await delay(Math.max(0,Date.parse(app.status.started_at)+6600-Date.now()));
+  assert.equal((await browserRead(page,"/api/workspace")).apps[0].status.status,app.status.status);
+  await check();
+  await card.getByText("Draft",{exact:true}).waitFor();
+  const finished=await browserRead(page,"/api/workspace");
+  assert.equal(finished.apps.length,1);
+  assert.equal(finished.apps[0].jobId,app.jobId);
+  assert.equal(finished.apps[0].status.status,"completed");
+  assert.equal(await idea.inputValue(),"Unsent idea for my next app");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await card.scrollIntoViewIfNeeded();
+  await snapshot(page,"saved-app-ready");
+  assert.deepEqual(writes,["/api/workspace/generate"]);
+  await card.click();
+  await page.frameLocator('iframe[title="App preview"]').locator("p").filter({hasText:"Referral tracker"}).waitFor();
+
+  // Keep the check bounded even in a larger library. Simulate five concurrent
+  // jobs and a held receipt, which requires its own deliberate action.
+  await button(page,"Your apps").click();
+  const pending=Array.from({length:5},(_,i)=>({...app,id:randomUUID(),name:"Draft "+i}));
+  const held={...app,id:randomUUID(),name:"Review",submissionState:"unknown",receiptCheck:"build"};
+  const checked=[];
+  await page.route(origin+"/api/workspace",r=>r.fulfill({json:{...original,apps:[held,...pending]}}));
+  await page.route(origin+"/api/workspace/apps/*",r=>{
+    const id=r.request().url().split("/").pop();
+    checked.push(id);
+    const item=pending.find(a=>a.id===id);
+    return r.fulfill({json:{app:item}});
+  });
+  const batch=async n=>{
+    await refresh.click();
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh saved apps"]')?.disabled);
+    assert.equal(checked.length,n);
+    assert.ok(!checked.includes(held.id));
+  };
+  await batch(4);
+  assert.equal(new Set(checked).size,4);
+  await batch(8);
+  assert.equal(new Set(checked).size,5);
+  assert.deepEqual(writes,["/api/workspace/generate"]);
+}
+
+async function verifyTemplateRecovery(owner,_,origin) {
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"New template").click();
+  await owner.getByLabel("Template name").fill("Agency quiz");
+  await button(owner,"Publish template").click();
+  const edit=button(owner,"Edit Agency quiz");
+  await edit.waitFor();
+  const read=()=>browserRead(owner,"/api/operator");
+  const first=await read(), template=first.templates[0];
+  const {headline,question,choices,cta}=template;
+  const content={title:"Agency quiz",headline,question,choices,cta};
+  const me=(await browserRead(owner,"/api/customer/me")).user;
+  const change=async(update)=>{
+    const revision=(await read()).revision;
+    const result=await owner.evaluate(async({update,revision,id})=>{
+      const res=await fetch("/api/operator",{method:"POST",
+        headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":id},
+        body:JSON.stringify({...update,revision})});
+      return res.ok?"ok":(await res.json()).code;
+    },{update,revision,id:me.id});
+    assert.equal(result,"ok");
+  };
+  await edit.click();
+  const field=owner.getByLabel("Question",{exact:true});
+  const pending="Which program fits your schedule?";
+  await field.fill(pending);
+  // Fill every other slot while Alice has version 1 open in the editor.
+  for(let i=1;i<25;i++) await change({action:"template",content:{...content,title:"Client quiz "+i},recipients:null});
+  const full=await read();
+  assert.equal(full.templates.length,25);
+  const writes=[];
+  const track=req=>{if(req.method()==="POST") writes.push(req.postDataJSON());};
+  owner.on("request",track);
+  const publish=button(owner,"Publish version 2");
+  await publish.click();
+  await button(owner,"Review latest template").click();
+  await owner.getByRole("heading",{name:"Choose the audience again"}).waitFor();
+  assert.deepEqual(await read(),full);
+  assert.equal(writes.length,1);
+  assert.equal(await field.inputValue(),pending);
+  assert.ok(await publish.isDisabled());
+  assert.equal(await owner.locator('input[name=audience]:checked').count(),0);
+  await owner.getByLabel("All active creators").check();
+  await publish.click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  const updated=await read();
+  assert.equal(updated.templates.length,25);
+  assert.equal(updated.templates.find(t=>t.id===template.id).version,2);
+  assert.equal(updated.templates.find(t=>t.id===template.id).question,pending);
+  assert.deepEqual(writes.map(w=>w.id),[template.id,template.id]);
+  owner.off("request",track);
+
+  // A newer version or withdrawal is a different decision. Neither should
+  // turn the draft into a new publication or overwrite another editor's work.
+  for(const withdrawn of [false,true]){
+    await edit.click();
+    await field.fill("My private draft");
+    const version=withdrawn?3:2;
+    await change(withdrawn?{action:"withdraw",id:template.id,version}:
+      {action:"template",id:template.id,version,content,recipients:null});
+    const after=await read();
+    const save=button(owner,"Publish version "+(version+1));
+    await save.click();
+    await button(owner,"Review latest template").click();
+    await owner.getByRole("heading",{name:withdrawn?"This template was withdrawn":"This template changed"}).waitFor();
+    assert.ok(await save.isDisabled());
+    assert.equal(await field.inputValue(),"My private draft");
+    assert.ok(await button(owner,"Download draft").isEnabled());
+    assert.deepEqual(await read(),after);
+    await button(owner,"Cancel").click();
+  }
+}
+
+test("saved apps check a finished demo build and recover a missed status without another build",t=>run(t,{scenario:verifyListProgress}));
+test("agency preserves the original quiz in a full library and stops on a newer or withdrawn version",t=>run(t,{scenario:verifyTemplateRecovery}));
 
 async function verifyManagedAudience(owner,_,origin) {
   await owner.goto(origin+"/admin");
@@ -4309,7 +4480,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
     await button(owner,"Publish template").click();
     await owner.getByText(/Version 1 published/).waitFor();
   }
-  let page=owner;
+  let page=owner, quizTab;
   try {
     if(scenario) {
       page=await open(375);
@@ -4546,6 +4717,14 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           await owner.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/}).check();
           await button(owner,"Publish template").click();
           await button(owner,"Edit New client assessment").waitFor();
+          quizTab=await owner.context().newPage();
+          quizTab.setDefaultTimeout(14000);
+          await quizTab.setViewportSize({width:375,height:812});
+          await quizTab.goto(origin+"/admin");
+          await button(quizTab,"Templates").click();
+          await button(quizTab,"Edit New client assessment").click();
+          await quizTab.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/}).waitFor();
+          await quizTab.getByLabel("Question",{exact:true}).fill("Which goal should we focus on first?");
           await button(owner,"Builder").click();
           await owner.getByLabel("Assistant name").fill("River");
         }
@@ -4699,6 +4878,38 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.equal(savedBrand.revision,linked.revision+1);
         assert.equal(savedBrand.settings.assistant,"River");
         assert.deepEqual(savedBrand.templates,linked.templates);
+
+        // A verified first sign-in binds Northwind to the pending invitation.
+        // Alice can retain version 1 as the parent, but must choose the new account.
+        const attempts=[];
+        quizTab.on("request",req=>{if(req.method()==="POST")attempts.push(req.postDataJSON());});
+        const publish=button(quizTab,"Publish version 2");
+        await publish.click();
+        const check=button(quizTab,"Review latest template");
+        await check.waitFor();
+        await snapshot(quizTab,"pending-template-mobile");
+        await check.click();
+        await quizTab.getByRole("heading",{name:"Choose the audience again"}).waitFor();
+        assert.equal(await quizTab.getByLabel("Question",{exact:true}).inputValue(),"Which goal should we focus on first?");
+        assert.equal(await quizTab.locator("input[name=audience]:checked").count(),0);
+        assert.equal(attempts.length,1);
+        assert.equal((await browserRead(owner,"/api/operator")).revision,savedBrand.revision);
+        assert.ok(await publish.isDisabled());
+        assert.ok(await quizTab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await snapshot(quizTab,"review-audience-mobile");
+        await quizTab.getByLabel("Selected creators").check();
+        await quizTab.getByRole("checkbox",{name:new RegExp("Northwind.*"+northwind.memberId)}).check();
+        await publish.click();
+        await quizTab.getByText(/Version 2 published/).waitFor();
+        const revised=await browserRead(quizTab,"/api/operator");
+        assert.equal(attempts.length,2);
+        assert.deepEqual(attempts[1].recipients,[northwind.memberId]);
+        assert.equal(revised.revision,savedBrand.revision+1);
+        assert.equal(revised.templates.length,1);
+        assert.deepEqual(revised.templates[0],{...linked.templates[0],version:2,question:"Which goal should we focus on first?"});
+        assert.equal(revised.settings.assistant,"River");
+        await quizTab.close();
+        await owner.reload();
         await button(owner,"Creators").click();
 
         // Remove and re-invite the client between the partner capability read

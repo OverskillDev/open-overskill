@@ -845,3 +845,29 @@
 @media (min-width: 761px) {
   .quizReview section { max-height: min(46dvh, 420px); overflow-y: auto; padding: 4px 8px 4px 4px; scrollbar-width: thin; }
 }
+
+.checkApps {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .checkApps:not(:disabled):hover { border-color: var(--accent-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .checkApps { transition: border-color 150ms ease-in-out; }
+  .appCard .statusPill { animation: appStatusEnter 150ms ease-in-out; }
+  @keyframes appStatusEnter {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
