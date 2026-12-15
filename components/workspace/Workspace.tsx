@@ -289,6 +289,40 @@ function appStatus(app: WorkspaceApp) {
   if (app.deployState === "queued") return "Publish requested";
   return app.unpublishedChanges ? "Unpublished changes" : "Draft";
 }
+
+function hasPendingProgress(app: WorkspaceApp) {
+  return !needsAttention(app) && !!app.jobId && (working(app) || app.deployState === "queued");
+}
+
+// The library is a snapshot. Leave held submissions to the receipt workflow.
+// Check up to four jobs per click. Start with the ones we didn’t check last time.
+async function checkSavedApps(home: WorkspaceData, previouslyChecked: string[]) {
+  const pending = home.apps.filter(hasPendingProgress);
+  const order = new Map(previouslyChecked.map((id, index) => [id, index]));
+  pending.sort((a,b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1));
+  const batch = pending.slice(0, 4);
+  const signal = AbortSignal.timeout(10000);
+  const failed = new Set<string>();
+  const latest = new Map<string, WorkspaceApp>();
+  await Promise.all(batch.map(async saved => {
+    try {
+      const {app} = await request<{app: WorkspaceApp}>(
+        `/api/workspace/apps/${encodeURIComponent(saved.id)}`, undefined, signal, home.user.id);
+      // A different tab may have started another edit or a held submission.
+      // Keep a new hold visible. Never present another job as this one's result.
+      if (app.id !== saved.id || app.simulated !== saved.simulated ||
+          (!needsAttention(app) && (!confirmed(app, saved.id) || app.jobId !== saved.jobId))) {
+        throw new Error("App changed during refresh");
+      }
+      latest.set(saved.id, app);
+    } catch { failed.add(saved.id); }
+  }));
+  const apps = home.apps.map(saved => latest.get(saved.id) ?? saved);
+  const remaining = pending.slice(batch.length);
+  return { apps, failed, remaining: remaining.length, checked: batch.length,
+    order: [...remaining, ...batch].map(item => item.id) };
+}
+
 function money(pack: { priceCents: number; currency: string }) {
   try { return new Intl.NumberFormat(undefined, { style: "currency", currency: pack.currency.toUpperCase(), maximumFractionDigits: 2 }).format(pack.priceCents / 100); }
   catch { return "Price unavailable"; }
@@ -338,6 +372,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const [signInIssue, setSignInIssue] = useState<SignInIssue>();
   const [adminRetry, setAdminRetry] = useState(false);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
+  const [appCheck, setAppCheck] = useState<Awaited<ReturnType<typeof checkSavedApps>>>();
+  const checkOrder = useRef<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [retiringTo, setRetiringTo] = useState<string>();
   const [error, setError] = useState("");
@@ -636,11 +672,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     } finally { if (mounted.current && revision === purchaseRequestRef.current) setPurchaseLoading(false); }
   }, [acceptPurchase]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (scope?: "apps") => {
     ++limitsRequestRef.current;
     setTemplateCheck("idle");
     setLimitsLoading(false);
-    setLoading(true); setError("");
+    if (scope === "apps") setAction("checkingApps");
+    else { setLoading(true); setAppCheck(undefined); }
+    setError("");
     try {
       const nextIdentity = await request<Identity>("/api/customer/me");
       if (!mounted.current) return;
@@ -662,6 +700,22 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       if (nextIdentity.authenticated) {
         const data = await readWorkspace(nextIdentity.user?.id);
         if (!mounted.current) return;
+        if (scope === "apps") {
+          if (data.user.id !== customerIdRef.current) {
+            window.location.replace(afterIdentityChange());
+            return;
+          }
+          if (data.provisioned && !data.credential?.expired && !data.administratorOnly) {
+            const result = await checkSavedApps(data, checkOrder.current);
+            if (!mounted.current || customerIdRef.current !== data.user.id) return;
+            data.apps = result.apps;
+            checkOrder.current = result.order;
+            setAppCheck(result);
+            if (!data.apps.some(app => app.deployState === "queued" && !app.deployIssue)) {
+              setReceiptMessage(message => message === publicationAccepted ? "" : message);
+            }
+          }
+        }
         customerIdRef.current = data.user.id;
         setWorkspace(data);
         setLimitsError(false);
@@ -677,7 +731,12 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         return data.setupStatus;
       } else { customerIdRef.current = undefined; setWorkspace(null); setAccount(null); setPacks(null); setPurchase(null); setPurchaseLoaded(false); }
     } catch (error) { if (mounted.current) setError(problem(error)); }
-    finally { if (mounted.current) setLoading(false); }
+    finally {
+      if (mounted.current) {
+        if (scope === "apps") setAction("");
+        else setLoading(false);
+      }
+    }
   }, [refreshCredits, refreshPacks, refreshPurchase]);
 
   // Daily requests and saved apps are local agency controls. Neither is
@@ -827,6 +886,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }, [workspace?.provisioned, workspace?.credential?.expired, workspace?.mode, purchasePending, purchase?.id, purchaseWriting, purchasePollPaused, refreshPurchase, unverifiedReturn]);
 
   const updateApp = useCallback((app: WorkspaceApp) => {
+    setAppCheck(undefined);
     setActiveApp(current => current?.id === app.id ? app : current);
     setWorkspace(current => current ? { ...current, apps: [app, ...current.apps.filter(item => item.id !== app.id)] } : current);
   }, []);
@@ -1188,7 +1248,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   async function generate(event: FormEvent, details?: CampaignInput) {
     event.preventDefault();
     const text = (activeApp ? editPrompt : prompt).trim();
-    if (!customerId || (!details && !text) || writePending.current || activeApp?.deployState === "queued" || isBuilding || appLoading || !canGenerate) return;
+    if (action === "checkingApps" || !customerId || (!details && !text) || writePending.current || activeApp?.deployState === "queued" || isBuilding || appLoading || !canGenerate) return;
     if (activeApp && !canEdit) return;
     if (details && (!campaign || campaignStale || details.id !== campaign.id || details.version !== campaign.version || activeApp?.id !== campaign.appId)) return;
     const ref = { requestId: crypto.randomUUID(), appId: activeApp?.id };
@@ -1586,9 +1646,29 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     : funding === "reserved" ? "Your credits are in use."
     : "Let’s check your credits.";
 
+  const checkingApps = action === "checkingApps";
+  const currentCheck = appCheck && appCheck.apps === workspace?.apps ? appCheck : undefined;
+  const pendingApps = workspace?.apps.some(hasPendingProgress);
+  const cardStatus = (app: WorkspaceApp) => currentCheck?.failed.has(app.id) ? "Status unavailable" : appStatus(app);
   const savedApps = workspace && !activeApp && !showCredits && <>
-    <div className={styles.sectionHeading}><div><h2>Your apps <span>{workspace.apps.length}</span></h2><p>{demo && workspace.apps.length ? "Open a saved app to see your local demo." : restricted ? "Open an app to review your saved work." : "Come back to an idea and keep going."}</p></div><button className={styles.iconButton} aria-label="Refresh saved apps" onClick={() => void load()} disabled={busy}><RefreshCw size={16} /></button></div>
-    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span className={styles.statusPill}>{appStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
+    <div className={styles.sectionHeading}>
+      <div>
+        <h2>Your apps <span>{workspace.apps.length}</span></h2>
+        <p role="status" aria-live="polite">
+          {checkingApps ? "Checking your saved apps…" :
+            currentCheck?.failed.size ? "Some statuses are unavailable. Your apps are saved. Refresh again or open an app to check." :
+            currentCheck?.remaining ? `Checked ${currentCheck.checked} apps. Refresh again to check more.` :
+            pendingApps ? "Refresh to check progress. This won’t start another build or publication." :
+            currentCheck?.checked ? "Status updated. Open an app to see the result." :
+            demo && workspace.apps.length ? "Open a saved app to see your local demo." :
+            restricted ? "Open an app to review your saved work." : "Come back to an idea and keep going."}
+        </p>
+      </div>
+      <button className={styles.checkApps} aria-label="Refresh saved apps" onClick={() => void load("apps")} disabled={busy}>
+        <RefreshCw aria-hidden="true" className={checkingApps ? styles.spinner : undefined} size={15} /> Refresh
+      </button>
+    </div>
+    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span key={cardStatus(app)} className={styles.statusPill} data-working={hasPendingProgress(app)}>{cardStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
   </>;
 
   if (retiringTo) return <main role="status">Session ended. <a href={retiringTo}>Return to the workspace</a></main>;

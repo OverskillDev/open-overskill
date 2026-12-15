@@ -162,7 +162,11 @@ The HTML shows the builder and client names. Import copies only the quiz wording
 4. Choose a new audience. To test privately, select a single verified creator and match their account reference. **Publish template** creates an independent version 1. Confirm the invited creator sees it and another creator does not. Updating or withdrawing either template leaves the other one intact.
 5. Have each client add their own business name, color and public HTTPS destination. Test the correct destination on desktop and mobile. A quiz file does not carry client apps, visitor records, custom domains, integrations, receipts or credits.
 
-**If another administrator tab saves first**, publishing stops. The current tab keeps your edits until you close it or reload. Use **Download draft** before reloading. Review the latest library, import the file as a new quiz, then choose the audience again. To update an existing version instead, open its latest version and reapply the intended edits. Downloading creates a local copy of the validated wording and leaves the library unchanged.
+**If a client signs in or another administrator saves while you edit**, stay in the same tab. A first sign-in can replace a pending invitation with the client’s verified account.
+
+1. Choose **Review latest template** or, for a new quiz, **Review latest settings**. This checks the current library without publishing. If you need to leave, choose **Download draft** before closing or reloading. The file preserves the wording only.
+2. If the original version still matches, keep your edits. Choose **Selected creators** again and match each intended client’s current account reference. Publish once. An existing quiz keeps its place in the library even when all 25 slots are in use.
+3. If the original changed or was withdrawn, download your wording and choose **Cancel**. Compare the newer version before applying edits. If you want a separate quiz and a slot is free, import the saved file and explicitly choose its audience.
 
 For JSON imports, use a UTF-8 file up to 16 KB in `open-overskill-quiz` version 1 format. If the offline file won’t open in Admin, download quiz data from the original demo tab or choose **Download** in the template library. Extra or duplicate fields, unknown versions, embedded links, markup and common credential patterns are rejected. Automated checks cannot recognize every confidential phrase. Keep a separate installation backup for recovery. Downloading a file does not revoke copies that somebody else already holds.
 
@@ -230,6 +234,12 @@ For JSON imports, use a UTF-8 file up to 16 KB in `open-overskill-quiz` version 
 3. Choose **New app**, describe the result and select **Build app**. Inspect the preview. Ask for a specific edit and wait for completion. Under **Your apps**, reopen the saved app after signing out and back in.
 4. Choose **Publish** only when ready for a public site. Share the confirmed published link. Pending, verifying and preview states are not confirmation. A terminal publication issue can be refreshed against the same receipt.
 5. In **Credits & account → Workspace limits**, check saved apps and today’s requests. Choose **Refresh limits** after your agency makes a change. Returning to the tab also checks your access. Check available credits separately. When only a balance is reported, detailed usage can be unavailable. Reserved or unavailable funds can prevent a new build. For a refund review, include the receipt reference and time. Never send card numbers, authentication cookies, private keys, passwords or login links.
+
+### I left the editor while a build was running. What happened?
+
+Open **Your apps → Refresh**. Each check reads the original jobs for up to four pending builds or publications and refreshes your balance. If more are pending, refresh again. A status check uses no build credits and starts no new request. Open the app to see the latest preview or check the public link before sharing it.
+
+**Status unavailable** means the check failed. Keep the saved app and try Refresh again. **Needs review** means a submission needs its own receipt check. Follow the instructions on that request before trying to build, pay or publish again.
 
 ### What if a second tab changed the app?
 
