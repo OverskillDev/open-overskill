@@ -345,7 +345,7 @@ function purchaseLabel(purchase: Purchase | null) {
   if (purchase.purchaseStatus === "completed") return "Payment confirmed";
   if (purchase.purchaseStatus === "partially_refunded") return "Partial reversal";
   if (purchase.purchaseStatus === "refunded") return "Payment reversed";
-  return { submitting: "Preparing checkout", open: "Checkout ready", unknown: "Needs confirmation", resolved: "Purchase updated", rejected: "Checkout unavailable" }[purchase.checkoutState];
+  return { submitting: "Preparing checkout", open: "Payment pending", unknown: "Needs confirmation", resolved: "Purchase updated", rejected: "Checkout unavailable" }[purchase.checkoutState];
 }
 function paymentStatus(status: string | null) {
   if (status === "partially_refunded") return "Partial reversal";
@@ -450,6 +450,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const [purchaseLoading, setPurchaseLoading] = useState(false);
   const [purchaseError, setPurchaseError] = useState("");
   const [returnHint, setReturnHint] = useState<string>();
+  // Only the tab that just requested checkout leads with the payment action.
+  // A fresh tab cannot know whether the buyer already paid elsewhere.
+  const [newOrderId, setNewOrderId] = useState<string>();
   const [returnedOrder, setReturnedOrder] = useState<string>();
   const unverifiedReturn = returnHint !== undefined;
   const [purchaseUncertain, setPurchaseUncertain] = useState(false);
@@ -1345,6 +1348,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     // The first positive balance normally opens Apps. Once the buyer starts
     // checkout, keep the receipt in view until they choose where to go next.
     setView(current => current === "initial" ? "credits" : current);
+    setNewOrderId(undefined);
     setAction(`purchase:${pack.id}`); setPurchase(null); setPurchaseError(""); setOfferNotice(""); setPurchaseUncertain(true); setPurchasePollPaused(false);
     purchaseDeadlineRef.current = Date.now() + 120_000;
     try {
@@ -1354,8 +1358,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         packId: pack.id, priceCents: pack.priceCents, credits: pack.credits, previousPurchaseId: purchase?.id ?? null,
       }, undefined, workspace.user.id);
       if (!mounted.current) return;
-      if (revision === purchaseRequestRef.current) acceptPurchase(result.purchase);
-      else void refreshPurchase();
+      if (revision === purchaseRequestRef.current) {
+        setNewOrderId(result.purchase.id);
+        acceptPurchase(result.purchase);
+      } else void refreshPurchase();
     } catch (error) {
       if (mounted.current && revision === purchaseRequestRef.current) {
         // An offer can change before dispatch or at the final check in Core.
@@ -1532,10 +1538,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // The same order can still settle after the buyer closes Whop or signs
   // in on another device. Only offer a new pack once that order is clear.
   const showPackOffers = demo || (purchaseLoaded && !purchasePending && !purchaseReadUnavailable);
-  const needsPaymentCheck = !purchaseWriting && (checkingReturnedOrder || purchaseReadUnavailable ||
+  const resumedOrder = purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending" &&
+    purchase.id !== newOrderId && !checkoutHeld && !unverifiedReturn;
+  const reversed = purchase?.purchaseStatus === "refunded" || purchase?.purchaseStatus === "partially_refunded";
+  const needsPaymentCheck = !purchaseWriting && (resumedOrder || checkingReturnedOrder || purchaseReadUnavailable ||
     (purchasePending && purchase?.checkoutState !== "open"));
   const purchaseHeading = purchaseWriting ? "Preparing your checkout" : purchaseReadUnavailable ? "Purchase status unavailable"
     : checkoutHeld ? "Checkout on hold" : waitingForPayment ? "Waiting for payment confirmation" : purchaseLabel(purchase);
+  const purchaseRefresh = <button className={resumedOrder ? styles.primaryButton : styles.secondaryButton}
+    onClick={() => void checkPurchase()} disabled={busy || purchaseLoading} aria-busy={purchaseLoading}>
+    <RefreshCw size={14}/>Refresh purchase</button>;
   const canBuyPack = Boolean(pilotOrderAllowed && !demo && !actionsOnHold && !unverifiedReturn && packs?.checkoutAvailable && !packs.simulated && showPackOffers && !purchaseLoading && !busy);
   const onAccountPage = workspace?.provisioned && !workspace.credential?.expired && showCredits && !activeApp;
   const onboarding = firstApp && !restoredPilot && !unverifiedReturn && showPackOffers && !restricted;
@@ -1875,7 +1887,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               <span className={styles.eyebrow}>{onboarding ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span>
               <h1>{accountHeading}</h1>
               {unverifiedReturn ? returnWarning : <p className={styles.pageDescription}>{
-                needsPaymentCheck ? <>{purchaseHeading}. Don’t pay again. <a className={styles.billingHelp} href="#purchase-heading">Review purchase</a></>
+                needsPaymentCheck ? <>{purchaseHeading}. {resumedOrder && !checkingReturnedOrder && !purchaseReadUnavailable ? "Already paid or unsure? Don’t pay again." : "Don’t pay again."} <a className={styles.billingHelp} href="#purchase-heading">Review purchase</a></>
                 : restoredPilot ? "Check your balance and any existing receipts here. Your credits stay with this workspace."
                 : supervised ? "Credits belong to this workspace. Your administrator approves each pilot step separately."
                 : onboarding ? funding === "ready"
@@ -1938,14 +1950,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 {purchaseError && <p className={styles.purchaseError} role="alert"><CircleAlert size={15}/>{purchaseError}</p>}
                 {purchasePending && <p className={styles.purchaseFootnote}>{purchasePollPaused ? "Automatic status checks have paused. Refresh purchase to check again." : "Checking status for up to two minutes. A checkout return does not confirm payment or add credits."}</p>}
                 <div className={styles.purchaseActions}>
-                  {checkoutUrl && supervised && <button className={styles.primaryButton} type="button" disabled={purchaseLoading} onClick={() => void continueSupervisedCheckout()}>Continue on Whop <ArrowUpRight size={15}/></button>}
-                  {checkoutUrl && !supervised && <a className={styles.primaryButton} href={purchaseLoading ? undefined : checkoutUrl} aria-disabled={purchaseLoading} target="_blank" rel="noopener noreferrer">Continue on Whop <ArrowUpRight size={15}/></a>}
-                  {purchase?.creditsGranted && !purchaseWriting && !purchaseReadUnavailable &&
+                  {resumedOrder && purchaseRefresh}
+                  {checkoutUrl && supervised && <button className={resumedOrder ? styles.secondaryButton : styles.primaryButton} type="button" disabled={purchaseLoading} onClick={() => void continueSupervisedCheckout()}>Continue on Whop <ArrowUpRight size={15}/></button>}
+                  {checkoutUrl && !supervised && <a className={resumedOrder ? styles.secondaryButton : styles.primaryButton} onClick={() => setNewOrderId(undefined)} href={purchaseLoading ? undefined : checkoutUrl} aria-disabled={purchaseLoading} target="_blank" rel="noopener noreferrer">Continue on Whop <ArrowUpRight size={15}/></a>}
+                  {(purchase?.creditsGranted || reversed) && !purchaseWriting && !purchaseReadUnavailable &&
                     <button type="button" className={styles.secondaryButton} onClick={() => {
                       balancePanel.current?.focus({preventScroll:true});
                       balancePanel.current?.scrollIntoView({block:"start"});
                     }}>View balance</button>}
-                  <button className={styles.secondaryButton} onClick={() => void checkPurchase()} disabled={busy || purchaseLoading} aria-busy={purchaseLoading}><RefreshCw size={14}/>Refresh purchase</button>
+                  {!resumedOrder && purchaseRefresh}
                   <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"}>Get billing help <ArrowUpRight size={14}/></a>
                 </div>
                 {purchase && !purchaseWriting && <BillingSupport key={workspace.user.id + purchase.id + purchase.receiptId}

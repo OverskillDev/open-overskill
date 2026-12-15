@@ -2714,7 +2714,32 @@ async function verifySupportDetails(page,card,purchase,manual=false) {
   }
 }
 
-async function verifyPendingReceipt(page,state) {
+async function verifyPendingReceipt(page,state,origin,open) {
+  // A new browser has neither the first tab's checkout action nor a return
+  // marker. Confirm it can review the very same order without paying again.
+  const fresh=await open(375);
+  const writes=[];
+  fresh.on("request",r=>{
+    if(r.method()==="POST" && new URL(r.url()).pathname==="/api/workspace/purchases") writes.push(r.method());
+  });
+  try {
+    await fresh.goto(origin+"/workspace");
+    await fresh.getByRole("link",{name:"Continue securely"}).click();
+    await fresh.locator("#purchase-heading").filter({hasText:"Payment pending"}).waitFor();
+    const card=receiptCard(fresh);
+    await verifyOriginalReceipt(fresh,state,"/help#payment-pending");
+    assert.match(await card.innerText(),/Already paid or unsure\? Don’t pay again/);
+    assert.equal(await button(fresh,"Buy existing pack").count(),0);
+    assert.match(await card.locator("button,a").first().innerText(),/Refresh purchase/);
+    const check=fresh.waitForResponse(r=>new URL(r.url()).pathname==="/api/workspace/purchases" && r.request().method()==="GET");
+    await button(card,"Refresh purchase").click();
+    assert.equal((await (await check).json()).purchase.receiptId,state.purchaseId);
+    await card.getByRole("link",{name:"Continue on Whop"}).waitFor();
+    await verifyOriginalReceipt(fresh,state,"/help#payment-pending");
+    await snapshot(fresh,"receipt-another-device");
+    assert.deepEqual(writes,[]);
+  } finally { await fresh.context().close(); }
+  assert.match(await receiptCard(page).locator("button,a").first().innerText(),/Continue on Whop/);
   await page.setViewportSize({width:375,height:844});
   await verifyOriginalReceipt(page,state);
   const refresh=button(page,"Refresh purchase");
@@ -2971,6 +2996,9 @@ async function verifyReversal(page,state) {
   await verifyOriginalReceipt(page,state);
   assert.equal(await whopLinks(page).count(),0);
   await snapshot(page,"receipt-reversed-mobile");
+  assert.match(await receiptCard(page).innerText(),/original price is what you paid/);
+  await button(receiptCard(page),"View balance").click();
+  assert.ok(await page.locator('section[aria-label="Workspace credits"]').evaluate(el=>document.activeElement===el));
   await page.getByRole("button",{name:/Your apps/}).click();
   await button(page,"View existing credit packs").waitFor();
   await page.getByLabel("Describe your new app").fill("Schedule a client appointment");
@@ -5315,13 +5343,14 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.deepEqual(state.errors,[]);
         return;
       }
-      await page.getByText("Continue on Whop").waitFor();
+      const checkoutLink=page.getByRole("link",{name:"Continue on Whop",exact:true});
+      await checkoutLink.waitFor();
       if(quotePosts) {
         assert.deepEqual(quotePosts.map(p=>p.priceCents),[1250,1125,1000]);
         assert.ok(quotePosts[2].previousPurchaseId);
         assert.equal(await page.getByText(/This pack changed/).count(),0);
       }
-      assert.equal(await page.getByText("Continue on Whop").getAttribute("href"),"https://whop.com/checkout/fixture");
+      assert.equal(await checkoutLink.getAttribute("href"),"https://whop.com/checkout/fixture");
       assert.equal(state.builds,0);
       if(creatorUsage) {
         state.paid=true;
@@ -5354,7 +5383,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.deepEqual(state.errors,[]);
         return;
       }
-      if(!campaign) await verifyPendingReceipt(page,state);
+      if(!campaign) await verifyPendingReceipt(page,state,origin,open);
       else if(!hosted) await verifyCheckoutReturn(page,state,origin,open);
       else {
         // Reuse the same receipt and the same signed-in client on resume.

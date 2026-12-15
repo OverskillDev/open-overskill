@@ -1651,7 +1651,11 @@ test('the buyer sees a stable public receipt and original quote, without interna
     assert.equal(seen.checkoutUrl,null);
     assert.equal(seen.priceCents,first.priceCents);
     assert.equal(seen.credits,first.credits);
-    if (status !== 'completed') assert.match(seen.message,/refund or a dispute/);
+    if (status === 'completed') assert.match(seen.message,/pending or partial refund can still show Payment confirmed/);
+    else {
+      assert.match(seen.message,/refund or a dispute/);
+      assert.match(seen.message,/how much money, if any, was returned/);
+    }
   }
 });
 

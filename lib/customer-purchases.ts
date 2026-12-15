@@ -83,10 +83,10 @@ export function publicPurchase(p: CustomerPurchase, builderAccess: BuilderAccess
     p.purchaseStatus === "processing" ? "Your payment is processing. Don’t pay again. We’ll update your balance when the payment is confirmed." :
     p.purchaseStatus === "failed" || p.purchaseStatus === "expired" ? "A late confirmation can still arrive. Don’t pay again or use an old link. Refresh this purchase and share the receipt reference privately with support before trying again." :
     p.checkoutState === "unknown" || p.checkoutState === "submitting" ? "This purchase needs confirmation. Refresh checks the existing request without starting another checkout." :
-    p.purchaseStatus === "completed" ? "This receipt shows the original purchase. Check your balance for available credits. Contact support about pending or partial refunds." :
-    p.purchaseStatus === "refunded" || p.purchaseStatus === "partially_refunded" ? "A reversal can reflect a refund or a dispute. Check with support to confirm the amount and whether money returned to the payer." :
+    p.purchaseStatus === "completed" ? "This receipt shows the original purchase. View your balance for available credits. A pending or partial refund can still show Payment confirmed. Ask support to check the refund amount." :
+    p.purchaseStatus === "refunded" || p.purchaseStatus === "partially_refunded" ? "A reversal can follow a refund or a dispute. The original price is what you paid. View your balance for remaining credits. Ask support how much money, if any, was returned." :
     checkoutPaused ? "Checkout is paused. Contact your administrator before paying. You can still check the status of an earlier payment." :
-    p.checkoutState === "open" ? "Continue to Whop to pay. Opening checkout or returning here does not confirm payment." :
+    p.checkoutState === "open" ? "Already paid or unsure? Don’t pay again. Choose Refresh purchase to check this order or get billing help. Continue on Whop only if you haven’t paid." :
     "This purchase needs confirmation. Refresh checks the existing request without starting another checkout.";
   const receiptId = typeof p.coreId === "string" && uuid.test(p.coreId) ? p.coreId : null;
   const canResume = receiptId && !checkoutPaused && p.readAvailable !== false && p.purchaseStatus === "pending" && p.checkoutState === "open";
