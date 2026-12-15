@@ -207,11 +207,13 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
         <div className={s.paths}>
           <article>
             <span>{local ? "Local demo · Sample clients" : agency ? "Agency installation" : "Free · Open-source starter"}</span>
-            <h3>{installed ? "Give a client your quiz" : "Run the artwork approval demo"}</h3>
+            <h3>{installed ? "Give a client your quiz" : "Give a sample client your quiz"}</h3>
             <p id="starter-scope">{installed
               ? "This installation can turn your offline quiz into a reusable template. In Admin, choose who gets a copy. Only your selected clients can use it here."
-              : "The GitHub starter can’t import your quiz yet. Use Download offline quiz above to keep a playable copy. In the starter, try preset edits and approve a sample design."}{installed && " The version on GitHub may differ."}</p>
-            {installed ? <a href="#setup">{local ? "Share a quiz with a demo client" : "See quiz setup"} <ArrowRight size={15} aria-hidden/></a> :
+              : "Download the quiz above. Import that same file in the free starter on your computer. Choose which sample client can use it. No AI credits or payment required."}{installed && " The version on GitHub may differ."}</p>
+            <a href="#setup">{local ? "Share a quiz with a demo client" : agency ? "See quiz setup" : "See starter setup"} <ArrowRight size={15} aria-hidden/></a>
+            <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-describedby="starter-scope"><Github size={17} aria-hidden/>{installed ? "Get the code on GitHub" : "Get the starter on GitHub"} <ArrowUpRight size={15} aria-hidden/></a>
+            {!installed &&
               <a href="/?example=agency#examples" onClick={event=>{
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0 || !gallery.current) return;
                 event.preventDefault();
@@ -222,8 +224,6 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
                 gallery.current.querySelector<HTMLElement>("#tab-agency")?.focus({preventScroll:true});
                 gallery.current.scrollIntoView({block:"start"});
               }}>Try the artwork portal <ArrowRight size={15} aria-hidden/></a>}
-            <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-describedby="starter-scope"><Github size={17} aria-hidden/>{installed ? "Get the code on GitHub" : "Get the starter on GitHub"} <ArrowUpRight size={15} aria-hidden/></a>
-            {!installed && <a href="#setup">See starter setup <ArrowRight size={15} aria-hidden/></a>}
           </article>
           <article>
             <span>Paid pilot · Not open yet</span>
@@ -266,13 +266,16 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
             </ol>
           </> : <>
             <div className={s.kicker}>Public code · Local demo</div>
-            <h2>Run {example.name} on your computer.</h2>
-            <p>This free starter runs a separate demo with fictional accounts and preset edits. Quiz import is still in testing. To keep the quiz you edited above, choose Download offline quiz. You can play that file without installing anything.</p>
+            <h2>Try the builder on your computer.</h2>
+            <p>Choose <strong>Download offline quiz</strong> above. You can play the file without installing anything. To try the agency side, keep that same file and run the free starter. Alice is the sample agency owner. Bob is her client.</p>
             <ol>
-              <li>Run the setup commands, then open <code>127.0.0.1:3577/admin?example={example.id}</code>. Explore as Alice, load {example.name} and save.</li>
-              <li>Open <code>/workspace</code> in a private window. Continue as Bob, create a workspace and choose <strong>{example.title}</strong> from the gallery demo.</li>
-              <li>Try a sample edit and publish a private preview. Sign back in to open it again.</li>
+              <li>Run the setup commands, then open <code>127.0.0.1:3577{quizAdmin}</code>. Choose <strong>Explore as Alice</strong>, load Forma Studio and save.</li>
+              <li>In a private window, open <code>127.0.0.1:3577/workspace</code>. Continue as Bob and create his demo workspace.</li>
+              <li>Back as Alice, choose <strong>Templates → Import quiz</strong>. Open your download and review the wording. Choose <strong>Selected creators</strong>, select Bob alone and publish the template.</li>
+              <li>As Bob, choose <strong>Your apps → Refresh templates</strong>. Find the quiz under <strong>Campaign templates</strong> and build your own copy.</li>
             </ol>
+            <p>Publishing the template gives Bob access. It doesn’t put an app online.</p>
+            <p>Prefer the gallery example? Run {example.name} from <code>/admin?example={example.id}</code> and choose <strong>{example.title}</strong> in the demo workspace.</p>
           </>}
         </div>
         {agency ? <div className={s.install}>
@@ -296,7 +299,7 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
         <h2>Before you start</h2>
         <details><summary>Is this a real client app?</summary><p>The quiz works here and in the HTML file you save. We wrote it as an example. The agency, its clients and their links are fictional. Choosing an answer won’t book a call or send a lead. Reloading resets your edits.</p></details>
         <details><summary>How would a gym take real bookings?</summary><p>The offline quiz stops at sample times. In a live app, the gym would link each result to its own HighLevel calendar or ClickFunnels page. Visitors would finish booking there. The gym should test every link and confirm the appointment in its calendar. A link alone doesn’t sync quiz answers to a CRM.</p></details>
-        <details><summary>Can I use my own brand, templates and domain?</summary><p>The starter lets you change the builder name, theme and prompts. For a live site, you’ll need your own hosting and domain setup. {installed ? "In Admin, you can share templates with selected clients. Client domains need separate setup." : "Agency template sharing and client domain setup are still in testing."} Powered by Overskill stays visible.</p></details>
+        <details><summary>Can I use my own brand, templates and domain?</summary><p>The starter lets you change the builder name, theme and prompts. For a live site, you’ll need your own hosting and domain setup. {installed ? "In Admin, you can share templates with selected clients. Client domains need separate setup." : "You can share templates with selected sample clients. The local demo simulates client domains."} Powered by Overskill stays visible.</p></details>
         <details><summary>Can I add the builder to my own product?</summary><p>You can use the <a href={local?"/guide#components":source+"COMPONENTS.md"}>builder components</a>. The <a href={operator}>operator handbook</a> covers sign-in and access. <a href="https://www.overskill.com/developers/partners">Partner API</a> access requires approval.</p></details>
         <details><summary>Is all of Overskill open source?</summary><p>The <a href={source+"LICENSE"}>MIT license</a> covers the original starter code, including the example builder and server adapter. The generation pipeline, hosted services, model access and brand rights are separate.</p></details>
         <details><summary>Can I sell access to my own branded builder?</summary><p>Confirm eligibility and commercial terms with <a href="mailto:sales@overskill.com">sales@overskill.com</a> before buying a plan. The demo doesn’t grant resale rights. Subscribing alone won’t activate hosted white label.</p></details>

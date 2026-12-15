@@ -717,7 +717,17 @@
 .campaignDialog[open] { animation:campaignOpen var(--duration-fast) var(--ease-smooth-out) both; }
 @keyframes campaignOpen { from { opacity:0; transform:scale(.96); } to { opacity:1; transform:scale(1); } }
 .campaignDialog::backdrop { background:#14182280; }
-.campaignDialog form { padding:28px; }
+.campaignDialog form, .compareQuiz { padding:28px; }
+.compareQuiz { font-size:14px; line-height:1.5; }
+.compareQuiz > p { margin-bottom:16px; }
+.compareQuiz label { display:flex; gap:12px; padding:14px; cursor:pointer; border:1px solid var(--border); border-radius:12px; margin:10px 0; }
+.compareQuiz label:has(:checked) { border-color:var(--accent-strong); }
+.compareQuiz input { align-self:flex-start; margin-top:2px; accent-color:var(--accent-strong); width:18px; height:18px; flex:none; }
+.compareQuiz small { display:block; margin-top:6px; font-size:12px; color:var(--muted-foreground); }
+.compareQuiz footer { margin-top:20px; }
+@media (prefers-reduced-motion:no-preference) {
+  .compareQuiz label { transition:border-color var(--duration-quick) ease-in-out; }
+}
 .campaignDialog header span { color:var(--muted-foreground); font-size:12px; }
 .campaignDialog h2 { margin:4px 0 23px; font-size:24px; font-weight:500; letter-spacing:-.75px; line-height:1.2; }
 .campaignColumns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:start; }
@@ -775,7 +785,7 @@
 }
 @media (max-width:700px) {
   .campaignColumns { grid-template-columns:minmax(0,1fr); gap:18px; }
-  .campaignDialog form { padding:20px 16px; }
+  .campaignDialog form, .compareQuiz { padding:20px 16px; }
   .campaignFields > label input, .routeFields input { font-size:16px; }
   .campaignDialog footer button { min-height:44px; padding-inline:12px; }
   .templateList button { gap:10px; padding:15px; }

@@ -80,7 +80,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
       const filename = downloadQuiz(template, account.fileLabel);
       setDataNotice(installed
         ? `Prepared ${filename} for ${account.name}. In Admin → Templates → Import quiz, check the headline before choosing a client.`
-        : `Prepared ${filename} for ${account.name}. This JSON file only works in a test build with quiz import.`);
+        : `Prepared ${filename} for ${account.name}. In the free starter, choose Templates → Import quiz and check the headline.`);
     } catch {
       setDataNotice("The file couldn’t be prepared. Check the wording and your browser’s download settings.");
     }
@@ -132,7 +132,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
         </> : <>
           <p className={s.scope}><strong>Example client · {account.name}</strong><br/>{example}</p>
           <p className={s.scope}><strong>Try it here.</strong> Edit the quiz and save a working copy offline. We wrote this example by hand. The clients are fictional. No AI runs, no bookings are made and nothing goes to a CRM.</p>
-          <p className={s.scope}><strong>The paid pilot hasn’t opened.</strong> The free starter runs a separate artwork approval demo. Quiz import is still in testing.</p>
+          <p className={s.scope}><strong>Want to try the builder?</strong> The free starter lets you import this quiz and give it to a sample client on your computer. The paid pilot hasn’t opened.</p>
         </>}
         {installed && <p className={s.scope}><strong>The paid pilot hasn’t opened.</strong> Approved agencies would pay for the builder and invite clients. Clients would buy their own AI credits.</p>}
         <div className={s.introActions}>
@@ -174,7 +174,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
           {!installed && <a className={s.setupLink} href="#agency-setup" onClick={()=>{
             const info=document.getElementById("agency-setup");
             if(info instanceof HTMLDetailsElement) info.open=true;
-          }}>Developer export · Test builds only <ArrowDown size={15} aria-hidden/></a>}
+          }}>Developer export · Quiz JSON <ArrowDown size={15} aria-hidden/></a>}
           {installed && <details className={s.jsonExport}>
             <summary>Need a JSON file? <ChevronDown size={15} aria-hidden/></summary>
             <p>Use quiz data for a builder that asks for JSON. It includes only the wording.</p>
@@ -242,7 +242,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
             try {
               downloadSampleQuiz(template,display,account.name);
               setNotice(installed ? "Open the file to play the quiz, or choose Import quiz in Admin to reuse the wording." :
-                "Open the downloaded file to try the quiz. Your changes here reset on reload.");
+                "Open the downloaded file to try the quiz. You can also import this file in the free starter. Reloading clears your edits here.");
             } catch { setNotice("Use a sample name without links or email. Check your download settings."); }
           }}><ArrowDownToLine size={16} aria-hidden/>Download offline quiz</button>
         </div>
@@ -253,8 +253,9 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
       <p id="quiz-transfer"><b>Download offline quiz</b> saves one playable file. In Admin, choose <b>Templates → Import quiz</b> and select that same file. Review the wording and pick a client. Your saved brand stays the same.</p>
       <a href={local ? quizAdmin : "/admin"} target="_blank" rel="noopener noreferrer" aria-describedby="quiz-transfer">Open agency admin <ArrowRight size={15} aria-hidden/></a>
     </div> : <details className={s.setup} id="agency-setup" aria-labelledby="agency-setup-title" tabIndex={-1}>
-      <summary id="agency-setup-title">For developers · Export quiz data for a test build</summary>
-      <p>The public starter runs an artwork approval demo in a client portal. It can’t import this file yet. Only a test build with <b>Templates → Import quiz</b> in Admin can load the quiz text.</p>
+      <summary id="agency-setup-title">Use this quiz in the free starter</summary>
+      <p>Choose <b>Download offline quiz</b> to keep a playable file. On your computer, open the starter’s Admin and choose <b>Templates → Import quiz</b>. Select that same file to reuse its wording. Your brand and client accounts stay separate.</p>
+      <p>Need just the wording? You can import this JSON file instead.</p>
       <p id="quiz-data-source"><strong>{account.name}</strong> · {template.headline}</p>
       <button type="button" className={s.exportData} aria-describedby="quiz-data-source" disabled={!!issue} onClick={download}>
         <ArrowDownToLine size={16} aria-hidden/> Download quiz data (JSON)

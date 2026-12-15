@@ -9,6 +9,7 @@ import styles from "./workspace.module.css";
 export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
 type Routes = NonNullable<CampaignCopy["routes"]>;
 type Color = Brand["color"];
+export type QuizComparison = { original: CampaignInput; attempted: CampaignInput };
 
 export const generationCostNotice = "Builds and edits use workspace credits. The final cost can exceed the estimated hold and leave a negative balance.";
 
@@ -71,6 +72,7 @@ export function CampaignReview({ copy, demo }: { copy: CampaignCopy; demo: boole
 
 type Props = {
   template: CampaignTemplate; copy?: CampaignCopy; defaultColor: Color; demo: boolean;
+  comparison?: QuizComparison;
   privatePreview?: boolean;
   supervised?: "closed" | "one" | "used" | "restored";
   saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
@@ -80,12 +82,38 @@ type Props = {
   onDismiss: () => void; onRefresh: () => void;
 };
 
-export function CampaignEditor({ template, copy, saved, onSave, saving, defaultColor, demo, privatePreview, supervised, busy, canGenerate, error, stale,
+// Show only the fields the creator actually changed in the older tab.
+// Keep a custom button and its destination together when recovering an answer.
+function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { original, attempted }: QuizComparison) {
+  const changes: { label: string; latest: string; mine: string; use: (draft: CampaignInput) => void }[] = [];
+  const labels = {business:"Business name", question:"Question", color:"Accent color", destination:"Booking or funnel URL"};
+  for (const key of Object.keys(labels) as (keyof typeof labels)[]) {
+    if (attempted[key] !== original[key] && attempted[key] !== current[key]) {
+      changes.push({label:labels[key], latest:current[key], mine:attempted[key],
+        use: draft => Object.assign(draft, { [key]:attempted[key] })});
+    }
+  }
+  const describe = (route: Routes[number]) => route ? route.cta + " · " + route.destination : "Use the main link";
+  template.choices.forEach(({label}, i) => {
+    const mine = attempted.routes?.[i] ?? null;
+    const latest = current.routes?.[i] ?? null;
+    const same = (route: Routes[number] | undefined) => mine?.cta === route?.cta && mine?.destination === route?.destination;
+    if (same(original.routes?.[i]) || same(latest)) return;
+    changes.push({label:"Link for " + label, latest:describe(latest), mine:describe(mine),
+      use: draft => { draft.routes![i] = mine; }});
+  });
+  return changes;
+}
+
+export function CampaignEditor({ template, copy, saved, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, busy, canGenerate, error, stale,
   funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const refreshing = useRef(false);
   const initial = copy ?? saved;
+  const [changes, setChanges] = useState(() => initial && comparison ? choicesToRecover(template, initial, comparison) : []);
+  const [selectedChanges, setSelectedChanges] = useState<number[]>([]);
+  const formStart = useRef<HTMLInputElement>(null);
   const [business, setBusiness] = useState(initial?.business ?? "");
   const [question, setQuestion] = useState(initial?.question ?? template.question);
   const [color, setColor] = useState(initial?.color ?? defaultColor);
@@ -102,7 +130,7 @@ export function CampaignEditor({ template, copy, saved, onSave, saving, defaultC
     copy.question === question.trim() && copy.color === color &&
     normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
   const needsLink = Boolean(onSave) && !link;
-  const disabled = busy || stale || !canGenerate || unchanged || needsLink;
+  const disabled = busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
   const checkCredits = !stale && funding && funding !== "ready";
 
   useEffect(() => {
@@ -126,6 +154,16 @@ export function CampaignEditor({ template, copy, saved, onSave, saving, defaultC
   function updateRoute(index: number, next: Routes[number]) {
     setChoice(index);
     setRoutes(previous => previous.map((route, i) => i === index ? next : route));
+  }
+
+  function reviewChanges() {
+    if (!initial) return;
+    const next = { ...initial, routes: template.choices.map((_, i) => initial.routes?.[i] ?? null) };
+    selectedChanges.forEach(index => changes[index].use(next));
+    setBusiness(next.business); setQuestion(next.question); setColor(next.color);
+    setDestination(next.destination); setRoutes(next.routes); setExpanded(next.routes.some(Boolean));
+    setChanges([]);
+    requestAnimationFrame(() => formStart.current?.focus());
   }
 
   function fields(form: HTMLFormElement, action: "save" | "build"): CampaignInput | undefined {
@@ -160,7 +198,27 @@ export function CampaignEditor({ template, copy, saved, onSave, saving, defaultC
 
   return <dialog ref={dialog} className={styles.campaignDialog} aria-labelledby="campaign-heading"
     onCancel={event => { event.preventDefault(); if (!busy) onDismiss(); }}>
-    <form onSubmit={submit} autoComplete="off" noValidate>
+    {changes.length > 0 ? <section className={styles.compareQuiz}>
+      <header>
+        <span>Template v{template.version} · {template.title}</span>
+        <h2 id="campaign-heading">Compare your edits</h2>
+      </header>
+      <p>Start with the latest version. Check only the edits you want to keep from this tab. You can review the quiz for free before you save or build.</p>
+      {changes.map(({label,latest,mine}, index) => <label key={index}>
+        <input type="checkbox" checked={selectedChanges.includes(index)} aria-label={"Use my edit for " + label}
+          onChange={e => setSelectedChanges(e.target.checked ? [...selectedChanges,index] : selectedChanges.filter(i => i !== index))}/>
+        <span><strong>{label}</strong>
+          <small>Latest</small><bdi>{latest || "No link yet"}</bdi>
+          <small>My edit</small><bdi>{mine || "No link yet"}</bdi>
+        </span>
+      </label>)}
+      <footer>
+        <button type="button" className={styles.secondaryButton} onClick={onDismiss}>Cancel</button>
+        <button type="button" className={styles.primaryButton} onClick={reviewChanges}>
+          {selectedChanges.length ? "Review selected edits" : "Keep latest version"}
+        </button>
+      </footer>
+    </section> : <form onSubmit={submit} autoComplete="off" noValidate>
       <header>
         <span>Template v{template.version} · {template.title}</span>
         <h2 id="campaign-heading">{copy ? "Edit your campaign" : saved ? "Resume your quiz" : "Personalize your copy"}</h2>
@@ -168,7 +226,7 @@ export function CampaignEditor({ template, copy, saved, onSave, saving, defaultC
       <div className={styles.campaignColumns}>
         <fieldset className={styles.campaignFields} disabled={busy || stale}>
           <label>Business name
-            <input required name="business" maxLength={56} placeholder="Northline Studio" value={business}
+            <input ref={formStart} required name="business" maxLength={56} placeholder="Northline Studio" value={business}
               onChange={e => { e.currentTarget.setCustomValidity(""); setBusiness(e.currentTarget.value); }} />
           </label>
           <label>Question
@@ -296,6 +354,6 @@ export function CampaignEditor({ template, copy, saved, onSave, saving, defaultC
           {busy && !saving ? "Starting…" : copy ? "Apply changes" : "Build from template"}
         </button>}
       </footer>
-    </form>
+    </form>}
   </dialog>;
 }

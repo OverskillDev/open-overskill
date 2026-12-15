@@ -663,6 +663,19 @@ async function verifyCreatorMeter(page,state) {
   const summary=page.locator("#first-app-balance");
   await summary.filter({hasText:/available after holds/i}).filter({hasText:/750\s*credits/i}).waitFor();
   assert.match(await summary.innerText(),/1,000 spendable · 250 on hold/i);
+  // With no pending holds, even a small remaining credit or debt must
+  // agree with the detailed meter. These are exact binary fractions.
+  for(const sign of [1,-1]) {
+    Object.assign(meter,{held:0,spent:1000-sign/4096});
+    await button(page,"Refresh balance").click();
+    const shown=(sign/4096).toLocaleString("en-US",{maximumSignificantDigits:15});
+    await amount(shown);
+    assert.ok((await summary.innerText()).includes(shown));
+    assert.ok((await page.locator(".credit-account-notice").textContent()).includes(shown+" credits"));
+  }
+  Object.assign(meter,{held:250,spent:0});
+  await button(page,"Refresh balance").click();
+  await amount(750);
   await button(page,"Build your first app").click();
   await button(page,"Use Project fit quiz").click();
   await business.fill("Garden planner");
@@ -2832,6 +2845,158 @@ async function verifySessionRetirement(page,state,origin) {
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,7);
 }
 
+test("agency keeps unsaved branding through validation and concurrent saves without replaying writes",t=>run(t,{scenario:verifyBrandRecovery}));
+async function verifyBrandRecovery(owner,_,origin) {
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  const name=owner.getByLabel("Builder name",{exact:true});
+  const assistant=owner.getByLabel("Assistant name");
+  const save=button(owner,"Save changes");
+  const preview=owner.getByAltText("Agency logo preview",{exact:true});
+  const review=owner.locator("#builder-save-review[role=alert]");
+  const read=()=>browserRead(owner,"/api/operator");
+  const post=req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/operator";
+  await name.waitFor();
+  const original=await read();
+  const other=await owner.context().newPage();
+  other.setDefaultTimeout(12000);
+  const attempts=[];
+  owner.on("request",req=>{ if(post(req)) attempts.push(req.postDataJSON().revision); });
+  const saved=tab=>tab.getByText(/Saved. Changes apply/).waitFor();
+  async function submit(status,code) {
+    const [response]=await Promise.all([owner.waitForResponse(res=>post(res.request())),save.click()]);
+    assert.equal(response.status(),status);
+    if (code) assert.equal((await response.json()).code,code);
+    if (status===200) await saved(owner);
+  }
+  async function saveElsewhere(label,value) {
+    await other.goto(origin+"/admin");
+    await other.getByLabel(label,{exact:true}).fill(value);
+    await button(other,"Save changes").click();
+    await saved(other);
+  }
+
+  // A server validation failure must keep both the fields and decoded image.
+  await selectAgencyLogo(owner);
+  const unsaved=await preview.getAttribute("src");
+  await name.fill("   ");
+  await assistant.fill("Fern");
+  await submit(400,"invalid_setting");
+  await review.filter({hasText:/Builder name/}).waitFor();
+  assert.equal(await assistant.inputValue(),"Fern");
+  assert.ok(await preview.getAttribute("src")===unsaved);
+  assert.deepEqual((await read()).settings,original.settings);
+  await name.fill("Juniper Studio");
+
+  // A template in Alice's other tab advances the revision without changing the brand.
+  await other.goto(origin+"/admin");
+  await button(other,"Templates").click();
+  await button(other,"New template").click();
+  await button(other,"Publish template").click();
+  await other.getByText(/Version 1 published/).waitFor();
+  await submit(409,"stale_settings");
+  await review.filter({hasText:/client and template list/}).waitFor();
+  assert.equal(await name.inputValue(),"Juniper Studio");
+  assert.ok(await preview.getAttribute("src")===unsaved);
+  const roster=await read();
+  assert.deepEqual(roster.settings,original.settings);
+  assert.equal(roster.templates.length,1);
+  assert.deepEqual(attempts,[original.revision,original.revision]);
+  await submit(200);
+  const branded=await read();
+  assert.equal(branded.settings.name,"Juniper Studio");
+  assert.equal(branded.settings.assistant,"Fern");
+  assert.match(branded.settings.logo,/^data:image\/png;base64,/);
+  assert.deepEqual(branded.templates,roster.templates);
+
+  // Preserve an unrelated saved limit. Only an explicit save can apply our new headline.
+  const headline=owner.getByLabel("Sign-in headline");
+  await headline.fill("Build your client portal");
+  await saveElsewhere("Saved apps","24");
+  await submit(409,"stale_settings");
+  await review.filter({hasText:/Saved apps/}).waitFor();
+  assert.equal(await owner.getByLabel("Saved apps",{exact:true}).inputValue(),"24");
+  assert.equal(await headline.inputValue(),"Build your client portal");
+  assert.ok(await save.isEnabled());
+  assert.equal((await read()).settings.welcome,branded.settings.welcome);
+  await submit(200);
+  const merged=await read();
+  assert.equal(merged.settings.welcome,"Build your client portal");
+  assert.equal(merged.settings.appLimit,24);
+  assert.ok(merged.settings.logo===branded.settings.logo);
+
+  // Compare both resolutions of the same-field conflict. Neither choice saves.
+  await owner.setViewportSize({width:375,height:812});
+  for(const keep of [true,false]) {
+    const local=keep?"Juniper Creative":"Juniper Campaigns";
+    const remote=keep?"Juniper Labs":"Juniper Agency";
+    const helper=keep?"Ivy":"Sage";
+    await name.fill(local);
+    await assistant.fill(helper);
+    await saveElsewhere("Builder name",remote);
+    const before=await read();
+    const count=attempts.length;
+    await submit(409,"stale_settings");
+    await review.getByRole("heading",{name:"Review newer settings"}).waitFor();
+    assert.ok(await save.isDisabled());
+    assert.ok((await review.innerText()).includes(local));
+    assert.ok((await review.innerText()).includes(remote));
+    assert.ok(await preview.getAttribute("src")===branded.settings.logo);
+    await review.scrollIntoViewIfNeeded();
+    if(keep) await snapshot(owner,"agency-brand-conflict-mobile");
+    await button(review,keep?"Keep my edits":"Use saved values").click();
+    await review.waitFor({state:"detached"});
+    assert.equal(await name.inputValue(),keep?local:remote);
+    assert.equal(await assistant.inputValue(),helper);
+    assert.equal((await read()).revision,before.revision);
+    assert.equal(attempts.length,count+1);
+    await submit(200);
+    const after=await read();
+    assert.equal(after.settings.name,keep?local:remote);
+    assert.equal(after.settings.assistant,helper);
+    assert.ok(after.settings.logo===branded.settings.logo);
+    assert.deepEqual(attempts.slice(count),[before.revision-1,before.revision]);
+  }
+
+  // A pending removal must never print the saved image as raw HTML data.
+  await button(owner,"Remove logo").click();
+  await other.goto(origin+"/admin");
+  const image=await other.evaluate(()=>{
+    const c=document.createElement("canvas");
+    c.width=c.height=96;
+    c.getContext("2d").fillRect(0,0,96,96);
+    return c.toDataURL().split(",")[1];
+  });
+  await other.getByLabel("Agency logo",{exact:true}).setInputFiles({name:"square.png",mimeType:"image/png",buffer:Buffer.from(image,"base64")});
+  await button(other,"Save changes").click();
+  await saved(other);
+  const otherLogo=(await read()).settings.logo;
+  assert.ok(otherLogo && otherLogo!==branded.settings.logo);
+  await submit(409,"stale_settings");
+  await review.getByText("Your edit · No logo").waitFor();
+  assert.doesNotMatch(await review.innerText(),/data:image|base64/);
+  assert.ok(await save.isDisabled());
+  await button(review,"Use saved values").click();
+  assert.ok((await preview.getAttribute("src"))===otherLogo);
+  assert.ok(await save.isDisabled());
+
+  // The stale save is real. Simulate a plan lapse only on its recovery read.
+  await name.fill("Pending name");
+  await saveElsewhere("Assistant name","Hazel");
+  const latest=await read();
+  const count=attempts.length;
+  await owner.route("**/api/operator?*",route=>route.request().method()==="GET"
+    ? route.fulfill({json:{status:"contact_sales",plan:null}}) : route.continue());
+  await submit(409,"stale_settings");
+  await owner.getByRole("link",{name:"Reload settings"}).waitFor();
+  assert.equal(await name.count(),0);
+  assert.equal(await preview.count(),0);
+  assert.equal(await review.count(),0);
+  assert.equal(attempts.length,count+1);
+  assert.equal((await browserRead(other,"/api/operator")).revision,latest.revision);
+  await other.close();
+}
+
 async function verifyManagedAudience(owner,_,origin) {
   await owner.goto(origin+"/admin");
   await button(owner,"Explore as Alice").click();
@@ -3261,6 +3426,140 @@ async function verifyChangedQuote(page,state) {
   await snapshot(page,"quote-changed-at-checkout");
   return posts;
 }
+
+async function verifyConcurrentQuiz(owner,page,origin) {
+  const template="First appointment",name="Cedar Fitness";
+  const main="https://book.example.com/first", updated="https://book.example.com/second";
+  const rejected="https://book.example.com/older", latest="https://book.example.com/latest";
+  const question="Which class fits your schedule?", revision="What would you like to try?";
+  const answer="I’m just exploring", special="https://book.example.com/group";
+  const url=tab=>tab.getByLabel("Booking or funnel URL");
+  const prompt=tab=>tab.getByLabel("Question",{exact:true});
+  const modal=page.getByRole("dialog"), compare=page.getByRole("heading",{name:"Compare your edits"});
+  const requests=[];
+  page.on("request",r=>{
+    if(r.method()==="POST" && /\/api\/workspace\/(generate|quiz-draft)$/.test(r.url())) requests.push(r.postDataJSON());
+  });
+  const changes=()=>requests.filter(r=>r.action!=="resume");
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+template).click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+template).waitFor();
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+template).click();
+  await page.getByLabel("Business name").fill(name);
+  await url(page).fill(main);
+  await button(page,"Save for later").click();
+  await button(page,"Resume quiz").click();
+  const other=await page.context().newPage();
+  other.setDefaultTimeout(16000);
+  try {
+    await other.goto(origin+"/workspace");
+    await button(other,"Resume quiz").click();
+    await url(other).fill(updated);
+    await button(other,"Save for later").click();
+    await other.getByRole("dialog").waitFor({state:"hidden"});
+    await prompt(page).fill(question);
+    await url(page).fill(rejected);
+    await button(page,"Save for later").click();
+    await button(page,"Refresh workspace").click();
+    await compare.waitFor();
+    assert.equal(await modal.getByRole("checkbox").count(),2);
+    assert.equal(await modal.locator("input:checked").count(),0);
+    await modal.getByText(updated,{exact:true}).waitFor();
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.getByLabel("Use my edit for Question").check();
+    await snapshot(page,"quiz-mobile-compare-save");
+    await button(page,"Review selected edits").click();
+    assert.equal(await url(page).inputValue(),updated);
+    assert.equal(await prompt(page).inputValue(),question);
+    assert.equal(changes().length,2,"comparison cannot retry a draft save");
+    const before=await browserRead(page,"/api/workspace");
+    assert.equal(before.limits.builds,0);
+    await button(page,"Save for later").click();
+    await button(page,"Resume quiz").click();
+    assert.equal(changes()[2].revision,before.quizDraft.revision);
+    assert.equal(await url(page).inputValue(),updated);
+    await button(page,"Build from template").click();
+    await modal.waitFor({state:"hidden"});
+    const preview=(tab,text)=>tab.frameLocator('iframe[title="App preview"]').getByText(text,{exact:true}).waitFor();
+    await preview(page,question);
+    await button(page,"Edit campaign").click();
+    await prompt(page).fill(revision);
+    await button(page,"Links by answer").click();
+    await page.getByLabel("Custom link for "+answer).check();
+    await page.getByLabel("Button text for "+answer).fill("See group classes");
+    await page.getByLabel("URL for "+answer).fill(special);
+    await other.reload();
+    await other.getByRole("heading",{name:name+" · "+template}).click();
+    await preview(other,question);
+    await button(other,"Edit campaign").click();
+    await url(other).fill(latest);
+    await prompt(other).fill("Which time works best?");
+    await button(other,"Apply changes").click();
+    await preview(other,"Which time works best?");
+    const changed=await browserRead(other,"/api/workspace");
+    const fresh=changed.apps[0];
+    assert.equal(changed.limits.builds,2);
+    await button(page,"Apply changes").click();
+    await button(modal,"Refresh app").waitFor();
+    assert.notEqual(changes().at(-1).expectedJobId,fresh.jobId);
+    await button(modal,"Refresh app").click();
+    await compare.waitFor();
+    assert.equal(await modal.getByRole("checkbox").count(),2,"no option to restore the untouched outdated main link");
+    assert.equal(await modal.locator("input:checked").count(),0);
+    await page.getByLabel("Use my edit for Question").check();
+    await page.getByLabel("Use my edit for Link for "+answer).check();
+    await snapshot(page,"quiz-mobile-compare-edit");
+    await button(page,"Review selected edits").click();
+    assert.equal(await prompt(page).inputValue(),revision);
+    assert.equal(await url(page).inputValue(),latest);
+    assert.equal(await page.getByLabel("URL for "+answer).inputValue(),special);
+    assert.equal(changes().length,5);
+    assert.deepEqual((await browserRead(page,"/api/workspace")).limits,changed.limits);
+    assert.ok(await page.evaluate(values=>values.every(value=>![location.href,JSON.stringify(sessionStorage),JSON.stringify(localStorage)].some(s=>s.includes(value))),[special,revision,rejected]));
+    await button(page,"Apply changes").click();
+    await preview(page,revision);
+    assert.equal(changes().length,6);
+    assert.equal(changes().at(-1).expectedJobId,fresh.jobId);
+    const after=await browserRead(page,"/api/workspace");
+    assert.equal(after.limits.builds,3);
+    assert.equal(after.apps[0].id,fresh.id);
+    assert.equal(after.apps[0].campaign.destination,latest);
+    assert.deepEqual(after.apps[0].campaign.routes[0],{cta:"See group classes",destination:special});
+    await button(page,"Edit campaign").click();
+    assert.equal(await prompt(page).inputValue(),revision);
+    assert.equal(await compare.count(),0);
+    await button(page,"Cancel").click();
+
+    // No prior revision exists in either tab. Keep the first saved link
+    // and offer only what the other editor entered.
+    for (const tab of [page,other]) {
+      await tab.goto(origin+"/workspace");
+      await button(tab,"Use "+template).click();
+      await tab.getByLabel("Business name").fill(name);
+    }
+    await url(other).fill(latest);
+    await button(other,"Save for later").click();
+    await other.getByRole("dialog").waitFor({state:"hidden"});
+    await prompt(page).fill(question);
+    await button(page,"Save for later").click();
+    await button(modal,"Refresh workspace").click();
+    await compare.waitFor();
+    assert.equal(await modal.getByRole("checkbox").count(),1);
+    await button(modal,"Keep latest version").click();
+    assert.notEqual(await prompt(page).inputValue(),question);
+    assert.equal(await url(page).inputValue(),latest);
+    assert.equal(changes().length,7);
+    await button(modal,"Cancel").click();
+  } finally {await other.close();}
+}
+
+test("a client can compare stale quiz drafts and app edits without replaying a build or reverting a newer booking link",t=>run(t,{scenario:verifyConcurrentQuiz}));
 
 async function verifyAgencyRepublish(owner,page,origin,open) {
   const name="Northwind Design", template="Consultation quiz";
@@ -4237,6 +4536,19 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           }
           await row.getByText("Preview invitation",{exact:true}).click();
         }
+        if (!agencyPilot) {
+          // Save for Northwind before the first sign-in. Linking the actual
+          // client to the invitation will advance the settings revision.
+          await button(owner,"Templates").click();
+          await button(owner,"New template").click();
+          await owner.getByLabel("Template name").fill("New client assessment");
+          await owner.getByLabel("Selected creators").check();
+          await owner.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/}).check();
+          await button(owner,"Publish template").click();
+          await button(owner,"Edit New client assessment").waitFor();
+          await button(owner,"Builder").click();
+          await owner.getByLabel("Assistant name").fill("River");
+        }
         state.subject="creator";
         page=await open(1360);
         await page.goto(workspaceLink);
@@ -4372,6 +4684,23 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       } else await owner.getByRole("link",{name:"Open builder",exact:true}).click();
       await checkSetupNotice(page, false);
       if (privateDraft && !agencyPilot) {
+        await button(owner,"Save changes").click();
+        await owner.locator("#builder-save-review").filter({hasText:/client and template list/}).waitFor();
+        const linked=await browserRead(owner,"/api/operator");
+        const northwind=linked.invitations.find(i=>i.label==="Northwind");
+        assert.ok(northwind.memberId);
+        assert.deepEqual(linked.templates[0].recipients,[northwind.memberId]);
+        assert.notEqual(linked.settings.assistant,"River");
+        assert.equal(await owner.getByLabel("Assistant name").inputValue(),"River");
+        await snapshot(owner,"agency-brand-after-first-sign-in");
+        await button(owner,"Save changes").click();
+        await owner.getByText(/Saved. Changes/).waitFor();
+        const savedBrand=await browserRead(owner,"/api/operator");
+        assert.equal(savedBrand.revision,linked.revision+1);
+        assert.equal(savedBrand.settings.assistant,"River");
+        assert.deepEqual(savedBrand.templates,linked.templates);
+        await button(owner,"Creators").click();
+
         // Remove and re-invite the client between the partner capability read
         // and the first write. A new invitation must not revive an old session.
         const entered = Promise.withResolvers(), release = Promise.withResolvers();
