@@ -6,6 +6,64 @@ Unzip the starter and open the `open-overskill` folder containing `package.json`
 
 You can add your builder name, initials, a public PNG or JPEG logo, hex color, assistant name, support email, audience and design instructions. Use public brand information only. Keep credentials out of the conversation.
 
+## Tools for agents
+
+**Start with the free demo.** You can save a brand and assign the working quiz to sample clients. Sign-in, generation, billing and publication are simulated. The paid pilot is closed. The agency would host the builder on its own domain with Powered by Overskill attribution. Each client would fund its own workspace. Overskill would run generation and host published apps.
+
+Use the [agent index](llms.txt), [repository instructions](AGENTS.md) and [Open Overskill skill](skills/open-overskill/SKILL.md) from this checkout. The skill folder can also be loaded in an Agent Skills client. If you install it away from the source, start your agent in the matching starter folder. No invitation code is needed for this repository.
+
+### Check the running demo
+
+After **Prepare a private demo** below, read [the local API contract](openapi.json). Run this in another terminal against the same loopback port.
+
+```sh
+curl --fail --silent --show-error http://127.0.0.1:3577/api/agent/setup
+```
+
+Expect version 1, mode `demo`, `liveActions: false`, and paths to the example, Admin, workspace and Help. Stop if the status, origin or mode differs. A 404 can mean the wrong origin or version. This check reads no accounts. It cannot establish who has access or what is saved. Use `/llms.txt` and `/openapi.json` on the same local origin for discovery. There is no public account-management API on the invitation site.
+
+### Save a local brand with a terminal
+
+Use the normal setup steps first. With the demo running, preview a configuration. Replace the fictional details with public brand information only.
+
+```sh
+brand='{"name":"Summit Studio","mark":"SS","assistant":"Fern","customColor":"#341c72","support":"team@example.invalid","appLimit":5,"dailyLimit":10}'
+printf '%s' "$brand" | npm run --silent agent:brand
+```
+
+The JSON report lists the supplied and defaulted fields. Use `{}` to preview the full Forma Studio example. Optional fields are `name` (36 characters), `mark` (3), `assistant` (28), `welcome` (80), `customColor` (six-digit hex with #), `support` (public email), `instructions` (500), `appLimit` (1–100) and `dailyLimit` (1–1000). Design instructions can accompany a future build. Use single-line public text. Keep logos out of JSON. A public PNG or JPEG can be uploaded in Admin.
+
+When the user requested local setup and the plan is correct, save it once. The command uses Playwright Chromium and the same Admin form as Alice.
+
+```sh
+printf '%s' "$brand" | npm run --silent agent:brand -- --apply
+```
+
+For a different local port, append `-- --port 3578` to the preview or `--port 3578` after `--apply`. A successful save reports `saved`. A matching saved brand reports `unchanged`. If the installation has other saved changes, `preserve` means leave it intact and review Admin. On `error`, inspect the form before retrying. Both of these last outcomes return a nonzero exit code. The tool never accepts a remote URL. Reopen the returned workspace and Help links. Confirm the name, support link, color and attribution before proceeding to the quiz.
+
+### Optional MCP server
+
+A client with local stdio support can start the installed server with `npm run --silent mcp` from the starter folder. Alternatively, replace the example absolute path in the following client configuration. No key, remote connection, shell plugin or paid subscription is needed.
+
+```json
+{
+  "mcpServers": {
+    "open-overskill": {
+      "command": "node",
+      "args": ["/absolute/path/to/open-overskill/scripts/agency-mcp.mjs"]
+    }
+  }
+}
+```
+
+| Tool | Sample arguments | Result |
+| --- | --- | --- |
+| `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
+| `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
+| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. Pass only its `settings` object to the CLI. |
+
+The MCP server cannot execute commands, open a customer account or save a brand. Stop it by disconnecting the client. If it fails to start, check the absolute script path, Node version and installation of development dependencies. Use the terminal or browser walkthrough if your agent has no MCP client.
+
 ## Instructions for the coding agent
 
 ### Prepare a private demo
@@ -28,6 +86,8 @@ npm run setup
 5. Start the server in that same shell with `npm run dev` for port 3577 or `npx next dev --hostname 127.0.0.1 -p 3578` for the example alternate port. Use the chosen port in every local link. Check [the agency demo](http://127.0.0.1:3577/?example=agency#agency) for **One template, two client quizzes** and [the offer](http://127.0.0.1:3577/white-label) for the activation requirement. Stay on the local site.
 
 ### Give the owner a working example
+
+If you used the branding command, verify your saved settings in step 2 and keep them. Continue with the quiz steps even if you saved a brand.
 
 **Changing the sample name won’t rename the saved builder.** Keep the original preview tab open while you configure the brand in Admin.
 

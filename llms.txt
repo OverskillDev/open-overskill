@@ -1,0 +1,19 @@
+# Open Overskill
+
+> Help a HighLevel or ClickFunnels agency give clients a branded app builder. Start with a working quiz in a local demo. The starter is free. The hosted paid pilot is closed.
+
+Use the files in the user's own checkout together. The links below track the latest public revision. The website is invitation-only. You can use the public starter without a code. Never ask for a model key, payment details, invite code or login token.
+
+## Set up the builder
+
+- [Agent setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — Run a keyless demo, preview and save the agency brand, then check two separate sample clients.
+- [Agent Skill](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/skills/open-overskill/SKILL.md) — Repeat the onboarding task with explicit checks and stop conditions.
+- [Repository instructions](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/AGENTS.md) — Work on a fresh copy and protect existing settings.
+- [Local OpenAPI contract](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/openapi.json) — Check the running demo before opening Admin. No account or billing tools.
+- [Agency walkthrough](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/EXAMPLES.md) — Edit, download, import and assign a working quiz.
+
+## Optional
+
+- [Operator handbook](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/WHITE_LABEL.md) — Branding, templates, permissions, credits and recovery.
+- [Account setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/CUSTOMER_AUTH.md) — Understand the difference between sample users and verified identities.
+- [Starter repository](https://github.com/OverskillDev/open-overskill) — Source, local CLI and optional read-only MCP server. Run npm run --silent mcp from the installed starter.

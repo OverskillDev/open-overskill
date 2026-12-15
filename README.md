@@ -28,6 +28,10 @@ See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, acc
 
 Open the extracted starter folder and [copy its setup prompt](SETUP_WITH_AN_AGENT.md) to configure a local brand, test two independent clients and verify a saved campaign. The agent needs a terminal and a browser. No paid account is required for the demo.
 
+**Let your agent start here** · [Agent index](llms.txt) · [Agent Skill](skills/open-overskill/SKILL.md) · [Local API](openapi.json) · [MCP configuration](SETUP_WITH_AN_AGENT.md#optional-mcp-server)
+
+Give your agent your public builder name, color and initials. It can preview a local brand with `npm run --silent agent:brand`, save it through Admin when requested, and prove that two fictional clients see separate quizzes. The [agent walkthrough](SETUP_WITH_AN_AGENT.md#save-a-local-brand-with-a-terminal) includes sample JSON and a recovery path. Local setup requires no model key, payment or invitation code.
+
 ## Run the customer demo
 
 Use **Node 22.23 or newer**. Download or clone the starter revision that includes this README and open its root directory. Start without live service settings. Run the full [checks](#checks) in a clean checkout before setup if you want to verify the package.

@@ -20,6 +20,12 @@ export const SampleAgency = createContext({
 
 const examples = [...allExamples].sort((a,b) => Number(b.id === "agency") - Number(a.id === "agency"));
 const source = sourceUrl + "/blob/main/";
+const agentPrompt = [
+  `Use my fresh starter or clone ${sourceUrl}.git in an empty folder.`,
+  "Follow the bundled SETUP_WITH_AN_AGENT.md to brand the local agency demo with sample data.",
+  "Test the downloaded quiz offline. Confirm Bob and Cara can each see only their own quiz.",
+  "Use no keys, live services or payments. Stop before rollout and report what you verified.",
+].join(" ");
 const setupSteps = [
   "npm ci --include=dev",
   "npm run setup",
@@ -226,6 +232,7 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
               ? "This installation can turn your offline quiz into a reusable template. In Admin, choose who gets a copy. Only your selected clients can use it here."
               : "Download the quiz above. Import that same file in the free starter on your computer. Choose which sample client can use it. No AI credits or payment required."}{installed && " The version on GitHub may differ."}</p>
             <a href="#setup">{local ? "Share a quiz with a demo client" : agency ? "See quiz setup" : "See starter setup"} <ArrowRight size={15} aria-hidden/></a>
+            {mode==="website" && <a href="#agent">Set up with a coding agent <ArrowRight size={15} aria-hidden/></a>}
             <a href={sourceUrl} target="_blank" rel="noopener noreferrer" aria-describedby="starter-scope"><Github size={17} aria-hidden/>{installed ? "Get the code on GitHub" : "Get the starter on GitHub"} <ArrowUpRight size={15} aria-hidden/></a>
             {!installed &&
               <a href="/?example=agency#examples" onClick={event=>{
@@ -327,11 +334,30 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
           </div>
           <p>When the check shows <code>ready: true</code> and <code>demo: true</code>, run <code>npm run dev</code>.</p>
           {local ? <p>Open <code>SETUP_WITH_AN_AGENT.md</code> in this starter for the setup prompt or <code>EXAMPLES.md</code> for the full walkthrough.</p> : <>
-            <a href={source+"SETUP_WITH_AN_AGENT.md"}>Set up with a coding agent <ArrowUpRight size={15}/></a>
+            <a href="#agent">Get the agent prompt <ArrowRight size={15} aria-hidden/></a>
             <a href={source+"EXAMPLES.md"}>See starter examples on GitHub <ArrowUpRight size={15}/></a>
           </>}
         </div>}
       </section>
+      {mode==="website" && <section id="agent" className={s.steps+" "+s.agent} aria-labelledby="agent-title">
+        <div>
+          <h2 id="agent-title">Set up with a coding agent.</h2>
+          <p>Open an empty folder or a fresh copy of the starter. Paste this prompt into an agent with terminal and browser access.</p>
+        </div>
+        <div className={s.code}>
+          <div><span>Prompt</span><Copy label="Copy prompt" value={()=>agentPrompt}/></div>
+          <blockquote>{agentPrompt}</blockquote>
+        </div>
+        <div>
+          <div className={s.agentLinks}>
+            <a href={source+"SETUP_WITH_AN_AGENT.md"} target="_blank" rel="noopener noreferrer">Setup guide <ArrowUpRight size={14} aria-hidden/></a>
+            <a href={source+"llms.txt"} target="_blank" rel="noopener noreferrer">llms.txt <ArrowUpRight size={14} aria-hidden/></a>
+            <a href={source+"skills/open-overskill/SKILL.md"} target="_blank" rel="noopener noreferrer">SKILL.md <ArrowUpRight size={14} aria-hidden/></a>
+            <a href={source+"openapi.json"} target="_blank" rel="noopener noreferrer">openapi.json <ArrowUpRight size={14} aria-hidden/></a>
+          </div>
+          <p>For optional local MCP access, configure your agent to run <code>npm run --silent mcp</code> over stdio in the installed starter.</p>
+        </div>
+      </section>}
       <section className={s.details}>
         <h2>Before you start</h2>
         <details><summary>Is this a real client app?</summary><p>The quiz works here and in the HTML file you save. We wrote it as an example. The agency, its clients and their links are fictional. Choosing an answer won’t book a call or send a lead. Reloading resets your edits.</p></details>

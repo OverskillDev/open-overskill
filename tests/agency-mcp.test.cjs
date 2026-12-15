@@ -1,0 +1,102 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
+const { Client } = require("@modelcontextprotocol/client");
+const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
+
+const root = resolve(__dirname, "..");
+const marker = "fixture-never-display";
+
+async function connect(t, mode, directory = root) {
+  const client = new Client({ name: "starter-test", version: "1.0.0" }, { versionNegotiation: { mode } });
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [join(directory, "scripts/agency-mcp.mjs")],
+    cwd: tmpdir(), env: { OVERSKILL_PARTNER_API_KEY: marker },
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  assert.equal(client.getServerVersion().name, "open-overskill");
+  assert.equal(client.getNegotiatedProtocolVersion(), mode === "legacy" ? "2025-11-25" : mode.pin);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["agency_capabilities", "plan_agency_setup", "read_agency_guide"]);
+  for (const tool of tools) {
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.equal(tool.annotations.openWorldHint, false);
+    assert.equal(tool.inputSchema.additionalProperties, false);
+  }
+  return async (name, args = {}, error = false) => {
+    const response = await client.callTool({ name, arguments: args });
+    const serialized = JSON.stringify(response);
+    for (const value of [directory, root, marker]) assert.ok(!serialized.includes(value));
+    assert.equal(!!response.isError, error, response.content[0].text);
+    if (response.structuredContent) assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
+    return response.structuredContent ?? response.content[0].text;
+  };
+}
+
+test("legacy stdio discovers local guides and reads one handbook section from another working directory", async t => {
+  const call = await connect(t, "legacy");
+  const info = await call("agency_capabilities");
+  assert.match(info.limits, /Hosted activation requires separate approval/);
+  assert.ok(info.simulated.includes("Credit usage"));
+  assert.deepEqual(info.guides, ["README.md", "SETUP_WITH_AN_AGENT.md", "WHITE_LABEL.md", "skills/open-overskill/SKILL.md", "llms.txt"]);
+  for (const guide of info.guides) {
+    const text = await call("read_agency_guide", { guide });
+    assert.match(text, /overskill|builder|agency/i);
+  }
+  const section = await call("read_agency_guide", { guide: "WHITE_LABEL.md", section: "Brand your builder" });
+  assert.match(section, /^### Brand your builder/);
+  assert.match(section, /Upload logo/);
+  assert.doesNotMatch(section, /### Who can see/);
+  await call("read_agency_guide", { guide: "WHITE_LABEL.md", section: "missing" }, true);
+});
+
+test("2026 stdio validates public Admin fields and plans a gated local demo without applying settings", async t => {
+  const call = await connect(t, { pin: "2026-07-28" });
+  const plan = await call("plan_agency_setup");
+  assert.equal(plan.dryRun, true);
+  assert.deepEqual(plan.setup, ["npm run setup", "npm run doctor -- --customer"]);
+  assert.deepEqual(plan.requiredDoctor, { ready: true, demo: true, target: "customer" });
+  assert.equal(plan.startIfReady, "npm run dev");
+  assert.equal(plan.settings.name, "Forma Studio");
+  assert.equal(plan.settings.mark, "FS");
+  assert.equal(plan.settings.support, "team@example.invalid");
+  const custom = { name: "Lake Studio", support: "Team@example.invalid", customColor: "#ABc345", appLimit: 100, dailyLimit: 1000 };
+  const { settings, defaults } = await call("plan_agency_setup", custom);
+  assert.deepEqual(settings, { ...plan.settings, ...custom, mark: "", customColor: "#abc345" });
+  assert.deepEqual(defaults.sort(), ["assistant", "instructions", "mark", "welcome"]);
+  for (const input of [
+    { name: " " }, { name: "a".repeat(37) }, { mark: "abcd" }, { assistant: "a".repeat(29) },
+    { welcome: "hello\nworld" }, { instructions: "a\u202eb" }, { support: "missing-email" },
+    { instructions: "a".repeat(501) }, { customColor: "#fff" }, { appLimit: 0 }, { appLimit: 101 },
+    { dailyLimit: 1.5 }, { dailyLimit: 1001 }, { instructions: "password=" + marker }, { token: marker },
+    { logo: ".env.local" }, { apply: true },
+  ]) await call("plan_agency_setup", input, true);
+  assert.deepEqual(await call("plan_agency_setup"), plan);
+});
+
+test("guide reads reject unlisted files, missing files and symlinks without exposing paths or content", async t => {
+  const copy = fs.mkdtempSync(join(tmpdir(), "agency-mcp-"));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  fs.mkdirSync(join(copy, "scripts"));
+  for (const file of ["agency-brand.mjs", "agency-mcp.mjs"]) {
+    fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
+  }
+  fs.symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
+  fs.writeFileSync(join(copy, ".env.local"), marker);
+  fs.symlinkSync(".env.local", join(copy, "README.md"));
+  fs.mkdirSync(join(copy, "other/open-overskill"), { recursive: true });
+  fs.writeFileSync(join(copy, "other/open-overskill/SKILL.md"), marker);
+  fs.symlinkSync("other", join(copy, "skills"), "dir");
+  const before = fs.readdirSync(copy);
+  const call = await connect(t, "legacy", copy);
+  for (const guide of [".env.local", "../README.md", join(copy, ".env.local"), "README.md", "skills/open-overskill/SKILL.md", "llms.txt"]) {
+    await call("read_agency_guide", { guide }, true);
+  }
+  await call("agency_capabilities", { path: ".env.local" }, true);
+  await call("plan_agency_setup");
+  assert.deepEqual(fs.readdirSync(copy), before);
+  assert.equal(fs.readFileSync(join(copy, ".env.local"), "utf8"), marker);
+});
