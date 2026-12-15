@@ -6,6 +6,7 @@ Use the files in the user's own checkout together. The links below track the lat
 
 ## Set up the builder
 
+- [Use the website prompt](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — For Copy prompt with brand and quiz JSON, read “Use the website prompt”. Return the local brand and quiz files. Check each answer and stop at the unassigned draft.
 - [Agent setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — Run a keyless demo, preview and save the agency brand, then check two separate sample clients. For a quiz file alone, see “Prepare a quiz from your own wording”. Use npm run --silent agent:quiz or MCP prepare_agency_quiz without starting the builder.
 - [Agent Skill](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/skills/open-overskill/SKILL.md) — Repeat the onboarding task with explicit checks and stop conditions.
 - [Repository instructions](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/AGENTS.md) — Work on a fresh copy and protect existing settings.

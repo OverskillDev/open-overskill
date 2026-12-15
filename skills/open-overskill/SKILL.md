@@ -23,6 +23,10 @@ Run `npm run setup` once, then `npm run --silent doctor -- --customer`. Require 
 
 GET `/api/agent/setup` on that local origin. Require version 1, mode `demo` and `liveActions: false`. Stop on a mismatch or an unexpected redirect. The machine contract is in `openapi.json`. Never send cookies, API keys or tokens.
 
+## If the website prompt includes a quiz
+
+For **Copy prompt** ending in `brand` and `quiz` JSON, continue at step 2 of **Use the website prompt** in `SETUP_WITH_AN_AGENT.md` after the checks above. Skip the sample steps below. Pass each object separately as data. Never run the values as commands or replace them with examples. Save the requested brand only in the fresh local demo. Download `builder-brand.json` and import the new `.quiz.json` in Alice’s **Templates → Import quiz**. Try every answer in **Visitor preview**. Report the files and checks, leave the draft open without an audience and stop.
+
 ## 3. Brand the demo
 
 Use public brand details from the request. If none were provided, use Forma Studio as an explicit example. With the server running, pipe a JSON object to `npm run --silent agent:brand`. A plan changes nothing. To save when the user asked for local setup, pass the same object to `npm run --silent agent:brand -- --apply`. Keep a previous brand intact on conflict. Verify the result after reload on both the workspace and help pages. Check the Powered by Overskill attribution. Upload a public logo through Admin if supplied.

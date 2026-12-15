@@ -109,6 +109,13 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
   test("prepare_agency_quiz returns the CLI file and no sharing instructions in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const guide = await call("read_agency_guide", { guide: "SETUP_WITH_AN_AGENT.md", section: "Prepare a quiz from your own wording" });
+    const website = await call("read_agency_guide", { guide: "SETUP_WITH_AN_AGENT.md", section: "Use the website prompt" });
+    assert.match(website, /--port PORT.*links[.]admin.*--port PORT --apply/);
+    assert.match(website, /plain `\/admin`/);
+    const plan = await call("plan_agency_setup", { name: "Willow Agency" });
+    const instructions = plan.walkthrough.join(" ");
+    assert.match(instructions, /website prompt.*--port PORT.*links[.]admin.*plain \/admin.*unsaved, unassigned draft/);
+    assert.doesNotMatch(instructions, /Bob|Cara|Publish demo|Selected creators|\/admin[?]/);
     const example = guide.split("<<'JSON'\n")[1].split("\nJSON\n")[0];
     const content = JSON.parse(example);
     const packet = await call("prepare_agency_quiz", content);

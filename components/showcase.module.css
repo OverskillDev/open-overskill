@@ -203,3 +203,19 @@
 .planHelp dd svg {display:inline}
 @media(max-width:680px){.planHelp dl div {grid-template-columns:1fr;gap:4px}}
 @media(prefers-reduced-motion:reduce){.helpButtons button,.closeHelp {transition:none}}
+
+.agent .code {min-width:0;overflow-wrap:anywhere}
+.agent .code>div {gap:8px;flex-wrap:wrap}
+.agent .brief {padding:20px}
+.agent .brief small {font:550 13px/1.5 var(--mono);color:var(--green)}
+.agent .brief h3 {font-size:clamp(20px,2vw,26px);line-height:1.18;letter-spacing:-.035em;margin:9px 0 12px;text-wrap:pretty}
+.agent .brief p {font-size:14px}
+.agent .brief a {display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:550}
+.agent .promptReview {border-top:1px solid var(--line)}
+.agent .promptReview summary {padding:15px 20px;cursor:pointer;font-size:14px;font-weight:550}
+.agent .promptReview blockquote {margin:0;padding:0 20px 20px;white-space:pre-wrap;font:13px/1.6 var(--mono);overflow-wrap:anywhere}
+.agent .copy textarea {height:148px}
+@media(prefers-reduced-motion:no-preference) and (hover:hover) {
+  .agent .promptReview summary {transition:color var(--duration-quick) var(--ease-smooth-out)}
+  .agent .promptReview summary:hover {color:var(--green)}
+}

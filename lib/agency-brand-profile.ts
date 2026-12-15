@@ -25,6 +25,15 @@ function line(value: unknown, max: number, allowEmpty = false): string {
   return value.trim();
 }
 
+export function validProfileName(value: string) {
+  try {
+    line(value, 36);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function appearance(value: Record<string, unknown>): AgencyProfile {
   const color = line(value.color, 10);
   const hex = value.customColor;

@@ -42,6 +42,7 @@ test("demo discovery matches the local OpenAPI response and exposes no account c
     return Object.fromEntries(s.required.map(k=>[k,exact(s.properties[k])]));
   }
   assert.deepEqual(body, exact(schema));
+  assert.match(spec.paths["/api/agent/setup"].get.description, /optional two-client tour.*website prompt.*plain \/admin.*unassigned quiz draft/);
   assert.equal(body.liveActions, false);
   assert.equal(body.mode, "demo");
   assert.equal(body.version, 1);
