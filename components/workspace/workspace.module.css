@@ -476,6 +476,24 @@
 .editComposer > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; color: var(--muted-foreground); font-size: 9px; }
 .editComposer button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; border: 0; background: var(--accent); color: var(--on-accent, #132e18); }
 .conversation .inlineNote { font-size: 10px; }
+.creditReminder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--workspace-surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.creditReminder > div { flex: 1 1 230px; }
+.creditReminder p { color: var(--muted-foreground); margin: 3px 0 0; }
+.creditReminder button { min-height: 44px; }
+.creditReminder button[aria-disabled="true"] { cursor: progress; }
+.creditReminder button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
 .preview { min-width: 0; }
 .preview :global(.studio-preview) { min-height: 680px; padding: 20px; }
 .preview :global(.preview-stage) { min-height: 600px; }
@@ -483,11 +501,16 @@
 .preview :global(.preview-empty) h2 { font-size: 25px; }
 .publishNotice { display: flex; align-items: center; gap: 9px; color: var(--accent-strong); font-size: 10px; line-height: 1.7; padding: 11px 24px; background: var(--workspace-accent-wash); border-bottom: 1px solid var(--border); }
 .publishNotice[data-draft="true"] { color: var(--foreground); background: var(--workspace-surface); }
+.publishNotice[data-stopped] { flex-wrap: wrap; font-size: 13px; line-height: 1.5; }
+.publishNotice[data-stopped] > div { flex: 1 1 230px; }
+.publishNotice[data-stopped] h2 { font-size: inherit; font-weight: 600; margin: 0; }
+.publishNotice[data-stopped] p { color: var(--muted-foreground); margin: 2px 0 0; }
 .publishNotice[data-approval] { flex-wrap: wrap; font-size: 13px; color: var(--foreground); }
 .publishNotice[data-approval] > span { flex: 1 1 230px; }
 .publishNotice[data-approval] > button { margin-left: auto; min-height: 44px; }
 .publishNotice[data-approval]:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -3px; }
 @media (prefers-reduced-motion: no-preference) {
+  .creditReminder, .publishNotice[data-stopped] > div { animation: publicationText var(--duration-quick) ease-in-out both; }
   .publishNotice > span { animation: publicationText var(--duration-quick) ease-in-out both; }
   @keyframes publicationText { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 }

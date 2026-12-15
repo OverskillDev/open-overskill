@@ -105,8 +105,14 @@ async function listDomains(app: CustomerApp, session: PilotSession) {
 // for a new publish, and no queued request can be cleared by this read.
 export async function readPreviousPublication(req: Request, user: CustomerRecord, id: string, jobId: string): Promise<PreviousPublication> {
   const app = ownedApp(user, id);
+  // A stopped edit has no new preview. Its previous public receipt is
+  // still worth checking, but only while this exact edit remains stopped.
+  const outcome = app.status?.status;
+  const stoppedEdit = !app.simulated && app.submissionState === "confirmed" &&
+    (outcome === "failed" || outcome === "cancelled");
   if (requireCustomer(req).id !== user.id || !jobId || app.jobId !== jobId || app.status?.job_id !== jobId ||
-      app.status.app_id !== app.appId || app.status.status !== "completed" || app.deployState !== "idle" ||
+      app.status.app_id !== app.appId || (app.status.app && app.status.app.id !== app.appId) ||
+      (outcome !== "completed" && !stoppedEdit) || app.deployState !== "idle" ||
       app.operationToken || app.deploymentId || app.publishedUrl || app.simulated !== (user.mode === "demo") ||
       (app.submissionState && app.submissionState !== "confirmed")) throw changed();
   if (app.simulated) {
@@ -125,7 +131,8 @@ export async function readPreviousPublication(req: Request, user: CustomerRecord
     if (fresh.creatorKey !== session.creatorKey || JSON.stringify(fresh.creatorBinding) !== JSON.stringify(session.creatorBinding) ||
         current.appId !== app.appId || current.jobId !== jobId || current.previousDeploymentId !== deploymentId ||
         current.deployState !== "idle" || current.operationToken || current.submissionState !== app.submissionState ||
-        current.status?.status !== "completed" || current.status.job_id !== jobId || current.status.app_id !== app.appId ||
+        !current.status || current.status.status !== outcome || current.status.job_id !== jobId || current.status.app_id !== app.appId ||
+        (current.status.app && current.status.app.id !== app.appId) ||
         current.deploymentId || current.publishedUrl || current.simulated !== app.simulated ||
         JSON.stringify(current.domainRequest) !== JSON.stringify(app.domainRequest)) throw changed();
   };

@@ -130,6 +130,9 @@
 .kicker {font:600 11px/1.4 var(--mono);letter-spacing:.085em;text-transform:uppercase;color:var(--green)}
 .controls h1 {font-weight:580;font-size:clamp(34px,4.02vw,53px);line-height:1.055;letter-spacing:-.065em;margin:18px 0}
 .controls h1 em {color:var(--green);font-style:normal}
+.availability {display:flex;flex-wrap:wrap;gap:0 10px;margin:0 0 12px;padding-left:12px;border-left:2px solid var(--green);font-size:14px;line-height:1.5;color:var(--ink)}
+.availability strong {font-weight:600}
+.scope bdi {overflow-wrap:anywhere}
 .pitch {font-size:clamp(17px,1.35vw,20px);line-height:1.48;text-wrap:pretty;color:var(--ink);max-width:44ch}
 .try {border-top:1px solid var(--line);margin:20px 0 12px;padding-top:18px}
 .try h2 {font-size:21px;font-weight:610;line-height:1.25;letter-spacing:-.035em;margin-bottom:6px}
@@ -217,4 +220,29 @@
  .window .save p {max-width:none}
  .save button {width:100%}
  .next {text-align:center}
+}
+
+/* Keep the demo editor in the agency toolbar, outside the client’s app. */
+.guideLink {color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.editDemo {display:inline-flex;align-items:center;gap:6px;min-height:44px;flex-shrink:0;font-size:13px;font-weight:570;border-radius:10px;padding-inline:12px;background:var(--muted);color:var(--ink)}
+.window[data-site] .top {padding-block:10px}
+.window[data-site] .switch {margin-block:14px 0}
+.window[data-site] .topline small {font-size:12px}
+@media (max-width:760px) {
+ /* The global page reserves 100px. Leave the agency toolbar in view when
+    the client tries their edit and the preview takes keyboard focus. */
+ .window[data-site] .stage {scroll-margin-top:-22px}
+ .window[data-site] .switch {margin-block:12px 0}
+}
+@media (max-width:530px) {
+ .window[data-site] .top {padding-inline:12px}
+ .window[data-site] .top>div {flex:1}
+ .window[data-site] .top strong {overflow-wrap:anywhere}
+ .editDemo {padding-inline:10px}
+}
+@media (hover:hover) {
+ .guideLink:hover,.editDemo:hover {color:var(--green)}
+}
+@media (prefers-reduced-motion:no-preference) {
+ .guideLink,.editDemo {transition:color var(--duration-quick) ease-out}
 }

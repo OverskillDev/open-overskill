@@ -1461,12 +1461,42 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
   // A new creator lands on Credits. Honor explicit navigation to the
   // template editor even at zero balance. canGenerate still gates all writes.
-  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
+  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
   const busy = Boolean(action);
   const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
+  const creditBlock = supervised && pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired &&
+    !restricted && !uncertainWrite && !reviewRequired && !pollError && !appLoading && funding !== "ready";
+  const returnToPrompt = useRef<string | null>(null);
+  useEffect(() => {
+    if (creditLoading || !returnToPrompt.current) return;
+    const id = returnToPrompt.current;
+    returnToPrompt.current = null;
+    if (canGenerate && document.activeElement === document.body) document.getElementById(id)?.focus();
+  }, [creditLoading, canGenerate]);
+  const creditReminder = creditBlock && <div className={styles.creditReminder}>
+    <div role="status" id="credit-block">
+      <strong>{funding === "checking" ? "Checking your workspace credits…"
+        : funding === "reserved" ? "Your credits are reserved for work in progress."
+        : funding === "empty" ? `You have no credits available for this ${pilotEdit ? "edit" : "build"}.`
+        : funding === "negative" ? "Your workspace balance is below zero."
+        : "Your credit balance is unavailable."}</strong>
+      <p>{funding === "reserved" ? "Refresh when the other work finishes."
+        : funding === "negative" || funding === "empty" ? "Review Credits & account with your agency. Don’t pay again."
+        : "Your text stays in this tab. Refreshing won’t submit it."}</p>
+    </div>
+    <button type="button" className={styles.refreshLimits} disabled={busy} aria-disabled={creditLoading}
+      aria-busy={creditLoading} onClick={() => {
+        if (creditLoading) return;
+        returnToPrompt.current = pilotEdit ? "edit-prompt" : "new-app-prompt";
+        void refreshCredits();
+      }}>
+      <RefreshCw size={15} aria-hidden="true" className={creditLoading ? styles.spinner : undefined} />Refresh credits
+    </button>
+  </div>;
   const customerName = workspace?.user.name?.split(" ")[0] || "there";
   const privateDraft = !demo && (workspace?.privatePreview || activeApp?.privatePreview);
-  const basePreview = privateDraft ? null : activeApp?.status?.app?.preview_url;
+  const noPreview = activeApp?.status?.status === "failed" || activeApp?.status?.status === "cancelled";
+  const basePreview = privateDraft || noPreview ? null : activeApp?.status?.app?.preview_url;
   // A simulated edit changes the saved HTML at the same owner-only endpoint.
   const previewUrl = demo && basePreview?.startsWith("/api/workspace/") && activeApp?.status?.status === "completed"
     ? basePreview + "?revision=" + encodeURIComponent(activeApp.updatedAt)
@@ -1474,15 +1504,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const publicationChecked = !appLoading && !pollError && !activeAttention && !activeApp?.deployIssue;
   // An accepted request can still end without a draft. Only report a final
   // outcome for this saved app and job, never for an unresolved submission.
-  const stoppedBuild = supervised && privateDraft && !workspace?.credential?.expired &&
+  const stoppedRequest = noPreview && !workspace?.credential?.expired &&
     !uncertainWrite && !reviewRequired && publicationChecked && activeApp && !activeApp.simulated &&
     activeApp.deployState === "idle" && !activeApp.publishedUrl && confirmed(activeApp, activeApp.id) &&
-    activeApp.status?.app_id && (!activeApp.status.app || activeApp.status.app.id === activeApp.status.app_id) &&
-    (activeApp.status.status === "failed" || activeApp.status.status === "cancelled") ? activeApp : null;
+    activeApp.status?.app_id && (!activeApp.status.app || activeApp.status.app.id === activeApp.status.app_id) ? activeApp : null;
+  const stoppedBuild = supervised && privateDraft ? stoppedRequest : null;
+  const stoppedEdit = !supervised && !!stoppedRequest?.unpublishedChanges;
   useEffect(() => {
     // A recovered receipt may still be announcing "Check the app for progress".
-    if (stoppedBuild) setReceiptMessage("");
-  }, [stoppedBuild]);
+    if (stoppedRequest) setReceiptMessage("");
+  }, [stoppedRequest]);
   const publishedUrl = publicationChecked ? safePreviewUrl(activeApp?.publishedUrl) : null;
   // Only the current production receipt supplies a visitor URL. Never copy a
   // draft origin, a previous release, or the owner-only demo address.
@@ -1547,6 +1578,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
             <>You’ve reached the daily build limit. Edits count too. The limit resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Refresh limits then to check whether your approval is still valid.</>
           : stage?.state === "one" && !pilotPaid ? "Check your original pack receipt in Credits & account before continuing."
+          : creditBlock ? `You need available credits to send this ${pilotEdit ? "edit" : "build"}. Choose Refresh credits below to check your balance.`
           : stage?.state === "one" && stage.stage === "edit" ? "One edit is approved for the saved version. Review the private draft first. The edit uses credits. Publishing stays off."
           : showPublish && review && !canSubmit ? "Your draft is saved. Ask your agency to review this version before publishing."
           : stage?.state === "one" && stage.stage === "publish" && !publishedUrl && !awaitingPublish && action!=="publish" ? "One publication is approved for the edited version. Review the private draft first. Anyone with the published link can open it."
@@ -1959,12 +1991,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   <RefreshCw size={15} aria-hidden/> {activeApp.publicationFailed ? "Check request again" : "Check link again"}
                 </button>
               </div>}
-              {!supervised && publicationChecked && draftUpdate && <div className={styles.publishNotice} data-draft="true">
-                <Code2 size={16} aria-hidden="true" /><span role="status">{demo
+              {!supervised && publicationChecked && (draftUpdate || stoppedEdit) && <div className={styles.publishNotice} data-draft="true" data-stopped={stoppedEdit || undefined}>
+                {stoppedEdit ? <><CircleAlert size={17} aria-hidden="true" /><div role="status">
+                  <h2>{activeApp.status?.status === "cancelled" ? "Edit cancelled" : "Edit failed"}</h2>
+                  <p>Your previous version may still be live. Check it before sharing the link.</p>
+                </div></> : <><Code2 size={16} aria-hidden="true" /><span role="status">{demo
                   ? "Unpublished changes. The demo link still shows the previous version."
-                  : "Unpublished changes. Review this preview before publishing the update."}</span>
+                  : "Unpublished changes. Review this preview before publishing the update."}</span></>}
                 {demo && <a href={`/api/workspace/apps/${encodeURIComponent(activeApp.id)}/preview?published=1`} target="_blank" rel="noreferrer">Previous demo<ArrowUpRight size={14} /></a>}
-                {activeApp.jobId && <PreviousRelease key={JSON.stringify([workspace.user.id,activeApp.id,activeApp.jobId])}
+                {activeApp.jobId && <PreviousRelease key={JSON.stringify([workspace.user.id,activeApp.id,activeApp.jobId,activeApp.status?.status])}
+                  stopped={stoppedEdit}
                   appId={activeApp.id} appName={activeApp.name} jobId={activeApp.jobId} demo={demo}
                   customerId={workspace.user.id} disabled={busy || uncertainWrite || isBuilding} request={request} />}
               </div>}
@@ -2038,13 +2074,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                     maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} />
                   {!demo && <p id="edit-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
                   <div><span>{demo ? "Simulated edit" : "Powered by Overskill"}</span>
-                    <button aria-label="Send app changes" aria-describedby={demo ? undefined : "edit-cost"} type="submit" disabled={!editPrompt.trim() || !canEdit}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button>
+                    <button aria-label="Send app changes" aria-describedby={demo ? undefined : creditBlock ? "credit-block edit-cost" : "edit-cost"} type="submit" disabled={!editPrompt.trim() || !canEdit}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button>
                   </div>
                 </form>}
+                {creditReminder}
                 {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && !creditLoading && <div className={styles.inlineNote}><FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} /></div>}
               </section>
               <div className={styles.preview}>
-                {!privateDraft ? <PreviewPanel key={activeApp.jobId} url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /> :
+                {noPreview && !stoppedBuild ? <div className={styles.draftWaiting} role="status">
+                  <CircleAlert size={23} aria-hidden="true" />
+                  <p>{stoppedEdit ? "This edit didn’t produce a new preview." : "This request didn’t produce a preview."}</p>
+                </div> : !privateDraft ? <PreviewPanel key={activeApp.jobId} url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /> :
                   draftJob ? <PrivateDraft key={JSON.stringify([workspace.user.id, activeApp.id, draftJob])}
                     publication={showPublish && review ? !review.cutoff ? "unknown" : canSubmit ? "open" : "closed" : undefined}
                     appId={activeApp.id} jobId={draftJob} customerId={workspace.user.id} request={request} onReview={setServedReview}/> :
@@ -2077,9 +2117,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} />
                 {!demo && <p id="build-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
                 <div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span>
-                  <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
+                  <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : creditBlock ? "credit-block build-cost" : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
                 </div>
               </form>
+              {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
               {!restricted && <CampaignLibrary demo={demo} templates={templates} refresh={templateRefresh} onSelect={personalize}

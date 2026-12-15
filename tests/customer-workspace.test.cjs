@@ -3984,11 +3984,50 @@ test('previous publication flags unavailable domains separately from an empty or
   assert.deepEqual(await read(),expected);
 });
 
-test('previous publication requires a completed edit with a retained receipt and no pending publication',async()=>{
+for (const outcome of ['failed','cancelled']) {
+  test('a '+outcome+' edit can check the last publication without showing its stale preview',async()=>{
+    const {db,user,req,app,state,url,read}=previousPublicationSetup();
+    const stopped={...app,status:{...app.status,status:outcome,app:{id:app.appId,preview_url:'https://stale.example.org/'}}};
+    db.saveApp(user.id,stopped);
+    const visible=workspace.publicWorkspaceApp(stopped);
+    assert.equal(visible.status.app.preview_url,null);
+    assert.equal(visible.unpublishedChanges,true);
+    assert.equal(visible.publishedUrl,null);
+    assert.equal(visible.publicationRef,undefined);
+    state.rows=[];
+    assert.deepEqual(await read(),{simulated:false,url,domains:[]});
+    assert.deepEqual(state.lookups,[['secret-creator-key',21,app.appId,56]]);
+    await assert.rejects(readDomains(req,user,app.id),domainError('publication_required'));
+    await assert.rejects(changeDomain(req,user,app.id,addDomain),domainError('publication_required'));
+    assert.deepEqual(state.calls,['list']);
+    assert.deepEqual(db.getApp(user.id,app.id),stopped);
+    const lookup=provider.getDeploymentStatus;
+    provider.getDeploymentStatus=async(...args)=>{
+      const result=await lookup(...args);
+      db.saveApp(user.id,app);
+      return result;
+    };
+    await assert.rejects(read(),domainError('workspace_changed'));
+    assert.deepEqual(state.calls,['list']);
+    provider.getDeploymentStatus=lookup;
+    db.saveApp(user.id,stopped);
+    const list=provider.appDomains;
+    provider.appDomains=async(...args)=>{
+      const result=await list(...args);
+      db.saveApp(user.id,{...stopped,status:{...stopped.status,status:'processing'}});
+      return result;
+    };
+    await assert.rejects(read(),domainError('workspace_changed'));
+  });
+}
+
+test('previous publication requires a settled edit with a retained receipt and no pending publication',async()=>{
   const {db,user,app,state,read}=previousPublicationSetup();
   for(const patch of [
     {deployState:'queued',deploymentId:87},{submissionState:'unknown'},{operationToken:'pending'},
     {status:{...app.status,status:'processing'}},{status:{...app.status,job_id:'older-job'}},
+    {status:{...app.status,status:'failed',app:{id:'other-app'}}},
+    {status:{...app.status,status:'cancelled'},submissionState:'unknown'},
   ]){
     const inFlight={...app,...patch};
     db.saveApp(user.id,inFlight);

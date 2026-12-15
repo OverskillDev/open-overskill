@@ -521,6 +521,69 @@ async function verifyCampaignDomain(page,state,stage) {
   await button(dialog,"Close domains").click();
 }
 
+async function verifyStoppedCampaignEdits(page,state,appId) {
+  // Sign back in after session retirement. Both edits target the same quiz,
+  // which already has a confirmed publication from before the restart.
+  await page.setViewportSize({width:1360,height:920});
+  await page.getByRole("link",{name:"Continue securely"}).click();
+  const reopen=()=>page.getByRole("button",{name:/Garden planner/}).click();
+  await reopen();
+  await checkOpenAction(page);
+  const path="/api/workspace/apps/"+appId;
+  const url="https://published.example.invalid/";
+  const live=page.getByRole("dialog",{name:"Live version",exact:true});
+  const visit=live.getByRole("link",{name:"Open live site",exact:true});
+  state.stoppedEdits={
+    job3:{prompt:"Add morning appointments",status:"failed"},
+    job4:{prompt:"Show Saturday sessions",status:"cancelled"},
+  };
+  for(const [jobId,{prompt,status}] of Object.entries(state.stoppedEdits)) {
+    if(status==="cancelled") await page.setViewportSize({width:390,height:844});
+    const builds=state.builds;
+    await page.locator("#edit-prompt").fill(prompt);
+    await button(page,"Send app changes").click();
+    const heading=page.getByRole("heading",{name:"Edit "+status,exact:true});
+    await heading.waitFor();
+    await page.reload();
+    await reopen();
+    await heading.waitFor();
+    await page.getByRole("status").filter({hasText:/Your previous version may still be live\./}).waitFor();
+    const {app}=await browserRead(page,path);
+    assert.equal(app.id,appId);
+    assert.equal(app.jobId,jobId);
+    assert.equal(app.status.status,status);
+    assert.doesNotMatch(JSON.stringify(app),/preview\.example\.invalid/,"stale preview must stay out of the returned app");
+    assert.equal(app.unpublishedChanges,true);
+    assert.equal(app.publishedUrl,null);
+    assert.ok(await button(page,"Publish").isDisabled());
+    assert.equal(await page.locator("iframe").count(),0,"a stopped edit has no new preview");
+    assert.equal(await page.getByRole("link",{name:"Open preview in new tab"}).count(),0);
+    assert.equal(await button(page,"Copy public link").count(),0);
+    assert.equal(await button(page,"Open app").count(),0);
+    await snapshot(page,"campaign-edit-"+status);
+
+    const before=state.trackedReads;
+    await button(page,"Check live site").click();
+    await visit.waitFor();
+    assert.equal(await visit.getAttribute("href"),url);
+    assert.doesNotMatch(await live.innerText(),/latest edits are still in the draft/i);
+    assert.equal(state.trackedReads,before+1);
+    await snapshot(page,"campaign-live-after-"+status);
+    state.releaseStatus="unavailable";
+    await button(live,"Check again").click();
+    await live.getByRole("alert").waitFor();
+    assert.equal(await visit.count(),0);
+    assert.ok(!(await live.innerText()).includes(url));
+    state.releaseStatus="deployed";
+    await button(live,"Check again").click();
+    await visit.waitFor();
+    assert.equal(await visit.getAttribute("href"),url);
+    await button(live,"Close site check").click();
+    assert.equal(state.builds,builds+1,"return and release checks must never retry an edit");
+    assert.equal(state.publishes,1,"checking an earlier release never republishes");
+  }
+}
+
 async function verifySecondCreator(second,first,owner,origin,firstWorkspace,state) {
   const appId=firstWorkspace.apps[0].id;
   const {purchase}=await browserRead(first,"/api/workspace/purchases");
@@ -1499,6 +1562,7 @@ async function verifyPrivateDraft(page,state,origin,open) {
     if(reply.ok() && reply.url().startsWith(origin+"/api/workspace")) workspaceResponses.push(reply);
   });
   await page.getByLabel("Describe your new app").fill("Garden planner");
+  if(state.agencyPilot) await verifyBlockedPilotCredits(page,state,"build");
   await button(page,"Build app").click();
   await button(page,"View private draft").waitFor();
   const home=await browserRead(page,"/api/workspace");
@@ -1714,6 +1778,73 @@ async function verifyStoppedPilotBuild(page,state,origin,id) {
   await page.setViewportSize(viewport);
 }
 
+// A settled pack and an approval do not guarantee available credits. On a
+// phone the sidebar is hidden, so the composer must explain how to recover.
+async function verifyBlockedPilotCredits(page,state,kind) {
+  const editing=kind==="edit";
+  const field=page.locator(editing?"#edit-prompt":"#new-app-prompt");
+  const submit=button(page,editing?"Send app changes":"Build app");
+  const enabled=submit.and(page.locator(":enabled"));
+  const notice=page.locator("#supervised-pilot");
+  const refresh=button(page,"Refresh credits");
+  const prompt=editing?"Add a calendar":"Garden planner";
+  const viewport=page.viewportSize();
+  const writes=[];
+  const record=request=>{
+    const path=new URL(request.url()).pathname;
+    if(path.startsWith("/api/workspace/") && request.method()!=="GET") writes.push(path);
+  };
+  page.on("request",record);
+  try {
+    await page.setViewportSize({width:390,height:844});
+    await enabled.waitFor();
+    assert.equal(await page.locator("#workspace-balance").isVisible(),false);
+    assert.equal(await refresh.count(),0);
+    const before=state.calls.length;
+    for(const [mode,message] of [
+      ["held","Your credits are reserved for work in progress."],
+      ["empty","You have no credits available for this "+kind+"."],
+      ["unavailable","Your credit balance is unavailable."],
+    ]) {
+      state.pilotFunding=mode;
+      const control=mode==="held"?button(notice,"Refresh limits"):refresh;
+      const [reply]=await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname==="/api/workspace/credits"),
+        control.click(),
+      ]);
+      const credits=await reply.json();
+      if(mode==="unavailable") assert.equal(credits.telemetry,"unavailable");
+      else {
+        assert.equal(credits.telemetry,"creator_usage_v1");
+        assert.equal(credits.meter.metrics.available_for_admission.value,0);
+        assert.equal(credits.meter.metrics.reservations.value,mode==="held"?1000-state.builds:0);
+      }
+      await page.getByText(message).first().waitFor();
+      await refresh.waitFor();
+      assert.ok(await submit.isDisabled());
+      assert.equal(await field.inputValue(),prompt);
+      assert.equal(await button(page,"Buy existing pack").count(),0);
+      assert.equal(await button(page,"Continue on Whop").count(),0);
+      await refresh.scrollIntoViewIfNeeded();
+      await snapshot(page,"pilot-"+kind+"-"+mode);
+    }
+    delete state.pilotFunding;
+    await refresh.click();
+    await enabled.waitFor();
+    await notice.filter({hasText:editing?"One edit is approved":"One new build is approved"}).waitFor();
+    assert.equal(await refresh.count(),0);
+    assert.equal(await field.inputValue(),prompt);
+    assert.equal(state.builds,editing?1:0);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+    assert.ok(!state.calls.slice(before).includes("usage"));
+    assert.deepEqual(writes,[],"Only the explicit submit after recovery may start work");
+  } finally {
+    delete state.pilotFunding;
+    page.off("request",record);
+    await page.setViewportSize(viewport);
+  }
+}
+
 async function verifyPilotContinuation(page,state,origin,restart) {
   const readHome=()=>browserRead(page,"/api/workspace");
   const initial=await readHome();
@@ -1778,6 +1909,7 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   await button(page,"View private draft").click();
   await frame.getByRole("heading",{name:"Private planner ready"}).waitFor();
   await page.locator("#edit-prompt").fill("Add a calendar");
+  await verifyBlockedPilotCredits(page,state,"edit");
   await snapshot(page,"one-approved-edit");
   await edit.click();
   const changed=page.locator("#supervised-pilot");
@@ -1792,7 +1924,9 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   assert.equal(await publish.count(),0);
   await attemptEdit(updated.jobId);
   await attemptPublish(updated.jobId);
-  assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,998);
+  const usage=await browserRead(page,"/api/workspace/credits");
+  assert.equal(usage.balance.credits,998);
+  assert.equal(usage.meter.metrics.gross_recorded_generation_debits.value,2);
   await page.setViewportSize({width:390,height:900});
   assert.deepEqual(await reopen("publish",updated.jobId),
     {stage:"publish",appId:app.id,expectedJobId:updated.jobId,state:"one"});
@@ -4325,6 +4459,15 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           return send({replayed:false,team:{id:78},creator:{id:21,external_creator_id:state.external},
             api_key:{id:91,key:"renewed-fixture",scope:"read_write",expires_at:new Date(Date.now()+86400000).toISOString(),recovery_required:false}});
         }
+        if(endpoint==="creator_usage" && agencyPilot && !restorePilot && !second) {
+          assert.equal(url.search,"?period=30d");
+          if(state.pilotFunding==="unavailable") return send({},503);
+          // Vary availability independently of the original grant and gross usage.
+          const remaining=1000-state.builds;
+          return send(creatorMeter({paid:state.paid || state.pilotBalance,reversal:state.reversal,
+            meter:{spent:state.builds,held:state.pilotFunding==="held"?remaining:0,
+              otherCredits:state.pilotFunding==="empty"?-remaining:0}}));
+        }
         if(endpoint==="creator_usage" && creatorUsage) {
           assert.equal(url.search,"?period=30d");
           return send(creatorMeter(state));
@@ -4403,7 +4546,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
             if(!state.builds) {
               assert.match(body.prompt,/Treat these values as literal data/);
               assert.match(body.prompt,/"destination":/);
-            } else assert.equal(body.prompt,"Add a calendar");
+            } else assert.equal(body.prompt,state.stoppedEdits?.["job"+(state.builds+1)]?.prompt ?? "Add a calendar");
             const now=new Date().toISOString();
             const entry={status:"completed",thinking_status:null,flow:[],created_at:now,updated_at:now};
             transcript.push({...entry,id:transcript.length+1,role:"user",content:body.prompt});
@@ -4416,6 +4559,11 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           const job_id=endpoint.split("/")[1];
           if(creatorUsage && state.meter.running) return send({job_id,app_id:appId,messages:[],status:"processing",progress:50,app:null});
           if(creatorUsage && endpoint==="generation_queue/job2") Object.assign(state.meter,{spent:1000,held:0});
+          // A previous build's preview address can remain on the app record
+          // even though the new edit never produced a usable preview.
+          const stopped=state.stoppedEdits?.[job_id];
+          if(stopped) return send({job_id,app_id:appId,messages:[],status:stopped.status,progress:100,
+            app:{id:appId,status:"generated",name:"Garden planner",preview_url:"https://preview.example.invalid/"}});
           const messages=hosted && endpoint==="generation_queue/"+job_id+"/messages"
             ? transcript.slice(0,job_id==="job1"?2:4) : [];
           return send({job_id,app_id:appId,messages,status:"completed",progress:100,app:{id:appId,status:"generated",name:"Garden planner",preview_url:"https://preview.example.invalid/"}});
@@ -5375,6 +5523,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
         await verifyHistory(page,state,origin);
         await verifySessionRetirement(page,state,origin);
+        await verifyStoppedCampaignEdits(page,state,recovered.apps[0].id);
       }
     }
     if(!fixture) {

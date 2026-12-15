@@ -19,7 +19,7 @@ const allowance = "This app needs a separate domain allowance. Buying build cred
 
 // Keep this check separate from the domain editor. It can only read, and
 // returning from another tab requires fresh proof before showing a link.
-export function PreviousRelease({ appId, appName, jobId, customerId, disabled, demo, request }: Props & { jobId:string; demo:boolean }) {
+export function PreviousRelease({ appId, appName, jobId, customerId, disabled, demo, stopped, request }: Props & { jobId:string; demo:boolean; stopped:boolean }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const running = useRef<AbortController | null>(null);
@@ -90,6 +90,7 @@ export function PreviousRelease({ appId, appName, jobId, customerId, disabled, d
           : !view ? <p role="status">Check again to see the latest published version.</p> : <>
             <p className={styles.notice} role="status"><Check size={16} aria-hidden="true" />{demo
               ? "Your previous demo is saved. Only you can open it in this workspace."
+              : stopped ? "Visitors see the previous release. The latest edit didn’t go live."
               : "Visitors see the previous release. Your latest edits are still in the draft."}</p>
             {!demo && <div className={styles.publicAddress}><p>Published link</p><strong>{view.url}</strong></div>}
             <section className={styles.releaseDomains} aria-label="Custom domains">

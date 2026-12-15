@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowDownToLine, ArrowLeft, ArrowRight, ChevronDown, Globe, Layers3, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { appointmentQuiz, downloadQuiz, downloadSampleQuiz, funnelQuiz, sampleChecklist, sampleTimes } from "@/lib/quiz-starters";
 import { QuizValidationError, validateQuizContent } from "@/lib/quiz-template";
-import { quizAdmin } from "@/lib/showcase";
+import { quizAdmin, sourceUrl } from "@/lib/showcase";
 import s from "./agency-example.module.css";
 
 // The sample routes are labels. Never open a CRM, contact a service or
@@ -14,6 +14,7 @@ export const sampleClients = [
   {name:"Cedar Fitness", fileLabel:"fitness", domain:"quiz.cedar.example", initial:"C", service:"ClickFunnels", destination:"Intro offer"},
 ] as const;
 const library = [appointmentQuiz, funnelQuiz];
+const setupGuide = sourceUrl + "/blob/main/EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client";
 export const initialBrand = "Forma Studio";
 
 export function AgencyExample({mode, brand, setBrand, client, setClient, onReset}: {
@@ -49,8 +50,9 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
       {label:"I’m already a client",result:"Book a check-in to review your progress and adjust your plan."},
     ],
   } : {}), ...copies[key]};
+  const audience = preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
   const example = preset === 1
-    ? "A visitor answers one question and gets a checklist for improving a sales funnel."
+    ? "Your agency gives the client’s marketing team a checklist to find where potential customers drop out."
     : client === 1
       ? "The gym uses your quiz template to help new members choose their first workout."
       : "The design studio adapts your quiz template to help visitors choose a consultation.";
@@ -117,11 +119,17 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
     editor.current.scrollIntoView({block:"start"});
   }
 
+  const clientSwitch = <div role="group" aria-label="Choose a client app" className={s.switch}>
+    {sampleClients.map(({name,service},i)=><button type="button" key={name} aria-pressed={client===i}
+      onClick={()=>setClient(i)}>{name}<small aria-hidden>{service}</small></button>)}
+  </div>;
+
   return <section id="agency" aria-labelledby="agency-title" className={s.agency}>
     <div className={s.grid}>
       <div className={s.controls} role="group" aria-label="Edit the agency demo">
         <p className={s.kicker}>For HighLevel &amp; ClickFunnels agencies</p>
         <h1 id="agency-title">Your agency’s own<br/><em>AI app builder.</em></h1>
+        {mode === "website" && <p className={s.availability}><strong>Working quiz demo · AI is off</strong> The paid pilot hasn’t opened.</p>}
         <p className={s.pitch}>You’d host the builder on your domain. Clients would turn your templates into apps for their customers. Your brand appears alongside “Powered by Overskill.”</p>
         {local ? <>
           <p className={s.scope}><strong>Local demo.</strong> Change the quiz and download it. Try it as a visitor, then import that same file in Admin to share it with a sample client.</p>
@@ -130,9 +138,9 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
           <p className={s.scope}><strong>Sample quiz.</strong> These clients are fictional. Editing here won’t change a client workspace, run AI or make a booking.</p>
           <p className={s.scope}><strong>This installation</strong> lets an administrator turn a downloaded quiz into a template. You choose which clients get it.</p>
         </> : <>
-          <p className={s.scope}><strong>Example client · {account.name}</strong><br/>{example}</p>
-          <p className={s.scope}><strong>Try it here.</strong> Edit the quiz and save a working copy offline. We wrote this example by hand. The clients are fictional. No AI runs, no bookings are made and nothing goes to a CRM.</p>
-          <p className={s.scope}><strong>Want to try the builder?</strong> The free starter lets you import this quiz and give it to a sample client on your computer. The paid pilot hasn’t opened.</p>
+          <p className={s.scope}><strong>Sample agency · <bdi>{display}</bdi></strong><br/><strong>Example client · {account.name}</strong><br/>{example}</p>
+          <p className={s.scope}><strong>Try it here.</strong> Edit the quiz and save a working copy offline. We wrote this example by hand. The clients are fictional. No bookings are made and nothing goes to a CRM.</p>
+          <p className={s.scope}><a className={s.guideLink} href={setupGuide} target="_blank" rel="noopener noreferrer">Get the free starter on GitHub<span aria-hidden> ↗</span></a> Import this quiz and give it to a sample client on your computer.</p>
         </>}
         {installed && <p className={s.scope}><strong>The paid pilot hasn’t opened.</strong> Approved agencies would pay for the builder and invite clients. Clients would buy their own AI credits.</p>}
         <div className={s.introActions}>
@@ -141,7 +149,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
         </div>
         <div className={s.try}>
           <h2>One template, two client quizzes</h2>
-          {mode === "website" ? <p><strong>As the agency,</strong> name the builder both clients use. <strong>As a client,</strong> edit just your quiz. <strong>As a visitor,</strong> try an answer.</p> : <p>We wrote this example by hand. Your builder name appears on both quizzes. Edits change only the selected client’s copy. AI and bookings are off.</p>}
+          {mode === "website" ? <p><strong>As the agency,</strong> name the builder both clients use. <strong>As a client,</strong> edit just your quiz. {preset === 1 ? <><strong>As the marketing team,</strong> check your sales funnel.</> : <><strong>As a visitor,</strong> try an answer.</>}</p> : <p>We wrote this example by hand. Your builder name appears on both quizzes. Edits change only the selected client’s copy. AI and bookings are off.</p>}
         </div>
         <label>Builder name<input maxLength={36} value={brand} autoComplete="off" spellCheck={false} placeholder={initialBrand}
           onChange={e=>{setBrand(e.target.value);setNotice(""); setDataNotice("");}}/></label>
@@ -187,18 +195,18 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
         {issue && <p role="alert" id="agency-error" className={s.error}>{issue}</p>}
 
       </div>
-      <div className={s.window} id="sample-quiz" tabIndex={-1}>
+      <div className={s.window} id="sample-quiz" tabIndex={-1} data-site={!installed || undefined}>
+        {!installed && clientSwitch}
         <div className={s.top}>
           <div><span className={s.mark} aria-hidden><Layers3 size={18}/></span><strong>{display}</strong></div>
-          <span className={s.tag}>Demo · No live AI</span>
+          {installed ? <span className={s.tag}>Demo · No live AI</span> :
+            <button type="button" className={s.editDemo} onClick={openEditor}><SlidersHorizontal size={15} aria-hidden/>Go to editor</button>}
         </div>
-          <div role="group" aria-label="Choose a client app" className={s.switch}>
-            {sampleClients.map(({name,service},i)=><button type="button" key={name} aria-pressed={client===i}
-              onClick={()=>setClient(i)}>{name}<small aria-hidden>{service}</small></button>)}
-          </div>
+        {installed && clientSwitch}
         <div className={s.stage} ref={visitor} tabIndex={-1} data-client={client} role="region" aria-label="Visitor preview">
-          <div className={s.topline}><span>Visitor view</span><span><Globe size={13} aria-hidden/> {account.domain}</span>
-            <button type="button" className={s.jump} onClick={openEditor}>Go to editor <ArrowUp size={14} aria-hidden/></button></div>
+          {installed ? <div className={s.topline}><span>Visitor view</span><span><Globe size={13} aria-hidden/> {account.domain}</span>
+            <button type="button" className={s.jump} onClick={openEditor}>Go to editor <ArrowUp size={14} aria-hidden/></button></div> :
+            <div className={s.topline}><span>{audience} view</span><small>Demo · No live AI</small></div>}
           <div className={s.preview} key={key}>
             <div className={s.logo}><span aria-hidden>{account.initial}</span>{account.name}</div>
             {choice === undefined ? <>
@@ -232,7 +240,9 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
             </div>}
             <div className={s.byline}>Built with {display} <span>·</span> Powered by Overskill</div>
           </div>
-          <p className={s.context}>A live quiz could link to {account.name}’s {account.service} {account.destination.toLowerCase()}. This demo sends no data.</p>
+          <p className={s.context}>{!installed && preset === 1
+            ? <>This checklist helps {account.name}’s team review its own funnel. It doesn’t read or change anything in {account.service}.</>
+            : <>A live quiz could link to {account.name}’s {account.service} {account.destination.toLowerCase()}. This demo sends no data.</>}</p>
         </div>
         <div ref={save} className={s.save}>
           <div><b>Keep this quiz</b><p id="quiz-download-scope">{installed
@@ -254,7 +264,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
       <a href={local ? quizAdmin : "/admin"} target="_blank" rel="noopener noreferrer" aria-describedby="quiz-transfer">Open agency admin <ArrowRight size={15} aria-hidden/></a>
     </div> : <details className={s.setup} id="agency-setup" aria-labelledby="agency-setup-title" tabIndex={-1}>
       <summary id="agency-setup-title">Use this quiz in the free starter</summary>
-      <p>Choose <b>Download offline quiz</b> to keep a playable file. On your computer, open the starter’s Admin and choose <b>Templates → Import quiz</b>. Select that same file to reuse its wording. Your brand and client accounts stay separate.</p>
+      <p>Choose <b>Download offline quiz</b> to keep a playable file. <a className={s.guideLink} href={setupGuide} target="_blank" rel="noopener noreferrer">Set up the free starter<span aria-hidden> ↗</span></a> on your computer. Open Admin and choose <b>Templates → Import quiz</b>. Select that same file to reuse its wording. Your brand and client accounts stay separate.</p>
       <p>Need just the wording? You can import this JSON file instead.</p>
       <p id="quiz-data-source"><strong>{account.name}</strong> · {template.headline}</p>
       <button type="button" className={s.exportData} aria-describedby="quiz-data-source" disabled={!!issue} onClick={download}>
