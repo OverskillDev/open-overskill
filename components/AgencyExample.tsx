@@ -52,10 +52,10 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
   } : {}), ...copies[key]};
   const audience = preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
   const example = preset === 1
-    ? "Your agency gives the client’s marketing team a checklist to find where potential customers drop out."
+    ? "The team could ask AI, “Build a quiz that gives us a checklist to fix our funnel.”"
     : client === 1
-      ? "The gym uses your quiz template to help new members choose their first workout."
-      : "The design studio adapts your quiz template to help visitors choose a consultation.";
+      ? "The gym could ask AI, “Make a quiz that helps new members pick their first workout.”"
+      : "The studio could ask AI, “Make a quiz that helps visitors choose a design consultation.”";
   const display = brand.trim() || initialBrand;
   let issue = "";
   try { validateQuizContent(template); }

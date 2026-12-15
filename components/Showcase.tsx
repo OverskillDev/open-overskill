@@ -9,6 +9,7 @@ import { BrandMark, BrandName } from "@/components/BrandMark";
 import { examples as allExamples, findExample, sourceUrl, quizAdmin, type Example } from "@/lib/showcase";
 import { exampleMark, examplePreview } from "@/lib/example-preview";
 import s from "./showcase.module.css";
+import { FirstInstallationDraft } from "./AgencyInquiry";
 import { AgencyExample, initialBrand } from "./AgencyExample";
 
 // Keep the quiz and the optional billing guide in the same fictional agency.
@@ -158,6 +159,19 @@ type ShowcaseProps = {
 export function Showcase({local, installed=local, initial, operatorLink, afterExamples, headerAction, footerAction}: ShowcaseProps){
   const agency = installed && !local;
   const mode = local ? "demo" : agency ? "agency" : "website";
+  const [help, setHelp] = useState<"plans" | "return" | null>(null);
+  const helpTitle = useRef<HTMLHeadingElement>(null);
+  const planButton = useRef<HTMLButtonElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!help) return;
+    helpTitle.current?.focus({preventScroll:true});
+    helpTitle.current?.scrollIntoView({block:"start"});
+  }, [help]);
+  function closeHelp() {
+    (help === "plans" ? planButton : returnButton).current?.focus();
+    setHelp(null);
+  }
   const gallery=useRef<HTMLDetailsElement>(null);
   const [brand,setBrand]=useState(initialBrand);
   // The website tells the gym story. Installed demos retain their original client.
@@ -231,9 +245,32 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
             <p>The hosted service hasn’t launched. After approval, your agency would pay for the builder on its own domain. Each client would buy their own AI credits. Buying a plan alone won’t turn on live AI.</p>
             {installed
               ? <a href="/white-label#eligibility">Ask about the pilot <ArrowRight size={15} aria-hidden/></a>
-              : <a href={`mailto:sales@overskill.com?subject=Open%20Overskill%20agency%20pilot&body=${encodeURIComponent("Can my agency join the branded builder pilot? Please confirm the exact agency workspace number, plan, price, renewal and cancellation terms, domain setup and activation steps before we buy.")}`}>Ask about the pilot by email <ArrowUpRight size={15} aria-hidden/></a>}
+              : <div className={s.helpButtons}>
+                <button ref={planButton} type="button" aria-expanded={help==="plans"} aria-controls="agency-help"
+                  onClick={()=>help==="plans" ? closeHelp() : setHelp("plans")}>Ask about the pilot <ChevronRight size={16} aria-hidden/></button>
+                <button ref={returnButton} type="button" aria-expanded={help==="return"} aria-controls="agency-help"
+                  onClick={()=>help==="return" ? closeHelp() : setHelp("return")}>Already paid or invited? <ChevronRight size={16} aria-hidden/></button>
+              </div>}
           </article>
         </div>
+        {!installed && <section id="agency-help" className={s.planHelp} hidden={!help} aria-labelledby="help-title">
+          <h3 ref={helpTitle} id="help-title" tabIndex={-1}>{help==="return" ? "Find your builder" : "Ask Sales before you buy"}</h3>
+          {help==="plans" && <>
+            <p>The paid pilot is closed. Choose your situation to prepare an email. Nothing is sent until you send it yourself.</p>
+            <FirstInstallationDraft/>
+            <p>After approval, confirm the workspace number with Sales. Wait for activation before your host sets up the builder on your domain.</p>
+          </>}
+          {help==="return" && <>
+            <p>This preview can’t check your account. The invitation code only opens the demo.</p>
+            <dl>
+              <div><dt>Invited by an agency?</dt><dd>Use the workspace link your agency sent and sign in with the invited account. Ask your agency for a missing link. You don’t need an agency subscription.</dd></div>
+              <div><dt>Paid or payment pending?</dt><dd>Check the original agency workspace in <a href="https://www.overskill.com/account/billing" target="_blank" rel="noopener noreferrer">Overskill Billing <ArrowUpRight size={14} aria-hidden/></a>. Don’t buy again. Ask Sales to confirm the workspace number and activation before installation.</dd></div>
+              <div><dt>Builder already installed?</dt><dd>Open your agency’s builder address as the owner. Choose <strong>Admin → Check activation</strong> before inviting clients.</dd></div>
+            </dl>
+            <p>For help with your plan, email <a href="mailto:sales@overskill.com">sales@overskill.com</a>. Keep payment details, passwords and API keys private.</p>
+          </>}
+          <button type="button" className={s.closeHelp} onClick={closeHelp}>Back to options</button>
+        </section>}
       </section>
       <details ref={gallery} className={s.more} id="examples">
         <summary><span>More examples</span><ChevronRight aria-hidden size={20}/></summary>

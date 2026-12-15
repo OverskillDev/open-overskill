@@ -1,0 +1,36 @@
+.card {
+  min-width:0;
+  padding:clamp(16px,3vw,28px);
+  border:1px solid var(--border);
+  border-radius:18px;
+  background:var(--card);
+  color:var(--foreground);
+}
+.grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.audience {min-width:0;margin:0;padding:0;border:none}
+.audience legend,.invitations h3 {font-size:16px;font-weight:600;letter-spacing:-.02em;line-height:1.4}
+.audience label {display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+.audience input[type=radio] {flex:none;width:17px;height:17px;accent-color:var(--accent-strong);cursor:pointer}
+.invitations {margin-top:18px;border-top:1px solid var(--border);padding-top:18px;overflow-wrap:anywhere}
+.invitations p {max-width:76ch;font-size:15px;line-height:1.55;margin:8px 0 10px}
+.invitations small {display:block;color:var(--muted-foreground);font-size:14px;line-height:1.5}
+.buttons {display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.buttons .cta,.buttons .secondary {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-height:44px;padding:9px 15px;border-radius:10px;font-weight:560;
+  font-size:15px;line-height:1.3;cursor:pointer;text-decoration:none;
+  transition:background-color var(--duration-quick),border-color var(--duration-quick);
+}
+.buttons .cta {background:var(--accent);color:var(--on-accent,#121e18)}
+.buttons .cta:hover {background:color-mix(in srgb,var(--accent) 90%,white)}
+.buttons .secondary {color:var(--foreground);border:1px solid var(--border)}
+.buttons .secondary:hover {background:var(--muted);border-color:var(--muted-foreground)}
+.invitations p[role=status] {min-height:1.5em;margin:6px 0 0;font-size:14px}
+.buttons :focus-visible,.audience input:focus-visible {outline:2px solid var(--accent-strong);outline-offset:4px}
+@media (max-width:700px) {
+  .grid {grid-template-columns:minmax(0,1fr)}
+  .buttons>* {width:100%}
+}
+@media (prefers-reduced-motion:reduce) {
+  .buttons .cta,.buttons .secondary {transition:none}
+}

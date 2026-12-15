@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ShieldCheck, ArrowLeft, PanelsTopLeft, RefreshCw, Copy, UserPlus } from "lucide-react";
+import { SalesDraft } from "@/components/AgencyInquiry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
 import { brandStyle, palettes, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
@@ -209,60 +210,6 @@ function ActivationDraft({teamId, pending}: {teamId: number; pending: boolean}) 
     ? `Please confirm activation and the approved number of creators for operator workspace ${teamId}. What steps remain before I invite clients?`
     : `Please confirm whether operator workspace ${teamId} qualifies for white label. Which plan and terms apply, and how many creators can I invite?`;
   return <SalesDraft subject={subject} message={message}/>;
-}
-
-// Before installation there is no verified workspace. Build a question from
-// fixed choices. Workspace-specific billing links stay in the signed-in console.
-export function FirstInstallationDraft() {
-  const [subscriber, setSubscriber] = useState(false);
-  const [clients, setClients] = useState("one client");
-  const opening = subscriber
-    ? "We already subscribe to Overskill. Does our current plan qualify for white label?"
-    : "Which plan would our agency need for white label?";
-  const message = `${opening} We’d like to try a branded builder with ${clients}. Please reply with the exact agency workspace number, price, renewal and cancellation terms, and how to get approval and activate it before installation.`;
-  return <div className={s.card}>
-    <div className={s.grid}>
-      <fieldset className={s.audience}>
-        <legend>Your agency</legend>
-        <label><input type="radio" name="subscription" checked={!subscriber} onChange={()=>setSubscriber(false)}/>I’m comparing plans</label>
-        <label><input type="radio" name="subscription" checked={subscriber} onChange={()=>setSubscriber(true)}/>I already subscribe to Overskill</label>
-      </fieldset>
-      <fieldset className={s.audience}>
-        <legend>Who would try the builder?</legend>
-        <label><input type="radio" name="clients" checked={clients==="one client"} onChange={()=>setClients("one client")}/>One client</label>
-        <label><input type="radio" name="clients" checked={clients==="two clients"} onChange={()=>setClients("two clients")}/>Two clients</label>
-      </fieldset>
-    </div>
-    <SalesDraft subject={subscriber ? "White label for an existing subscription" : "White label eligibility"} message={message}/>
-  </div>;
-}
-
-function SalesDraft({subject, message}: {subject:string; message:string}) {
-  return <section className={s.invitations} aria-labelledby="sales-draft">
-    <h3 id="sales-draft">Draft for sales@overskill.com</h3>
-    <p aria-live="polite" style={{userSelect:"all"}}>{message}</p>
-    <small>Review and send from your email app. Keep API keys and client details private.</small>
-    <DraftActions key={message} subject={subject} message={message}/>
-  </section>;
-}
-
-function DraftActions({subject, message}: {subject:string; message:string}) {
-  const [feedback, setFeedback] = useState("");
-  async function copyDraft() {
-    try {
-      await navigator.clipboard.writeText(message);
-      setFeedback("Message copied. Nothing was sent.");
-    } catch {
-      setFeedback("Select the message above and copy it manually.");
-    }
-  }
-  return <>
-    <div className={s.buttons}>
-      <a className={s.cta} href={`mailto:sales@overskill.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`}>Open email draft <ArrowUpRight size={15} aria-hidden="true"/></a>
-      <button type="button" className={s.secondary} onClick={copyDraft}><Copy size={15} aria-hidden="true"/>Copy message</button>
-    </div>
-    <p role="status">{feedback}</p>
-  </>;
 }
 
 export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId?: string; quizGuide?: boolean; hosted?: boolean}) {
