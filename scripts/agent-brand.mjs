@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+import { get } from "node:http";
+import { isDeepStrictEqual } from "node:util";
+import { pathToFileURL } from "node:url";
+import { planBrand } from "./agency-brand.mjs";
+
+const labels = {
+  name: "Builder name", mark: "Initials", assistant: "Assistant name",
+  welcome: "Sign-in headline", customColor: "Brand hex color",
+  support: "Support email", instructions: "Design instructions",
+  appLimit: "Saved apps", dailyLimit: "Builds per day",
+};
+
+function options(args) {
+  let apply = false, port;
+  for (let i = 0; i < args.length; i++) {
+    if (!apply && args[i] === "--apply") apply = true;
+    else if (!port && args[i] === "--port" && /^[1-9]\d{0,4}$/.test(args[i+1]) && Number(args[i+1]) <= 65535) port = args[++i];
+    else throw new Error();
+  }
+  return { apply, origin: new URL("http://127.0.0.1:" + (port || "3577")).origin };
+}
+
+async function readInput() {
+  if (process.stdin.isTTY) throw new Error();
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of process.stdin) {
+    length += chunk.length;
+    if (length > 12_000) throw new Error();
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+}
+
+// A direct, bounded loopback GET. No environment files, user-supplied URLs,
+// redirects, proxy settings, or browser session in the planning step.
+async function requireDemo(origin) {
+  const response = await new Promise((resolve, reject) => {
+    get(origin + "/api/agent/setup", { agent: false, signal: AbortSignal.timeout(30_000) }, resolve).on("error", reject);
+  });
+  let text = "";
+  for await (const chunk of response.setEncoding("utf8")) {
+    text += chunk;
+    if (text.length > 32_768) throw new Error();
+  }
+  const data = JSON.parse(text);
+  if (response.statusCode !== 200 || data?.mode !== "demo" || data.version !== 1 ||
+      data.liveActions !== false) throw new Error();
+}
+
+// Settings, templates and access share a revision. Conservatively preserve
+// the entire installation after ANY previous change, even if a logo is absent.
+export function brandAction(report, settings) {
+  if (report?.plan !== "demo" || report.status !== "active" || typeof report.settings?.name !== "string" ||
+      !Number.isSafeInteger(report.revision) || report.revision < 0) throw new Error();
+  if (Object.keys(labels).every(key => report.settings[key] === settings[key])) return "unchanged";
+  return report.revision || report.settings.logo ? "preserve" : "save";
+}
+
+async function applyBrand(origin, settings) {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ args: ["--no-proxy-server"] });
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+    let login = false, save = false;
+    await context.routeWebSocket("**/*", socket => socket.close());
+    await context.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin || url.username || url.password) return route.abort();
+      const path = url.pathname + url.search;
+      let body;
+      if (request.method() === "POST") {
+        try { body = request.postDataJSON(); } catch { return route.abort(); }
+      }
+      if (request.method() === "GET") {
+        if (!["/admin", "/api/customer/me", "/api/operator?page=0"].includes(path) &&
+            !url.pathname.startsWith("/_next/static/")) return route.abort();
+      } else if (request.method() === "POST" && login && path === "/api/customer/demo" &&
+          isDeepStrictEqual(body, { persona: "alice" })) {
+        login = false;
+      } else if (request.method() === "POST" && save && path === "/api/operator?page=0" &&
+          isDeepStrictEqual(body, { action: "settings", revision: 0, settings: { ...settings, color: "iris" } })) {
+        save = false;
+      } else return route.abort();
+      // Playwright does not route subsequent hops in a redirect chain.
+      const response = await route.fetch({ maxRedirects: 0 }).catch(() => null);
+      if (!response || (response.status() >= 300 && response.status() < 400)) return route.abort();
+      await route.fulfill({ response });
+    });
+    const page = await context.newPage();
+    const operator = method => page.waitForResponse(r =>
+      r.url() === origin + "/api/operator?page=0" && r.request().method() === method);
+    const button = name => page.getByRole("button", { name, exact: true });
+    const [identity] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + "/api/customer/me"), page.goto(origin + "/admin"),
+    ]);
+    const me = await identity.json();
+    if (!identity.ok() || me.mode !== "demo" || me.demoAvailable !== true || me.authenticated !== false) throw new Error();
+    login = true;
+    const [initial] = await Promise.all([operator("GET"), button("Explore as Alice").click()]);
+    if (!initial.ok()) throw new Error();
+    const action = brandAction(await initial.json(), settings);
+    if (action !== "save") return action;
+    await button("iris").click();
+    for (const [key, label] of Object.entries(labels)) {
+      await page.getByLabel(label, { exact: true }).fill(String(settings[key]));
+    }
+    await requireDemo(origin);
+    save = true;
+    const [saved] = await Promise.all([operator("POST"), button("Save changes").click()]);
+    if (!saved.ok()) throw new Error();
+    await page.getByText("Saved. Changes apply to new requests.", { exact: true }).waitFor();
+    const [reopened] = await Promise.all([operator("GET"), page.reload()]);
+    if (!reopened.ok() || brandAction(await reopened.json(), settings) !== "unchanged") throw new Error();
+    return "saved";
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  let error = "Pass JSON on stdin. The only options are --apply and --port followed by a port number.";
+  try {
+    const { apply, origin } = options(process.argv.slice(2));
+    error = "Supply a JSON object with public builder settings only. See SETUP_WITH_AN_AGENT.md.";
+    const input = await readInput();
+    const settings = planBrand(input);
+    error = "Cannot confirm the local demo. Check the port and run npm run doctor -- --customer.";
+    await requireDemo(origin);
+    const links = { admin: origin + "/admin", workspace: origin + "/workspace", help: origin + "/help" };
+    error = "Could not confirm the brand. Check Playwright Chromium and inspect Admin before retrying.";
+    const status = apply ? await applyBrand(origin, settings) : "planned";
+    const keys = Object.keys(labels);
+    console.log(JSON.stringify({
+      status, mode: "demo", links,
+      supplied: keys.filter(k => Object.hasOwn(input, k)),
+      defaults: keys.filter(k => !Object.hasOwn(input, k)),
+      ...(status === "preserve" && { error: "This installation has prior changes. Review the brand in Admin." }),
+    }));
+    if (status === "preserve") process.exitCode = 1;
+  } catch {
+    // Never print raw Playwright, schema or network errors. They may contain
+    // form values, response bodies, request headers or local file paths.
+    console.log(JSON.stringify({ status: "error", error }));
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

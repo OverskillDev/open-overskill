@@ -2,7 +2,7 @@
 
 The accompanying MIT license covers the original Open Overskill interface, server adapter, examples and documentation included in this source export. Third-party dependencies retain their own licenses. The export includes dependency manifests and a lockfile; it does not vendor `node_modules`, compiled dependency binaries, fonts, photos or other third-party media. This notice does not relicense upstream software or the managed Overskill service.
 
-The versions below were checked against the included lockfile and installed package license files on December 13, 2026. Retain the applicable upstream copyright, license and notice files when redistributing dependencies in browser bundles, containers, executables or other built artifacts. Recheck notices after dependency updates; this source-package summary is not a complete notice bundle for every platform-specific build.
+The versions below were checked against the included lockfile and installed package license files on December 15, 2026. Retain the applicable upstream copyright, license and notice files when redistributing dependencies in browser bundles, containers, executables or other built artifacts. Recheck notices after dependency updates; this source-package summary is not a complete notice bundle for every platform-specific build.
 
 ## Lucide icons and Feather attribution
 
@@ -64,6 +64,8 @@ Sources: installed `node_modules/lucide-react/LICENSE`, [Lucide license](https:/
 | `openid-client` 6.8.8 | MIT | `node_modules/openid-client/LICENSE.md`; [openid-client license](https://github.com/panva/openid-client/blob/main/LICENSE.md) |
 | `tailwindcss` and `@tailwindcss/postcss` 4.3.3 | MIT | Each package's `LICENSE`; [Tailwind CSS license](https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE) |
 | `@types/node` 22.20.1, `@types/react` 19.2.18 and `@types/react-dom` 19.2.4 | MIT | Each package's `LICENSE`; [DefinitelyTyped license](https://github.com/DefinitelyTyped/DefinitelyTyped/blob/master/LICENSE) |
+| `@modelcontextprotocol/client` and `@modelcontextprotocol/server` 2.5.0 | Apache-2.0 | See each installed package’s `LICENSE` under `node_modules/@modelcontextprotocol/`. |
+| `zod` 4.6.7 | MIT | See `node_modules/zod/LICENSE`. |
 | `typescript` 5.9.3 | Apache-2.0 | `node_modules/typescript/LICENSE.txt` and `ThirdPartyNoticeText.txt`; [TypeScript license](https://github.com/microsoft/TypeScript/blob/main/LICENSE.txt), [third-party notices](https://github.com/microsoft/TypeScript/blob/main/ThirdPartyNoticeText.txt) |
 
 The installed package's notice corresponds to its locked version; upstream branch links are provided for reference and may change. Retain notices for transitive and bundled dependencies as well as these direct packages.

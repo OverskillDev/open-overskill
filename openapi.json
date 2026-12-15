@@ -1,0 +1,70 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Open Overskill local agency demo",
+    "version": "1.0.0",
+    "description": "Local, read-only onboarding for the free starter. No network service on openoverskill.com. No sign-in, branding writes, CRM, generation, checkout or publication actions. Never include credentials or cookies."
+  },
+  "servers": [
+    { "url": "http://127.0.0.1:{port}", "variables": { "port": { "default": "3577" } } }
+  ],
+  "security": [],
+  "paths": {
+    "/api/agent/setup": {
+      "get": {
+        "operationId": "getAgencyDemoSetup",
+        "summary": "Check local demo mode before opening the setup wizard",
+        "description": "Require version 1, demo mode and disabled live actions. Verify the customer doctor result separately. A 404 or an unexpected response means stop.",
+        "responses": {
+          "200": {
+            "description": "The demo reports the local links and setup steps. This does not confirm a saved brand or client isolation.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } }
+          },
+          "404": { "description": "Unavailable. Check the local port, origin and demo settings. Do not switch to a hosted target." }
+        }
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "operationId": "getAgencyDocumentationIndex",
+        "summary": "Find setup guides and the skill",
+        "responses": { "200": { "description": "Markdown index", "content": { "text/plain": { "schema": { "type": "string" } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Setup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "mode", "liveActions", "pages", "docs", "steps"],
+        "properties": {
+          "version": { "type": "integer", "const": 1 },
+          "mode": { "type": "string", "const": "demo" },
+          "liveActions": { "type": "boolean", "const": false },
+          "pages": {
+            "type": "object",
+            "required": ["example", "admin", "workspace", "help"],
+            "additionalProperties": false,
+            "properties": {
+              "example": { "type": "string", "const": "/?example=agency#agency" },
+              "admin": { "type": "string", "const": "/admin?example=agency&walkthrough=quiz" },
+              "workspace": { "type": "string", "const": "/workspace" },
+              "help": { "type": "string", "const": "/help" }
+            }
+          },
+          "docs": {
+            "type": "object",
+            "required": ["index", "api"],
+            "additionalProperties": false,
+            "properties": {
+              "index": { "type": "string", "const": "/llms.txt" },
+              "api": { "type": "string", "const": "/openapi.json" }
+            }
+          },
+          "steps": { "type": "array", "items": { "type": "string" }, "const": ["preview_brand", "save_in_demo", "import_quiz", "verify_client_isolation"] }
+        }
+      }
+    }
+  }
+}

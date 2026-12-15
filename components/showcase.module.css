@@ -63,6 +63,24 @@
 .code>div { padding:10px 18px; border-bottom:1px solid var(--line); font-size:14px; }
 .code>div span {gap:9px}
 .code pre { font:13px/1.95 var(--mono); color:var(--green); padding:22px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.steps.agent {margin-top:0;row-gap:16px}
+.agent h2 {margin-top:0;text-wrap:balance}
+.agent code {display:inline-block;max-width:100%;font:14px var(--mono);color:var(--ink)}
+.agent blockquote {padding:clamp(16px,2vw,22px);line-height:1.6}
+.agent .copy button {min-height:44px;justify-content:center;min-width:114px}
+.agentLinks {display:flex;flex-wrap:wrap;gap:0 18px;margin-bottom:12px}
+.agentLinks a {display:flex;align-items:center;gap:4px;min-height:44px;font-size:14px;font-weight:600}
+@media(max-width:460px),(min-width:741px) and (max-width:980px){
+  .agentLinks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:741px){
+  .agent .code {grid-area:1 / 2 / 3 / 3}
+  .agent>div:first-child {align-self:end}
+  .agent>div:last-child {align-self:start}
+}
+@media(prefers-reduced-motion:no-preference){
+  .agentLinks a,.agent .copy button {transition:color var(--duration-quick) var(--ease-smooth-out)}
+}
 .details details { border-top:1px solid var(--line); padding:19px 0; }
 .details summary { font-size:18px; font-weight:550; letter-spacing:-.015em; cursor:pointer; }
 .details details p { margin-top:10px;max-width:75ch; }

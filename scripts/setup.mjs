@@ -31,7 +31,7 @@ try {
       console.log("Existing .env.local preserved. No values were changed.");
     }
   }
-  console.log("Next: npm run doctor. Shell variables and more-specific Next environment files can override .env.local.");
+  console.log("Next: npm run doctor -- --customer. Shell variables and more-specific Next environment files can override .env.local.");
 } catch {
   console.error("Setup could not create .env.local. Run from the project directory, check .env.example and file permissions, and pass no arguments. No existing file was overwritten.");
   process.exitCode = 1;
