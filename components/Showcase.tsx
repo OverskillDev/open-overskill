@@ -242,7 +242,7 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
           <article>
             <span>Paid pilot · Not open yet</span>
             <h3>Give clients your own AI builder</h3>
-            <p>The hosted service hasn’t launched. After approval, your agency would pay for the builder on its own domain. Each client would buy their own AI credits. Buying a plan alone won’t turn on live AI.</p>
+            <p>After approval, your agency would pay for the builder and host it on your domain. Overskill would run the AI and host published apps. Each client would buy their own AI credits. Buying a plan alone won’t turn on live AI.</p>
             {installed
               ? <a href="/white-label#eligibility">Ask about the pilot <ArrowRight size={15} aria-hidden/></a>
               : <div className={s.helpButtons}>
