@@ -98,6 +98,10 @@ npm run hosted:check && npm run start:hosted
 
 The check opens the original volume, checks the binding, required tables, foreign keys and database consistency, then exits. It can open SQLite journal files. Use the separate restore checker for an offline snapshot. The hosted launcher repeats the checks before listening. `GET /healthz` returns an empty 200 on a recognized volume and 503 if the file disappears or is replaced. It does not test writes, free space, plan activation, identity or providers. The builder root redirects to `/workspace`. Use `/admin` to set the brand and `/help` to check the public contact before inviting creators.
 
+**If the host has already set up a supervised step**, keep the server stopped after the regular check and run `npm run hosted:check -- --offer`. This optional check reads the original client volume. Verify that `stage` is the expected step. A result of `localMatch: true` with `remoteChecked: false` means the stored records match locally. It cannot confirm current prices, payment, available credits or live access. It sends no order or build request.
+
+If it fails or names another step, keep new work closed. Give the reason code privately to the host for review. Don’t retry a payment, delete database files or replace a workspace. The ordinary check remains available without a proposed step.
+
 ### Recover interrupted setup
 
 Use one service process on a private local volume that supports SQLite locking. On start the launcher holds a writer lock on a separate empty file, `hosted-run.sqlite`. The operating system releases the lock when the process exits. A second launcher on the same disk stops with `hosted_session_unavailable`. Verify that the old process stopped and that the service owns the volume and files. Never delete the lock file to force a start. The customer database is the source of saved state. The empty lock file is unnecessary for restoring a backup.
