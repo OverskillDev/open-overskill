@@ -2594,6 +2594,40 @@ async function verifyPendingReceipt(page,state) {
   await page.setViewportSize({width:1360,height:920});
 }
 
+// A provider return can arrive during an outage. Recheck this buyer's latest
+// order without exposing a payment link or starting another checkout.
+async function retryFirstReturn(page,state,shot) {
+  const retry=button(page,"Check original order");
+  await retry.waitFor({timeout:5000});
+  assert.ok(await retry.isEnabled());
+  assert.match(await page.locator("body").innerText(),/Don’t pay again/i);
+  assert.equal(await whopLinks(page).count(),0);
+  assert.equal(await button(page,"Continue on Whop").count(),0);
+  assert.equal(await button(page,"Buy existing pack").count(),0);
+  assert.equal(await button(page,"Build your first app").count(),0);
+  assert.equal(await page.locator("#credit-packs").count(),0);
+  await retry.scrollIntoViewIfNeeded();
+  const hold=page.locator("#purchase-return-retry");
+  assert.equal(await hold.getByRole("link",{name:"Get billing help"}).getAttribute("href"),"/help#payment-pending");
+  assert.ok(await hold.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(!(await hold.innerText()).includes(state.purchaseId));
+  await snapshot(page,shot);
+  const requests=[];
+  const record=req=>{
+    const url=new URL(req.url());
+    if(url.pathname.startsWith("/api/workspace/purchases")) requests.push([req.method(),url.pathname+url.search]);
+  };
+  page.on("request",record);
+  try {
+    await retry.click();
+    await verifyWaitingForPayment(page,state);
+    assert.equal(await retry.count(),0);
+    assert.deepEqual(requests,[["GET","/api/workspace/purchases"]]);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+    assert.equal(state.builds,0);
+  } finally { page.off("request",record); }
+}
+
 async function verifyCheckoutReturn(page,state,origin,open) {
   // A return query is only a hint. Never substitute another customer's
   // reference or expose a checkout from this account when IDs don't match.
@@ -2602,6 +2636,7 @@ async function verifyCheckoutReturn(page,state,origin,open) {
   for(const query of [randomUUID(),"",order+"&purchase_id="+order]) {
     await page.goto(origin+"/workspace?purchase_id="+query);
     await warning.getByText("Check your payment reference",{exact:true}).waitFor();
+    assert.equal(await button(page,"Check original order").count(),0);
     assert.equal(await page.getByText("Billing support details",{exact:true}).count(),0);
     assert.equal(await button(page,"Previous purchases").count(),0);
     assert.equal(await warning.getByRole("link",{name:"Return to workspace"}).getAttribute("href"),"/workspace");
@@ -2628,6 +2663,11 @@ async function verifyCheckoutReturn(page,state,origin,open) {
     state.subject=subject;
     const fresh=await open(375);
     await fresh.goto(origin+"/workspace?purchase_id="+order);
+    // Fail the very first read after sign-in, before the tab has ever
+    // matched or remembered an order.
+    if(subject==="creator") await fresh.route("**/api/workspace/purchases",route=>route.fulfill({
+      status:503,json:{code:"purchase_unavailable"},
+    }),{times:1});
     await fresh.getByRole("link",{name:"Continue securely"}).click();
     if (subject==="owner") {
       await fresh.locator("#purchase-return-warning").waitFor();
@@ -2636,7 +2676,7 @@ async function verifyCheckoutReturn(page,state,origin,open) {
       assert.equal(await whopLinks(fresh).count(),0);
       assert.ok(!(await fresh.locator("body").innerText()).includes(order));
     } else {
-      await verifyWaitingForPayment(fresh,state);
+      await retryFirstReturn(fresh,state,"receipt-first-return-offline");
       await fresh.waitForURL(origin+"/workspace");
       await fresh.waitForFunction(id=>!JSON.stringify([sessionStorage,history.state]).includes(id),order,{timeout:3000});
       await snapshot(fresh,"pending-return-signin");
@@ -2658,8 +2698,22 @@ async function verifyCheckoutReturn(page,state,origin,open) {
   try {
     await original.goto(origin+"/workspace");
     await original.getByRole("link",{name:"Continue on Whop"}).waitFor();
-    await page.goto(origin+"/workspace?purchase_id="+order+"&source=fixture#account");
-    await verifyWaitingForPayment(page,state);
+    // The builder has the right saved receipt, but Core cannot confirm it
+    // on this return. The next read must check that same order.
+    state.unavailable=true;
+    try {
+      const read=page.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases");
+      await page.goto(origin+"/workspace?purchase_id="+order+"&source=fixture#account");
+      const reply=await read;
+      assert.equal(reply.status(),200);
+      const {purchase}=await reply.json();
+      assert.equal(purchase.receiptId,order);
+      assert.equal(purchase.readAvailable,false);
+    } finally { state.unavailable=false; }
+    // The old tab should retire its payment link as soon as the workspace
+    // recognizes the order, even before a fresh status check is possible.
+    await original.getByRole("link",{name:"Continue on Whop"}).waitFor({state:"detached"});
+    await retryFirstReturn(page,state,"receipt-first-return-unavailable");
     await page.waitForURL(origin+"/workspace?source=fixture#account");
     assert.equal(await warning.count(),0);
     await verifyWaitingForPayment(original,state);

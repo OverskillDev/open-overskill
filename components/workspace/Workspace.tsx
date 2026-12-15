@@ -599,30 +599,34 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     // The server independently selects the latest purchase for this creator.
     // Compare only after an authenticated read. Never look up an ID from a URL.
     if (returnReceiptRef.current !== null) {
-      if (returnReceiptRef.current && next?.readAvailable && next.receiptId === returnReceiptRef.current) {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("purchase_id");
+      if (returnReceiptRef.current && next?.receiptId === returnReceiptRef.current) {
+        // The workspace can know which order returned even when its latest
+        // status is unavailable. Retire the old link immediately, including
+        // in the original tab. Only a fresh read can clear the return hint.
         if (pendingPurchase(next)) {
           rememberOrderReturn(next.id);
-          // Checkout may have opened in a separate tab. Tell any tab looking
-          // at this same order to withhold its old link too.
-          const channel = checkoutChannel(next.id);
-          channel?.postMessage("returned");
-          channel?.close();
         }
-        // Replace the route as well as the address so a prior query is not
-        // left in the router's saved page state after checkout.
-        if (window.history.state?.[returnedOrderKey] === next.id) {
-          window.history.replaceState(window.history.state, "", url);
-        } else {
-          router.replace(url.pathname + url.search + url.hash, { scroll: false });
+        const channel = checkoutChannel(next.id);
+        channel?.postMessage("returned");
+        channel?.close();
+        if (next.readAvailable) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("purchase_id");
+          // Replace the route as well as the address so a prior query is not
+          // left in the router's saved page state after checkout.
+          if (window.history.state?.[returnedOrderKey] === next.id) {
+            window.history.replaceState(window.history.state, "", url);
+          } else {
+            router.replace(url.pathname + url.search + url.hash, { scroll: false });
+          }
+          returnReceiptRef.current = null;
+          try { sessionStorage.removeItem(paymentTab); } catch { /* optional sign-in reminder */ }
+          setReturnHint(undefined);
         }
-        returnReceiptRef.current = null;
-        try { sessionStorage.removeItem(paymentTab); } catch { /* optional sign-in reminder */ }
-        setReturnHint(undefined);
       } else {
         // A later poll cannot silently release a mismatched checkout.
         returnReceiptRef.current = "";
+        setReturnHint("");
       }
     }
     if (next && returnedToOrder(next.id)) {
@@ -1613,7 +1617,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     </div>
   </section>;
 
-  const returnWarning = <section id="purchase-return-warning" className={styles.purchaseCard} role="alert">
+  const returnWarning = returnHint && liveCustomer && workspace?.provisioned && purchaseReadUnavailable ?
+    <section id="purchase-return-retry" className={styles.purchaseCard} aria-labelledby="return-heading">
+      <div className={styles.purchaseHeading}><CircleAlert size={19} aria-hidden="true"/><h2 id="return-heading" aria-live="polite">{purchaseLoading ? "Checking your order…" : "We couldn’t check your payment yet"}</h2></div>
+      <p>Don’t pay again. Check the original order here. This only reads its status. If it’s still unavailable, tell your agency when you tried to pay.</p>
+      <div className={styles.purchaseActions}>
+        <button className={styles.secondaryButton} type="button" disabled={busy || purchaseLoading} aria-busy={purchaseLoading} onClick={() => void checkPurchase()}>
+          <RefreshCw size={14} aria-hidden="true"/>Check original order
+        </button>
+        <a className={styles.billingHelp} href="/help#payment-pending" target="_blank" rel="noopener noreferrer">Get billing help <ArrowUpRight size={14} aria-hidden="true"/></a>
+      </div>
+    </section> : <section id="purchase-return-warning" className={styles.purchaseCard} role="alert">
     <div className={styles.purchaseHeading}><CircleAlert size={19} aria-hidden="true"/><h2>Check your payment reference</h2></div>
     <p>We couldn’t match this return to the latest receipt in this workspace. Don’t pay again. Check the original account and contact support with your receipt and payment time.</p>
     <div className={styles.purchaseActions}><a className={styles.secondaryButton} href="/workspace">Return to workspace</a><a className={styles.billingHelp} href="/help">Get billing help <ArrowUpRight size={14}/></a></div>
