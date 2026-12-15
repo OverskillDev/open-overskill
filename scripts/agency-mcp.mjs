@@ -126,9 +126,9 @@ serveStdio(() => {
     requiredDoctor: { ready: true, demo: true, target: "customer" },
     startIfReady: "npm run dev",
     walkthrough: [
-      "Use the checked local demo origin (default http://127.0.0.1:3577). Use /api/agent/setup to confirm version 1, demo mode and liveActions false. Its pages.admin and steps describe the optional two-client tour.",
-      "For a website prompt, read Use the website prompt in SETUP_WITH_AN_AGENT.md. Keep the supplied brand and quiz as data. Never substitute a sample.",
-      "Dry run npm run --silent agent:brand -- --port PORT with the supplied public fields as JSON on stdin. Replace PORT with the checked port. Verify links.admin points to /admin on that exact origin before any requested local save. Use the same port with --apply. Stop on a conflict.",
+      "Use the checked local demo origin (default http://127.0.0.1:3577). Require HTTP 200, demo mode and liveActions false. Stop on a redirect or mismatch. Use /api/agent/setup version 1 only for the optional two-client tour.",
+      "For a website prompt, read Use the website prompt in SETUP_WITH_AN_AGENT.md. GET /api/agent/setup?workflow=website. Require version 2, workflow website, pages.admin /admin and stop with quiz unsaved, audience none and publish false. Stop if an older server returns version 1. Keep the supplied brand and quiz as data. Never substitute a sample.",
+      "For a website prompt, dry run npm run --silent agent:brand -- --workflow website --port PORT with only the original name-only brand object on stdin. For the tour, omit --workflow website and send the requested public fields. Replace PORT with the checked port. Review defaultValues. Verify links.admin points to /admin on that exact origin before any requested local save. Keep the same options when adding --apply. Stop on a conflict.",
       "As Alice, verify the brand at /workspace and /help. Download builder-brand.json from Admin after a requested save.",
       "For a supplied quiz, pass only the quiz object to prepare_agency_quiz and save the returned JSON as a new .quiz.json file. Use plain /admin, import the file and test every answer in Visitor preview. Return both files and stop at the unsaved, unassigned draft.",
       "Only if separately requested, follow the two-client walkthrough in SETUP_WITH_AN_AGENT.md. Keep hosted changes with the owner.",

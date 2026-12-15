@@ -11,6 +11,7 @@ type Review = "needed" | "ready" | "changed" | "withdrawn" | "full";
 type Props = {
   report: Dashboard;
   quizGuide?: boolean;
+  initialQuiz?: CampaignContent;
   busy: boolean;
   onDirty: (dirty: boolean) => void;
   onOpen: () => void;
@@ -78,8 +79,24 @@ function QuizPreview({ content }: { content: CampaignContent }) {
   </aside>;
 }
 
-export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
-  const [draft, setDraft] = useState<Draft>();
+function editorContent(report: Dashboard, initial: CampaignContent, source?: ManagedCampaign) {
+  const { title:original, headline, choices, question, cta } = source || initial;
+  let title = original;
+  if (!source) {
+    const key = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
+    const names = new Set(report.templates.map(t => key(t.title)));
+    for (let n = 1; names.has(key(title)); n++) {
+      const label = n === 1 ? "Copy of " : "Copy " + n + " of ";
+      title = label + original.slice(0,56-label.length).replace(/[\uD800-\uDBFF]$/u,"").trimEnd();
+    }
+  }
+  return {title, headline, choices, question, cta};
+}
+
+export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
+  const [draft, setDraft] = useState<Draft | undefined>(()=>initialQuiz
+    ? {content:editorContent(report,initialQuiz), imported:true, recipients:undefined}
+    : undefined);
   const [preview, showPreview] = useState(report.templates[0]);
   const [error, setError] = useState("");
   const [accounts, setAccounts] = useState<Accounts & {page:number}>({
@@ -119,21 +136,11 @@ export function TemplateEditor({ report, quizGuide, busy, onChange, onDirty, onO
   }, [editing]);
 
   function open(source?: ManagedCampaign, initial = example, imported = false) {
-    const { title:original, headline, choices, question, cta } = source || initial;
-    let title = original;
-    if (!source) {
-      const key = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
-      const names = new Set(report.templates.map(t => key(t.title)));
-      for (let n = 1; names.has(key(title)); n++) {
-        const label = n === 1 ? "Copy of " : "Copy " + n + " of ";
-        title = label + original.slice(0,56-label.length).replace(/[\uD800-\uDBFF]$/u,"").trimEnd();
-      }
-    }
     setError("");
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
     const needsAudience = imported || (!source && !!report.invitations);
-    setDraft({ source, content:{ title, headline, choices, question, cta }, recipients:needsAudience ? undefined : source?.recipients ?? null, imported });
+    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null, imported });
     if (source?.recipients) void browse(0);
     if (imported) onDirty(true);
     onOpen();

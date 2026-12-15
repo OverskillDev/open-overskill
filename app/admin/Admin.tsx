@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles,
 import { SalesDraft } from "@/components/AgencyInquiry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
-import { brandStyle, palettes, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
+import { brandStyle, palettes, type CampaignContent, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
 import { TemplateEditor } from "./TemplateEditor";
 import { BrandTransfer } from "./BrandTransfer";
 import { LogoEditor, LogoPreview, type LogoDraft } from "./LogoEditor";
@@ -238,6 +238,8 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const logo = logoChange === undefined ? draft?.logo : logoChange?.preview;
   const [tab, setTab] = useState("Builder");
   const [templateDirty, setTemplateDirty] = useState(false);
+  // Kept only in this tab. The settings request must never contain quiz data.
+  const [importedQuiz, setImportedQuiz] = useState<CampaignContent>();
   // A successful write resets the editor. Reviewing a newer revision must
   // keep it mounted so the agency can finish editing this exact template.
   const [templateReset, setTemplateReset] = useState(0);
@@ -262,6 +264,13 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   }, [focusNextStep]);
   const dirty = logoChange !== undefined || !!(draft && report?.settings && fields.some(key=>settingValue(draft,key)!==settingValue(report.settings,key)));
   const invalidColor = !!draft?.customColor && !/^#[0-9a-f]{6}$/i.test(draft.customColor);
+  function reviewQuiz(quiz: CampaignContent) {
+    if (dirty || busy || decoding || !report || report.templates.length >= 25) return;
+    setImportedQuiz(quiz);
+    setTemplateDirty(true);
+    setNotice("");
+    setTab("Templates");
+  }
 
   async function refresh(action?: object, targetPage = 0, message = "Saved. Changes apply to new requests.") {
     setBusy(true); setNotice(""); setError(""); setReview(undefined);
@@ -270,6 +279,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       const me: Identity = await request("/api/customer/me");
       setIdentity(me);
       if (!me.user || (identity?.user && me.user.id !== identity.user.id)) {
+        setImportedQuiz(undefined);
         setReport(undefined); setDraft(undefined); setLogoChange(undefined);
         if (identity?.user) throw new Error("Account changed. Reload to continue.");
         return;
@@ -310,11 +320,14 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       setLogoChange(undefined);
       setTemplateDirty(false);
       setTemplateReset(value => value + 1);
-      if ((hosted || (quizGuide && data.plan === "demo")) && action && "action" in action && action.action === "settings") setFocusNextStep(true);
+      const savedBrand = action && "action" in action && action.action === "settings";
+      if (!savedBrand || data.status !== "active" || data.teamId !== report?.teamId) setImportedQuiz(undefined);
+      if (savedBrand && (importedQuiz || hosted || (quizGuide && data.plan === "demo"))) setFocusNextStep(true);
       if (change || tab === "Creators") setNotice(message);
     } catch (e) {
       if (e instanceof StaleTemplate) return {stale:true} as const;
       if (e instanceof InvalidTemplate) return e.message;
+      setImportedQuiz(undefined);
       setReport(undefined); setDraft(undefined); setLogoChange(undefined);
       setError(e instanceof Error ? e.message : "Could not load the dashboard.");
     } finally { setBusy(false); }
@@ -413,7 +426,10 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       {active && draft && report && <>
         <nav className={s.tabs} aria-label="Administration">{[["Builder",Settings2],["Templates",PanelsTopLeft],["Creators",Users],["Activity",History]].map(([label,Icon]) =>
           <button key={String(label)} disabled={busy || decoding || (label==="Templates" && dirty)} aria-pressed={tab===label} onClick={()=>{
-            if (tab === label || (templateDirty && !window.confirm("Discard your unsaved template changes?"))) return;
+            if (tab === label) return;
+            if (importedQuiz && label === "Templates" && report.templates.length < 25) return reviewQuiz(importedQuiz);
+            if ((templateDirty || importedQuiz) && !window.confirm("Discard your unsaved template changes?")) return;
+            setImportedQuiz(undefined);
             setTemplateDirty(false); setTab(String(label)); setNotice("");
           }}><Icon size={16}/>{String(label)}</button>)}</nav>
         <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
@@ -450,13 +466,30 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </div> : report.settings.name === example.name && !dirty && <p>Open <a className={s.inline} href="/workspace">/workspace</a> in a private window. Continue as Bob and choose <strong>{example.title}</strong>. Try the edit, publish the demo and sign back in.</p>}
             </section>}
             <h2>Brand & experience</h2>
-            <BrandTransfer key={report.revision + "-" + dirty} saved={report.settings} onOpen={()=>setNotice("")}
-              disabled={dirty || !!conflicts.length} onPreview={profile=>{
+            {!importedQuiz && <BrandTransfer key={report.revision + "-" + dirty} saved={report.settings} onOpen={()=>setNotice("")}
+              allowPair={!quizGuide && report.templates.length < 25} onQuiz={reviewQuiz}
+              disabled={dirty || !!conflicts.length} onPreview={(profile,quiz)=>{
                 if (busy || decoding || dirty || conflicts.length) return;
+                setImportedQuiz(quiz);
                 edit({...profile, customColor:profile.customColor});
                 setNotice("Brand loaded in preview. Review the form, then save or discard your changes.");
                 requestAnimationFrame(()=>builderName.current?.focus());
-              }}/>
+              }}/>}
+            {importedQuiz && <section className={s.quizNext} aria-labelledby="quiz-handoff">
+              <h3 id="quiz-handoff" tabIndex={-1} ref={nextStep}>Private quiz · <bdi>{importedQuiz.title}</bdi></h3>
+              {report.templates.length >= 25 ? <p>Your library is full. Make room in Templates and import the quiz again.</p>
+                : dirty || busy || decoding ? <p>Save your brand to continue. The quiz stays in this tab with no clients selected. Discard removes both previews.</p>
+                : <>
+                  <p>Review all {importedQuiz.choices.length} answers next. The quiz has no audience and hasn’t been shared.</p>
+                  <button type="button" className={s.cta} onClick={()=>reviewQuiz(importedQuiz)}>
+                    Review quiz <ChevronRight size={16} aria-hidden/>
+                  </button>
+                </>}
+              {!dirty && <button type="button" className={s.inline} onClick={()=>{
+                setImportedQuiz(undefined); setNotice("Quiz removed from this tab. Your saved settings are unchanged.");
+                builderName.current?.focus();
+              }}>Dismiss quiz</button>}
+            </section>}
             <details className={s.presets}><summary>Start with a template</summary>
               <small>Choose a starting point for the headline, assistant, color and design instructions. Review the preview before saving.</small>
               <div className={s.buttons}>{Object.entries(presets).map(([label,values])=>
@@ -525,7 +558,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </div>}
             </div>}
             <div className={s.buttons}><button className={s.cta} disabled={!dirty || invalidColor || !!conflicts.length}>Save changes</button><button type="button" disabled={!dirty && !review} onClick={()=>{
-              setDraft(report.settings); setLogoChange(undefined); setLogoReset(value => value + 1); setNotice(""); setReview(undefined);
+              setDraft(report.settings); setLogoChange(undefined); setLogoReset(value => value + 1); setNotice(""); setReview(undefined); setImportedQuiz(undefined);
             }}>Discard</button></div>
           </fieldset>
           <aside className={s.side} data-brand={draft.color} style={brandStyle(draft)}>
@@ -537,7 +570,8 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
                 <div className={s.assistant}><Sparkles size={16} aria-hidden="true"/>Assistant · {draft.assistant || "Choose a name"}</div>
                 <small>Powered by Overskill</small>
               </div>
-              {!hosted ? <small>Save your changes, then choose Open builder to see your brand in the workspace.</small>
+              {importedQuiz ? <small>Saving the builder brand keeps the quiz private.</small>
+                : !hosted ? <small>Save your changes, then choose Open builder to see your brand in the workspace.</small>
                 : busy || decoding || dirty ? <small>Only you can see these edits until you save.</small>
                 : <section className={s.quizNext} aria-labelledby="client-sign-in">
                   <h3 id="client-sign-in" tabIndex={-1} ref={nextStep}>Check client sign-in</h3>
@@ -573,7 +607,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </>}</div>
           </aside>
         </form> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
-          busy={busy} onDirty={setTemplateDirty} onOpen={()=>setNotice("")} onReview={reviewTemplate}
+          initialQuiz={importedQuiz} busy={busy} onDirty={dirty=>{setTemplateDirty(dirty); if (!dirty) setImportedQuiz(undefined);}} onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onBrowse={async index=>{
             const latest = await templatePage(index);
             return { members:latest.members, total:latest.total, invitations:latest.invitations, revision:latest.revision };

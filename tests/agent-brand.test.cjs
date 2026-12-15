@@ -7,6 +7,16 @@ const { join } = require("node:path");
 
 const script = join(__dirname, "../scripts/agent-brand.mjs");
 const canary = "do-not-print-this-value";
+const setup = "/api/agent/setup";
+const website = setup + "?workflow=website";
+const websiteBody = {
+  mode: "demo", version: 2, workflow: "website", liveActions: false,
+  pages: { admin: "/admin", workspace: "/workspace", help: "/help" },
+  docs: { index: "/llms.txt", api: "/openapi.json" },
+  steps: ["preview_brand", "save_in_demo_if_requested", "download_brand",
+    "import_quiz", "verify_every_answer", "stop_at_unassigned_draft"],
+  stop: { quiz: "unsaved", audience: "none", publish: false },
+};
 
 async function run(args, input, code) {
   const { error, stdout, stderr } = await new Promise(resolve => {
@@ -24,7 +34,7 @@ async function localProbe(t) {
   const probe = { calls: [], status: 200, body: { mode: "demo", version: 1, liveActions: false } };
   const server = createServer((req, res) => {
     probe.calls.push([req.method, req.url]);
-    if (req.url !== "/api/agent/setup") return res.writeHead(404).end();
+    if (![setup, website].includes(req.url)) return res.writeHead(404).end();
     res.writeHead(probe.status, {
       "Content-Type": "application/json",
       ...(probe.status === 302 && { location: "/redirect" }),
@@ -38,14 +48,62 @@ async function localProbe(t) {
   return probe;
 }
 
-test("brand plan only checks the local demo and reports field names without values", async t => {
+test("brand plan displays only the values of omitted demo fields", async t => {
   const probe = await localProbe(t);
-  const report = await run(["--port", probe.port], JSON.stringify({ name: canary, appLimit: 7 }), 0);
+  const { planBrand } = await import("../scripts/agency-brand.mjs");
+  const args = ["--port", probe.port];
+  const input = { name: canary, appLimit: 7, support: canary+"@example.invalid" };
+  const report = await run(args, JSON.stringify(input), 0);
   assert.equal(report.status, "planned");
-  assert.deepEqual(report.supplied, ["name", "appLimit"]);
-  assert.ok(report.defaults.includes("assistant"));
+  assert.deepEqual(report.supplied, ["name", "support", "appLimit"]);
+  assert.deepEqual(Object.keys(report.defaultValues), report.defaults);
+  const expected = planBrand(input);
+  for (const key of Object.keys(input)) delete expected[key];
+  assert.deepEqual(report.defaultValues, expected);
   assert.equal(report.links.admin, "http://127.0.0.1:" + probe.port + "/admin");
-  assert.deepEqual(probe.calls, [["GET", "/api/agent/setup"]]);
+  assert.deepEqual((await run(args, "{}", 0)).defaultValues, planBrand({}));
+  assert.deepEqual((await run(args, JSON.stringify(planBrand(input)), 0)).defaultValues, {});
+  assert.deepEqual(probe.calls, Array(3).fill(["GET", setup]));
+});
+
+test("website plan requests only its own workflow, confirms plain Admin and shows the proposed defaults", async t => {
+  const probe = await localProbe(t);
+  probe.body = websiteBody;
+  const args = ["--workflow", "website", "--port", probe.port];
+  const report = await run(args, JSON.stringify({ name: canary }), 0);
+  assert.equal(report.status, "planned");
+  assert.equal(report.links.admin, "http://127.0.0.1:" + probe.port + "/admin");
+  assert.deepEqual(report.supplied, ["name"]);
+  assert.equal(report.defaultValues.assistant, "Fern");
+  assert.equal(report.defaultValues.mark, "");
+  assert.equal(report.defaultValues.customColor, "#341c72");
+  assert.equal(report.defaultValues.support, "team@example.invalid");
+  assert.deepEqual(probe.calls, [["GET", website]]);
+});
+
+test("website requests reject old servers and unsafe plans before any browser action", async t => {
+  const probe = await localProbe(t);
+  const args = ["--workflow", "website", "--port", probe.port];
+  const input = JSON.stringify({ name: canary });
+  const legacy = { version: 1, mode: "demo", liveActions: false, pages: { admin: "/admin?example=agency&walkthrough=quiz" } };
+  for (const [status, body] of [
+    [200, legacy], [200, { ...websiteBody, version: 1 }], [200, { ...websiteBody, workflow: "tour" }],
+    [200, { ...websiteBody, workflow: undefined }], [200, { ...websiteBody, pages: legacy.pages }],
+    [200, { ...websiteBody, liveActions: true }], [200, { ...websiteBody, mode: "live" }],
+    [200, { ...websiteBody, stop: { ...websiteBody.stop, publish: true } }],
+    [200, { ...websiteBody, steps: ["verify_client_isolation"] }], [302, websiteBody], [404, websiteBody],
+  ]) {
+    probe.status = status;
+    probe.body = body;
+    const report = await run([...args, "--apply"], input, 1);
+    assert.equal(report.status, "error");
+    assert.equal(report.defaultValues, undefined);
+    assert.deepEqual(probe.calls.splice(0), [["GET", website]]);
+  }
+  probe.status = 200;
+  probe.body = websiteBody;
+  assert.equal((await run(["--port", probe.port], input, 1)).status, "error");
+  assert.deepEqual(probe.calls, [["GET", setup]]);
 });
 
 test("brand apply refuses unverified demos, live actions and redirects before opening Admin", async t => {
@@ -70,6 +128,10 @@ test("invalid inputs, extra flags and credential-like fields stop before connect
   const probe = await localProbe(t);
   const port = ["--port", probe.port];
   for (const [args, input] of [
+    [[...port, "--workflow", "tour"], "{}"],
+    [[...port, "--workflow", "website", "--workflow", "website"], JSON.stringify({ name: canary })],
+    [[...port, "--workflow", "website"], "{}"],
+    [[...port, "--workflow", "website"], JSON.stringify({ name: canary, support: "hello@example.invalid" })],
     [[...port, "--apply", "--apply"], "{}"],
     [[...port, "--host", canary], "{}"],
     [["--port", "3577/path"], "{}"],

@@ -13,13 +13,14 @@ const labels = {
 };
 
 function options(args) {
-  let apply = false, port;
+  let apply = false, website = false, port;
   for (let i = 0; i < args.length; i++) {
     if (!apply && args[i] === "--apply") apply = true;
+    else if (!website && args[i] === "--workflow" && args[i+1] === "website") { website = true; i++; }
     else if (!port && args[i] === "--port" && /^[1-9]\d{0,4}$/.test(args[i+1]) && Number(args[i+1]) <= 65535) port = args[++i];
     else throw new Error();
   }
-  return { apply, origin: new URL("http://127.0.0.1:" + (port || "3577")).origin };
+  return { apply, website, origin: new URL("http://127.0.0.1:" + (port || "3577")).origin };
 }
 
 async function readInput() {
@@ -36,9 +37,10 @@ async function readInput() {
 
 // A direct, bounded loopback GET. No environment files, user-supplied URLs,
 // redirects, proxy settings, or browser session in the planning step.
-async function requireDemo(origin) {
+async function requireDemo(origin, website) {
+  const path = website ? "/api/agent/setup?workflow=website" : "/api/agent/setup";
   const response = await new Promise((resolve, reject) => {
-    get(origin + "/api/agent/setup", { agent: false, signal: AbortSignal.timeout(30_000) }, resolve).on("error", reject);
+    get(origin + path, { agent: false, signal: AbortSignal.timeout(30_000) }, resolve).on("error", reject);
   });
   let text = "";
   for await (const chunk of response.setEncoding("utf8")) {
@@ -46,8 +48,16 @@ async function requireDemo(origin) {
     if (text.length > 32_768) throw new Error();
   }
   const data = JSON.parse(text);
-  if (response.statusCode !== 200 || data?.mode !== "demo" || data.version !== 1 ||
-      data.liveActions !== false) throw new Error();
+  if (response.statusCode !== 200 || data?.mode !== "demo" || data.liveActions !== false) throw new Error();
+  // Older starters ignore the query and return the sample tour. Never treat
+  // that successful HTTP response as permission to continue a website review.
+  if (website) {
+    if (data.version !== 2 || data.workflow !== "website" ||
+        !isDeepStrictEqual(data.pages, { admin: "/admin", workspace: "/workspace", help: "/help" }) ||
+        !isDeepStrictEqual(data.steps, ["preview_brand", "save_in_demo_if_requested", "download_brand",
+          "import_quiz", "verify_every_answer", "stop_at_unassigned_draft"]) ||
+        !isDeepStrictEqual(data.stop, { quiz: "unsaved", audience: "none", publish: false })) throw new Error();
+  } else if (data.version !== 1 || Object.hasOwn(data, "workflow")) throw new Error();
 }
 
 // Settings, templates and access share a revision. Conservatively preserve
@@ -59,7 +69,7 @@ export function brandAction(report, settings) {
   return report.revision || report.settings.logo ? "preserve" : "save";
 }
 
-async function applyBrand(origin, settings) {
+async function applyBrand(origin, settings, website) {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ args: ["--no-proxy-server"] });
   try {
@@ -108,7 +118,7 @@ async function applyBrand(origin, settings) {
     for (const [key, label] of Object.entries(labels)) {
       await page.getByLabel(label, { exact: true }).fill(String(settings[key]));
     }
-    await requireDemo(origin);
+    await requireDemo(origin, website);
     save = true;
     const [saved] = await Promise.all([operator("POST"), button("Save changes").click()]);
     if (!saved.ok()) throw new Error();
@@ -122,22 +132,30 @@ async function applyBrand(origin, settings) {
 }
 
 async function main() {
-  let error = "Pass JSON on stdin. The only options are --apply and --port followed by a port number.";
+  let error = "Pass JSON on stdin. Options are --apply, --port PORT and --workflow website.";
   try {
-    const { apply, origin } = options(process.argv.slice(2));
+    const { apply, origin, website } = options(process.argv.slice(2));
     error = "Supply a JSON object with public builder settings only. See SETUP_WITH_AN_AGENT.md.";
     const input = await readInput();
     const settings = planBrand(input);
-    error = "Cannot confirm the local demo. Check the port and run npm run doctor -- --customer.";
-    await requireDemo(origin);
+    if (website) {
+      error = "Pass only the public builder name from the website brand object.";
+      if (!Object.hasOwn(input, "name") || Object.keys(input).length !== 1) throw new Error();
+    }
+    error = website ? "Cannot confirm website review. Check the port and matching starter guide. Stop before the sample tour." :
+      "Cannot confirm the local demo. Check the port and run npm run doctor -- --customer.";
+    await requireDemo(origin, website);
     const links = { admin: origin + "/admin", workspace: origin + "/workspace", help: origin + "/help" };
     error = "Could not confirm the brand. Check Playwright Chromium and inspect Admin before retrying.";
-    const status = apply ? await applyBrand(origin, settings) : "planned";
+    const status = apply ? await applyBrand(origin, settings, website) : "planned";
     const keys = Object.keys(labels);
+    const defaults = keys.filter(key => !Object.hasOwn(input, key));
     console.log(JSON.stringify({
       status, mode: "demo", links,
       supplied: keys.filter(k => Object.hasOwn(input, k)),
-      defaults: keys.filter(k => !Object.hasOwn(input, k)),
+      defaults,
+      // Only omitted demo fields may appear with values. Never echo user text.
+      ...(!apply && { defaultValues: Object.fromEntries(defaults.map(key => [key, settings[key]])) }),
       ...(status === "preserve" && { error: "This installation has prior changes. Review the brand in Admin." }),
     }));
     if (status === "preserve") process.exitCode = 1;

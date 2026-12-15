@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Open Overskill local agency demo",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Local, read-only onboarding for the free starter. No network service on openoverskill.com. No sign-in, branding writes, CRM, generation, checkout or publication actions. Never include credentials or cookies."
   },
   "servers": [
@@ -14,13 +14,25 @@
       "get": {
         "operationId": "getAgencyDemoSetup",
         "summary": "Check local demo mode before opening the setup wizard",
-        "description": "Require version 1, demo mode and disabled live actions. Verify the customer doctor result separately. The pages.admin link and steps describe the optional two-client tour. For a website prompt, use plain /admin on the verified origin and stop at the unassigned quiz draft. A 404 or an unexpected response means stop.",
+        "description": "Verify a ready customer demo with the doctor first. Without a query require version 1 for the optional two-client tour. For a website prompt use ?workflow=website, require version 2 and workflow website, open plain /admin on the same origin and stop at the unsaved, unassigned quiz draft with no audience. Both responses must report demo mode and disabled live actions. Stop on redirects, unexpected responses or a workflow mismatch. Never fall back to the tour.",
+        "parameters": [
+          {
+            "name": "workflow",
+            "in": "query",
+            "required": false,
+            "description": "Use exactly ?workflow=website to review the owner's own brand and quiz. Omit the query for the original demo tour. No other parameters or duplicates.",
+            "schema": { "type": "string", "enum": ["website"] }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The demo reports the local links and setup steps. This does not confirm a saved brand or client isolation.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } }
+            "description": "Setup version 1 for the tour or WebsiteSetup version 2 for the requested website review. This does not confirm a saved brand or client isolation.",
+            "content": { "application/json": { "schema": { "oneOf": [
+              { "$ref": "#/components/schemas/Setup" },
+              { "$ref": "#/components/schemas/WebsiteSetup" }
+            ] } } }
           },
-          "404": { "description": "Unavailable. Check the local port, origin and demo settings. Do not switch to a hosted target." }
+          "404": { "description": "Unavailable. Check the exact query, local port, origin and demo settings. Do not switch to a hosted target." }
         }
       }
     },
@@ -34,6 +46,47 @@
   },
   "components": {
     "schemas": {
+      "WebsiteSetup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "workflow", "mode", "liveActions", "pages", "docs", "steps", "stop"],
+        "properties": {
+          "version": { "type": "integer", "const": 2 },
+          "workflow": { "type": "string", "const": "website" },
+          "mode": { "type": "string", "const": "demo" },
+          "liveActions": { "type": "boolean", "const": false },
+          "pages": {
+            "type": "object",
+            "required": ["admin", "workspace", "help"],
+            "additionalProperties": false,
+            "properties": {
+              "admin": { "type": "string", "const": "/admin" },
+              "workspace": { "type": "string", "const": "/workspace" },
+              "help": { "type": "string", "const": "/help" }
+            }
+          },
+          "docs": {
+            "type": "object",
+            "required": ["index", "api"],
+            "additionalProperties": false,
+            "properties": {
+              "index": { "type": "string", "const": "/llms.txt" },
+              "api": { "type": "string", "const": "/openapi.json" }
+            }
+          },
+          "steps": { "type": "array", "items": { "type": "string" }, "const": ["preview_brand", "save_in_demo_if_requested", "download_brand", "import_quiz", "verify_every_answer", "stop_at_unassigned_draft"] },
+          "stop": {
+            "type": "object",
+            "required": ["quiz", "audience", "publish"],
+            "additionalProperties": false,
+            "properties": {
+              "quiz": { "type": "string", "const": "unsaved" },
+              "audience": { "type": "string", "const": "none" },
+              "publish": { "type": "boolean", "const": false }
+            }
+          }
+        }
+      },
       "Setup": {
         "type": "object",
         "additionalProperties": false,
