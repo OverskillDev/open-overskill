@@ -1678,6 +1678,13 @@ async function verifyPrivateDraft(page,state,origin,open) {
   if(state.agencyPilot) {
     await button(second,"Create workspace").click();
     await second.locator("#supervised-pilot").filter({hasText:"Checkout and building are closed"}).waitFor();
+    await second.getByRole("heading",{name:"Try a shared quiz"}).waitFor();
+    assert.equal(await second.getByRole("button",{name:/^(New app|Build app|Buy pack)$/}).count(),0);
+    await button(second,"Credits & account").click();
+    await second.getByText(/Your quiz is free/).waitFor();
+    assert.equal(await second.getByText("Pack ID fixture",{exact:true}).count(),0);
+    await second.getByRole("button",{name:/^Your apps/}).click();
+    await second.getByRole("heading",{name:"Try a shared quiz"}).waitFor();
   } else await verifyCapacityRetry(second,page,state,origin,home);
   state.subject="creator";
   const other=await browserRead(second,"/api/workspace");
@@ -1685,6 +1692,7 @@ async function verifyPrivateDraft(page,state,origin,open) {
   assert.equal(other.apps.length,0);
   if(state.agencyPilot) {
     assert.equal(other.provisioned,true);
+    assert.equal(other.quizOnly,true);
     assert.deepEqual(other.limits.supervised,{checkout:"closed",build:"closed"});
     assert.equal((await browserRead(second,"/api/workspace/purchases")).purchase,null);
     await pilotRefusal(second,other.user.id,"purchases",{packId:"fixture",credits:1000,priceCents:1000,previousPurchaseId:null},"purchase");
@@ -5162,6 +5170,11 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           assert.doesNotMatch(message,/Northwind|Cedar|Wide margins|parent-fixture|child-fixture/);
           assert.deepEqual(message.match(/https?:\/\/\S+/g),[origin+"/workspace"]);
           const manual=label==="Cedar";
+          if(agencyPilot) {
+            await row.getByText(manual ? "Quiz only · nothing to buy" : "Pack review · approval required to buy",{exact:true}).waitFor();
+            assert.match(message,manual ? /quiz-only account/ : /Review pack prices in Credits & account/);
+            if(manual) assert.doesNotMatch(message,/paid credits|before buying/);
+          } else assert.doesNotMatch(message,/quiz-only account|Review pack prices/);
           await owner.evaluate(fail=>{
             Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
               if(fail)throw new Error("Clipboard unavailable");
@@ -5432,6 +5445,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.ok(await closed.isDisabled());
         await page.getByText("Pack ID fixture",{exact:true}).waitFor();
         const buyer=await browserRead(page,"/api/workspace");
+        assert.equal(buyer.quizOnly,undefined);
         assert.deepEqual(buyer.limits.supervised,{checkout:"closed",build:"closed"});
         await snapshot(page,"agency-quote-before-approval");
         await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);

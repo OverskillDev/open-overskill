@@ -81,6 +81,19 @@ The SQLite backup includes the resized logo, accent and support address. Keep or
 
 Expect exit code zero, `agencyPilot` true and `offerConfigured` false at every step. For `agency_pilot_required` ask the host to verify the private pilot settings. For `agency_pilot_offer_must_be_unset` ask the billing owner to reconcile prior activity. Stop on any error. Preserve existing storage. Never fall back to the generic setup commands to get past a failed check. The first installation does not authorize spending or verify a previous payment.
 
+**If the plan check stops before Admin opens**, ask the host for just the `reason` and `nextAction` from `npm run --silent agency:verify` or `npm run --silent agency:init`. Both commands exit with a failure if access is inactive or pending. Keep the volume unchanged. A suggested action proves neither payment nor permission.
+
+| Host reports `nextAction` | What the agency owner does |
+| --- | --- |
+| `review_billing` | Sign in to Overskill, select the original workspace and review Billing. Ask support to check an existing payment before paying again. |
+| `confirm_ultra_with_sales` | Ask Sales to confirm the Ultra offer and eligibility for this workspace. Leave checkout to the owner. |
+| `confirm_workspace_with_sales` | Ask Sales to confirm the correct workspace and plan. Never guess a checkout link. |
+| `wait_for_activation` | The plan is recognized. Ask Sales to confirm activation of this workspace. Do not buy another plan. |
+
+After confirmation, the host repeats **verify** first. If no action is given, use the failure table below. Never pass a key, sign-in link, customer identity or environment file to an agent.
+
+**First invitations.** In **Admin → Creators**, match **Pack review** to the designated buyer and **Quiz only** to the other client. Stop if the roles differ from the agreement. Preview each message before sharing it privately. Both clients can save a shared quiz for free. The buyer can review pack prices. Checkout, building, editing and publishing each need separate approval.
+
 #### Other installation modes
 
 Run `npm run doctor -- --customer --production` with the service environment. Look for **Managed invitations**. If you see **Direct access**, the listed clients can enter without an owner invitation. Before initializing a new agency, use the [named client format](CUSTOMER_AUTH.md#invite-the-first-agency-clients) and check again. Confirm the agreed `OVERSKILL_PARTNER_SLUG` for attribution. An absent, invalid or demo label blocks startup. The original label is required on every restart and restore. The diagnostic checks the configured values locally. You still need to verify the operator, sign-in, storage and permissions.

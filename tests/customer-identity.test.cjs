@@ -481,6 +481,8 @@ test('agency pilot admits both invited clients to their private drafts but limit
   process.env.OPEN_OVERSKILL_LITE_PILOT = '1';
   const {db,client,owner,trusted} = draftFixture();
   assert.equal(db.boundedAgency,true);
+  assert.deepEqual(db.invitationReport().map(i=>i.pilotRole),['pack_review','quiz_only']);
+  assert.deepEqual(db.pilotGuidance(owner.subject),{});
   const ref = db.invitationReport()[1].ref;
   db.updateOperator(owner.id,db.operatorSettings().revision,{action:'invitation',ref,active:true});
   const other = db.upsertIdentity(trusted(peer.subject));

@@ -33,4 +33,6 @@ Once the owner’s requested brand is saved, choose **Admin → Builder → Move
 
 Follow `EXAMPLES.md`. Edit a sample quiz, download the original offline file and try it without a connection. Import that file in Alice's Admin. Match Bob's full sample account reference before sharing. In separate browser contexts check that Bob gets the quiz and Cara cannot access his template or saved app. Give Cara her own quiz. Check that changes stay separate after reload. Keep any demo publish action inside the local simulation.
 
+For a supervised handoff, read **First installation only** in `HOSTED_PILOT.md` via `read_agency_guide`. Explain the host’s reported `reason` and `nextAction` without executing hosted commands. Keep Pack review and Quiz only instructions separate. Both clients can save a quiz at zero credits. Never infer buying permission from an invitation or plan.
+
 Return the local URLs, restart command, brand saved or preserved, quiz result, and evidence for both clients. Separate working offline features from simulated identity, AI and publication. Never enroll, connect accounts, charge, send messages, change DNS or launch. The paid pilot is closed.

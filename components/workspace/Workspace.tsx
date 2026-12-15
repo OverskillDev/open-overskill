@@ -38,7 +38,7 @@ type WorkspaceApp = {
 };
 type BuilderAccess = "active" | "inactive" | "unknown";
 type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput };
-type WorkspaceData = { privatePreview?: true; quizDraft?: { revision: string; title?: string; needsDestination?: true }; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
+type WorkspaceData = { quizOnly?: true; privatePreview?: true; quizDraft?: { revision: string; title?: string; needsDestination?: true }; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
 type BuildReference = { requestId: string; appId?: string };
 type BuildReceipt = { requestId: string; app: WorkspaceApp; limits: WorkspaceLimits };
 type ReceiptResult = { state: "accepted" | "held" | "rejected"; app: WorkspaceApp | null; requestId?: string };
@@ -488,6 +488,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const limits = workspace?.limits;
   const supervised = workspace?.mode === "live" ? limits?.supervised : undefined;
   const restoredPilot = supervised?.restored === true;
+  const quizOnly = !!supervised && !restoredPilot && workspace?.quizOnly === true;
   const paused = Boolean(limits?.paused);
   const builderHeld = workspace?.mode === "live" && workspace.builderAccess !== "active";
   // Capability and receipt reads can discover a lapse before the next focus
@@ -1467,7 +1468,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
   // A new creator lands on Credits. Honor explicit navigation to the
   // template editor even at zero balance. canGenerate still gates all writes.
-  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
+  const showCredits = view === "credits" || (view === "initial" && (!quizOnly || unverifiedReturn) && firstApp && !activeApp && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
   const busy = Boolean(action);
   const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
   const creditBlock = supervised && pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired &&
@@ -1585,7 +1586,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       <ShieldCheck size={19} aria-hidden="true" />
       <div>
         <h2>Supervised pilot</h2>
-        <p>{publishedUrl ? "Open the public link in a signed-out browser. Check the content and every destination before sharing it."
+        <p>{quizOnly ? workspace?.provisioned
+          ? "Checkout and building are closed. You can try a quiz and save it here for free."
+          : "Create your free workspace to try a quiz. There’s nothing to buy."
+          : publishedUrl ? "Open the public link in a signed-out browser. Check the content and every destination before sharing it."
           : awaitingPublish ? "Publication is pending. Wait for the public link before sharing anything."
           : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
             <>You’ve reached the daily build limit. Edits count too. The limit resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Refresh limits then to check whether your approval is still valid.</>
@@ -1694,6 +1698,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
       <div role="status"><strong>{quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
         <p>{!quiz.title ? "This template changed or is no longer shared. Check with your agency or discard this save to start over."
+          : quizOnly ? "Resume to change your answers and test the results. Saving is free."
           : quiz.needsDestination ? "Resume your quiz to add a booking or funnel link before building. Saving uses no credits."
           : "Review your answers and links before building. Saving uses no credits."}</p></div>
       <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void quizAction("discard")}>Discard quiz</button>
@@ -1810,7 +1815,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         <div className={styles.layout}>
           <aside className={styles.sidebar}>
             <div className={styles.customer}><span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span><div><strong>{workspace.user.name}</strong>{workspace.provisioned && <span>{demo ? "Demo workspace" : "Personal workspace"}</span>}</div></div>
-            {showWorkspaceTools && <><button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>
+            {showWorkspaceTools && <>{!quizOnly && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
               <button aria-current={showCredits ? "page" : undefined} onClick={showAccount} disabled={busy}><Coins size={17} /> Credits & account</button>
@@ -1830,7 +1835,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             {error && !campaign && <ErrorNotice message={error} onRefresh={() => { if (activeApp) void openApp(activeApp); else void load(); }} />}
             {!demo && <div className={styles.previewNotice} role="note">
               <CircleAlert size={17} aria-hidden="true" />
-              {restoredPilot ? <p><strong>Use fictional content only.</strong> Keep client data and secrets out of this pilot.</p> : privateDraft ?
+              {restoredPilot || quizOnly ? <p><strong>Use fictional content only.</strong> Keep client data and secrets out of this pilot.</p> : privateDraft ?
                 <p><strong>Use fictional content only.</strong> Private previews require access to your workspace. Publishing creates a separate public link. Keep client data and secrets out of this pilot.</p> :
                 <p><strong>Use fictional content only.</strong> Anyone with a hosted preview link can view the draft. Other creators may be able to copy the app before or after publication. Keep client work, personal data and secrets out of this pilot.</p>}
             </div>}
@@ -1858,7 +1863,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </div>
             </section>}
             {(!stoppedBuild || restoredPilot) && pilotNotice}
-            {firstApp && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
+            {firstApp && !quizOnly && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
             {workspace.provisioned && workspace.credential?.expired ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><ShieldCheck size={24}/></span>
               <h1>Renew workspace access</h1>
@@ -1894,6 +1899,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {unverifiedReturn ? returnWarning : <p className={styles.pageDescription}>{
                 needsPaymentCheck ? <>{purchaseHeading}. {resumedOrder && !checkingReturnedOrder && !purchaseReadUnavailable ? "Already paid or unsure? Don’t pay again." : "Don’t pay again."} <a className={styles.billingHelp} href="#purchase-heading">Review purchase</a></>
                 : restoredPilot ? "Check your balance and any existing receipts here. Your credits stay with this workspace."
+                : quizOnly ? "Your quiz is free. Open Your apps to try a template or resume a saved quiz."
                 : supervised ? "Credits belong to this workspace. Your administrator approves each pilot step separately."
                 : onboarding ? funding === "ready"
                 ? demo ? "Your demo balance is simulated. No purchase is needed." : generationCostNotice
@@ -2120,6 +2126,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             </div> : <div className={styles.dashboard}>
               {firstApp && canGenerate && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. Overskill checks the balance again when you submit."}</span></div>}
               {pilotBuildUsed ? <><h1 className={styles.visuallyHidden}>Your workspace</h1>{savedApps}</> : <>
+              {quizOnly && firstApp ? <>
+                <div className={styles.welcome}>
+                  <span className={styles.eyebrow}>YOUR WORKSPACE</span>
+                  <h1>{savedQuiz ? "Continue your quiz" : "Try a shared quiz"}</h1>
+                  {!savedQuiz && <p>{!canManageQuiz ? "Check your workspace access before starting."
+                    : templates.length ? "Pick a template, change the question and try each answer. Use fictional details."
+                    : "Ask your agency to share a quiz, then refresh templates."}</p>}
+                </div>
+                {savedQuiz}
+              </> : <>
               {restricted || restoredPilot ? <>
                 <h1 className={styles.visuallyHidden}>Your workspace</h1>
                 {!firstApp && savedApps}
@@ -2141,15 +2157,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
-              {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} templates={templates} refresh={templateRefresh} onSelect={personalize}
+              </>}
+              {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly} templates={templates} refresh={templateRefresh} onSelect={personalize}
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
-              {!restricted && savedApps}
+              {!restricted && !(quizOnly && firstApp) && savedApps}
               </>}
               <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
           </section>
           {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
-            comparison={campaign.comparison} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
+            comparison={campaign.comparison} quizOnly={quizOnly} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
             saved={campaign.saved?.campaign} saving={action === "save"}
             onSave={canSaveQuiz ? details => void quizAction("save", details) : undefined}
             busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate}

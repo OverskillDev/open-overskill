@@ -63,20 +63,29 @@ function WorkspaceLink({onNotice}: {onNotice?:(message:string)=>void}) {
 
 type InvitationBrand = Pick<Settings,"name" | "support">;
 
-function InvitationMessage({brand, returning, disabled}: {
+function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot}: {
   brand: InvitationBrand; returning: boolean; disabled: boolean;
+  pilotRole?: ClientInvitation["pilotRole"]; restoredPilot?: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [feedback,setFeedback] = useState("");
+  const pilotStep = restoredPilot ? "Checkout stays closed after a restore." + (returning ? " Review existing purchases in Credits & account." : "")
+    : pilotRole === "pack_review" ? "Review pack prices in Credits & account. Wait for approval before buying."
+    : pilotRole === "quiz_only" ? "This is a quiz-only account. There’s nothing to buy." + (returning ? " See Credits & account for your balance." : "")
+    : undefined;
+  const guidance = returning
+    ? "Check Credits & account for your balance and purchases. If your work is missing, contact us before starting over."
+    : "Setup is free. Your workspace starts with 0 credits. If we shared a template, open Your apps to try it. AI builds use paid credits. Check with us before buying a pack.";
+  const quizStep = returning
+    ? "Try a shared quiz for free."
+    : "Setup is free. You start with 0 credits. Open Your apps to try a shared quiz for free." + (pilotRole === "pack_review" ? " AI builds use paid credits." : "");
   const message = [
-    returning ? "Welcome back to "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
+    returning ? "Welcome back to "+brand.name+"." : pilotStep ? "You’re invited to try "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
     workspaceAddress(),
     returning
       ? "Choose Continue securely and use the same verified account as before. Open Your apps to find saved work or finish setup if prompted."
       : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
-    returning
-      ? "Check Credits & account for your balance and purchases. If your work is missing, contact us before starting over."
-      : "Setup is free. Your workspace starts with 0 credits. If we shared a template, open Your apps to try it. AI builds use paid credits. Check with us before buying a pack.",
+    pilotStep ? quizStep+" "+pilotStep : guidance,
     "Need help? Contact "+brand.support,
   ].join("\n\n");
   async function copy() {
@@ -103,8 +112,9 @@ function InvitationMessage({brand, returning, disabled}: {
   </details>;
 }
 
-function ClientInvitations({invitations, disabled, onChange, onNotice, removalOnly, brand}: {
+function ClientInvitations({invitations, disabled, onChange, onNotice, removalOnly, brand, restoredPilot}: {
   removalOnly?: boolean;
+  restoredPilot?: boolean;
   brand?: InvitationBrand;
   invitations: ClientInvitation[]; disabled: boolean;
   onChange: (change: {action:"invitation"; ref:string; active:boolean}, message:string)=>void;
@@ -115,14 +125,16 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
     {removalOnly
       ? <p>You can still remove access. New invitations and other changes require an active plan.</p>
       : <p>Invite a client to grant access. Preview their message and send it privately. Only their approved account can sign in. No email is sent automatically.</p>}
-    {invitations.map(({ref,label,active,memberId,previouslyInvited})=>{
+    {invitations.map(({ref,label,active,memberId,previouslyInvited,pilotRole})=>{
       const account = removalOnly ? undefined : memberId;
+      const role = removalOnly || restoredPilot ? undefined : pilotRole;
       const returning = previouslyInvited || !!account;
       const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
       const status = active ? (removalOnly || memberId ? "Access granted" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
       return <article key={ref} className={s.invitationRow} aria-label={label} data-testid="invitation-row">
         <div className={s.invitationName}>
           <strong>{label}</strong>
+          {role && <div className={s.invitationStatus}>{role === "pack_review" ? "Pack review · approval required to buy" : "Quiz only · nothing to buy"}</div>}
           {account && <small id={"invited-"+account}>{account}</small>}
         </div>
         <span key={status} className={s.invitationStatus} data-active={active}>{status}</span>
@@ -137,7 +149,7 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
               : label+" can sign in. Preview the message below and send it privately.");
           }}>{action}</button>
         {active && !removalOnly && brand && <InvitationMessage key={account ?? "new"}
-          brand={brand} returning={!!account} disabled={disabled}/>}
+          brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot}/>}
       </article>;
     })}
     {!removalOnly && <WorkspaceLink onNotice={onNotice}/>}
@@ -574,7 +586,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             <button className={s.secondary} disabled={busy || dirty}
               onClick={()=>void refresh(undefined,page,"Creator accounts refreshed.")}><RefreshCw size={15}/> Refresh creators</button>
           </div>
-          {report.invitations && <ClientInvitations invitations={report.invitations} brand={report.settings} disabled={busy || dirty}
+          {report.invitations && <ClientInvitations invitations={report.invitations} brand={report.settings} restoredPilot={report.restoredPilot} disabled={busy || dirty}
             onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
           <div className={s.creatorGuide}>
             <p>Build requests include edits and pending submissions. They reset at midnight UTC and count separately from credits. The saved app limit still allows edits. In supervised pilots, each edit needs separate approval.</p>
