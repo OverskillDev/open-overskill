@@ -151,6 +151,7 @@ test('foreign account responses fail closed and do not expose their balances', a
 
 test('live provenance follows the authenticated session and does not trust an upstream mocked field', async () => {
   process.env.OVERSKILL_MOCK = '0';
+  process.env.OVERSKILL_PARTNER_SLUG = 'test-studio';
   process.env.OVERSKILL_LIVE_ENABLED = '1';
   process.env.OVERSKILL_PARTNER_API_KEY = 'only-a-simulated-fixture';
   process.env.OPEN_OVERSKILL_OPERATOR_TOKEN = 'simulated-operator-token-over-32-characters';
@@ -187,7 +188,7 @@ test('customer funding distinguishes no credits, unknown telemetry and reserved 
   for (const balance of [0, -25, 0.5, 500]) {
     const snapshot = normalizeCreditAccountUsage({ team_id: 21, credits: { balance } }, 21);
     const original = JSON.stringify(snapshot);
-    assert.equal(workspaceFundingState(snapshot), balance > 0 ? 'ready' : 'empty');
+    assert.equal(workspaceFundingState(snapshot), balance > 0 ? 'ready' : balance < 0 ? 'negative' : 'empty');
     assert.equal(JSON.stringify(snapshot), original);
   }
   assert.equal(workspaceFundingState(normalizeCreditAccountUsage({ team_id: 21, credits: { balance: 1000 } }, 21, { simulated: true })), 'ready');
@@ -195,6 +196,13 @@ test('customer funding distinguishes no credits, unknown telemetry and reserved 
   held.metrics.reservations.value = 100;
   held.metrics.available_for_admission.value = 0;
   assert.equal(workspaceFundingState(normalizeCreatorUsage(held, 21)), 'reserved');
+  held.metrics.reservations.value = 110;
+  held.metrics.available_for_admission.value = -10;
+  assert.equal(workspaceFundingState(normalizeCreatorUsage(held, 21)), 'reserved');
+  const deficit = meterFixture();
+  deficit.metrics.spendable.value = -26;
+  deficit.metrics.available_for_admission.value = -36;
+  assert.equal(workspaceFundingState(normalizeCreatorUsage(deficit, 21)), 'negative');
   const missingAdmission = meterFixture();
   missingAdmission.metrics.available_for_admission = unknown(missingAdmission.metrics.available_for_admission);
   missingAdmission.status = 'partial';
@@ -214,6 +222,34 @@ test('versioned meter allowlists fields and keeps gross usage, holds and cached 
   assert.equal(account.meter.whop.pending_sync.value, 20);
   assert.equal(account.spendingCap, null);
   assert.doesNotMatch(JSON.stringify(account), /do-not-expose|private_id|api_key/);
+});
+
+function packMeter() {
+  return { ...meterFixture(), whop:null, auto_billing:{ status:'not_reported', topup_enabled:null, tier_upgrade_enabled:null, overage_enabled:null } };
+}
+
+test('pack-funded creator reads four local measurements without a merchant cache or billing switches', () => {
+  const input = packMeter();
+  const account = normalizeCreatorUsage(input, 21);
+  assert.equal(account.meter.status, 'ready');
+  assert.equal(account.meter.whop, null);
+  assert.equal(account.autoBilling.status, 'not_reported');
+  assert.equal(account.meter.metrics.available_for_admission.value, 90);
+  assert.equal(workspaceFundingState(account), 'ready');
+  for (const bad of [{ whop:undefined }, { whop:{} }, { auto_billing:meterFixture().auto_billing }, { status:'partial' }]) {
+    assert.throws(() => normalizeCreatorUsage({ ...input, ...bad }, 21));
+  }
+});
+
+test('missing hold data stays unknown even with a positive pack balance and measured usage', () => {
+  const input = packMeter();
+  input.status = 'partial';
+  input.metrics.reservations = unknown(input.metrics.reservations);
+  input.metrics.available_for_admission = unknown(input.metrics.available_for_admission);
+  const account = normalizeCreatorUsage(input, 21);
+  assert.equal(account.balance.credits, 100);
+  assert.equal(account.meter.metrics.reservations.value, null);
+  assert.equal(workspaceFundingState(account), 'unknown');
 });
 
 test('versioned meter validates schema, provenance, timestamps, team and numeric bounds', () => {
@@ -291,6 +327,7 @@ test('meter validates admission dependencies and arithmetic without rejecting de
 });
 
 test('legacy fallback is labeled partial and invents no provider balance or meter', async () => {
+  process.env.OVERSKILL_PARTNER_SLUG = 'test-studio';
   process.env.OVERSKILL_MOCK='0'; process.env.OVERSKILL_LIVE_ENABLED='1';
   process.env.OVERSKILL_PARTNER_API_KEY='only-a-simulated-fixture';
   process.env.OPEN_OVERSKILL_OPERATOR_TOKEN='simulated-operator-token-over-32-characters';

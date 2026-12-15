@@ -17,7 +17,7 @@ export function CreditAccountNotice({ account, loading, error, demo, provisioned
   const balance = account?.balance;
   const meter = account?.meter;
   const readable = provisioned && !needsKeyRecovery && !error && !loading;
-  const credits = (value: CreditMetric) => value.status === "known" && value.value !== null ? `${value.value.toLocaleString()} credits` : "Unknown";
+  const credits = (value: CreditMetric) => value.status === "known" && value.value !== null ? `${value.value.toLocaleString(undefined, { maximumSignificantDigits: 15 })} credits` : "Unknown";
   const date = (value: string) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   const setting = (value: boolean | null) => value === null ? "Not reported" : value ? "Enabled" : "Disabled";
   return (
@@ -57,17 +57,21 @@ export function CreditAccountNotice({ account, loading, error, demo, provisioned
           <summary>Sources and limits of this snapshot</summary>
           {readable && meter ? (
             <>
-              <p>Gross usage counts recorded generation debits within this window. Refunds and net charges are not reported. Trial credits need app context. These values are read during one request, not an atomic ledger snapshot.</p>
-              <p>Cached Whop balance: {credits(meter.whop.cached_balance)}. Pending sync deductions: {credits(meter.whop.pending_sync)}. These are separate observations; they are not added to or subtracted from the balance above. Cached values may lag and are not an authoritative provider balance.</p>
-              <p>Automatic top-ups: {setting(meter.auto_billing.topup_enabled)}. Tier upgrades: {setting(meter.auto_billing.tier_upgrade_enabled)}. Overages: {setting(meter.auto_billing.overage_enabled)}.</p>
-              {meter.whop.last_synced_at && <p>Whop cache last synced: <time dateTime={meter.whop.last_synced_at}>{meter.whop.last_synced_at}</time>.</p>}
+              <p>Gross usage counts credits spent on generation in this window. It excludes purchases, refunds and other activity that can change the balance. Pending holds set credits aside for work in progress. Refresh after the work finishes.</p>
+              {meter.whop && (
+                <>
+                  <p>Cached Whop balance: {credits(meter.whop.cached_balance)}. Pending sync deductions: {credits(meter.whop.pending_sync)}. These are separate observations; they are not added to or subtracted from the balance above. Cached values may lag and are not an authoritative provider balance.</p>
+                  <p>Automatic top-ups: {setting(meter.auto_billing.topup_enabled)}. Tier upgrades: {setting(meter.auto_billing.tier_upgrade_enabled)}. Overages: {setting(meter.auto_billing.overage_enabled)}.</p>
+                  {meter.whop.last_synced_at && <p>Whop cache last synced: <time dateTime={meter.whop.last_synced_at}>{meter.whop.last_synced_at}</time>.</p>}
+                </>
+              )}
             </>
           ) : account?.telemetry === "partial_legacy" ? (
-            <p>The legacy balance is partial: it excludes pending holds and does not report generation usage, Whop balances or auto-billing settings. Unavailable information stays unknown.</p>
+            <p>This balance does not account for pending holds. Generation usage is unavailable on this connection.</p>
           ) : (
             <p>The credit service has not reported a usable snapshot. Builds are paused until a successful refresh. Usage, balances and billing settings remain unknown until a successful read.</p>
           )}
-          <p>This is not a price quote, spending cap or guarantee a build will be admitted. A separate Whop wallet per workspace has not been verified. Partner sponsorship is not supported by this starter.</p>
+          <p>These figures can change during a refresh. The service checks your credits again when you start a build.</p>
           {readable && balance?.observedAt && <p>Observed: <time dateTime={balance.observedAt}>{balance.observedAt}</time>.</p>}
         </details>
       )}

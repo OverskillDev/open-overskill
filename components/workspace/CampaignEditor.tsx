@@ -1,0 +1,301 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, PanelsTopLeft, RefreshCw } from "lucide-react";
+import type { WorkspaceFundingState } from "@/lib/credit-account";
+import { validButtonText, validCampaignLink } from "@/lib/quiz-template";
+import { palettes, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
+import styles from "./workspace.module.css";
+
+export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
+type Routes = NonNullable<CampaignCopy["routes"]>;
+type Color = Brand["color"];
+
+export const generationCostNotice = "Builds and edits use workspace credits. The final cost can exceed the estimated hold and leave a negative balance.";
+
+export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo }: {
+  demo: boolean;
+  templates: CampaignTemplate[]; disabled: boolean; onSelect: (template: CampaignTemplate) => void; refresh: React.ReactNode;
+}) {
+  return <section className={styles.campaignLibrary} aria-labelledby="campaign-library-heading">
+    <div className={styles.sectionHeading}>
+      <div className={templates.length ? undefined : styles.visuallyHidden}>
+        <h2 id="campaign-library-heading" tabIndex={-1}>Campaign templates</h2>
+        <p>{demo ? "Start a new quiz from a template your agency shared." : "Try a quiz and its links here for free. Building a live app uses credits."}</p>
+      </div>
+      {refresh}
+    </div>
+    <div className={styles.templateList}>
+      {templates.map(item => <button key={item.id} type="button" aria-label={`Use ${item.title}`}
+        aria-haspopup="dialog" disabled={disabled} onClick={() => onSelect(item)}>
+        <PanelsTopLeft size={20} aria-hidden="true" />
+        <span><strong>{item.title}</strong><small>{item.headline}</small></span>
+        <span>Use template <ArrowRight size={14} aria-hidden="true" /></span>
+      </button>)}
+    </div>
+  </section>;
+}
+
+// This is the creator's saved copy, even after their agency withdraws the
+// template. Opening it does not inspect the draft or count as a preview.
+export function CampaignReview({ copy, demo }: { copy: CampaignCopy; demo: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  return <section className={styles.quizReview}>
+    <button type="button" className={styles.routeToggle} aria-controls="saved-quiz-links"
+      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      Review quiz links <span aria-hidden="true">{copy.choices.length} answers</span>
+      <ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <div className={styles.routePanel} inert={!expanded}>
+      <div>
+        <section id="saved-quiz-links" aria-label="Saved quiz links" tabIndex={0}>
+          <p>{demo
+            ? "Compare these saved settings with each answer in the demo preview. The buttons stay in the demo."
+            : "Compare these saved settings with each answer in the app preview. Chat edits can change the app without updating these settings."}</p>
+          <strong>{copy.question}</strong>
+          <ol>
+            {copy.choices.map(({label, result}, i) => {
+              const {cta, destination} = copy.routes?.[i] ?? copy;
+              return <li key={i}>
+                <strong>{label}</strong>
+                <p>{result}</p>
+                <span>Button</span> {cta}
+                <code dir="ltr">{destination}</code>
+              </li>;
+            })}
+          </ol>
+        </section>
+      </div>
+    </div>
+  </section>;
+}
+
+type Props = {
+  template: CampaignTemplate; copy?: CampaignCopy; defaultColor: Color; demo: boolean;
+  privatePreview?: boolean;
+  supervised?: "closed" | "one" | "used" | "restored";
+  saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
+  busy: boolean; canGenerate: boolean; error: string; stale: boolean;
+  funding?: WorkspaceFundingState | "checking"; onRefreshCredits: () => void;
+  onSubmit: (event: FormEvent, details: CampaignInput) => void;
+  onDismiss: () => void; onRefresh: () => void;
+};
+
+export function CampaignEditor({ template, copy, saved, onSave, saving, defaultColor, demo, privatePreview, supervised, busy, canGenerate, error, stale,
+  funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const refreshing = useRef(false);
+  const initial = copy ?? saved;
+  const [business, setBusiness] = useState(initial?.business ?? "");
+  const [question, setQuestion] = useState(initial?.question ?? template.question);
+  const [color, setColor] = useState(initial?.color ?? defaultColor);
+  const [destination, setDestination] = useState(initial?.destination ?? "");
+  const [choice, setChoice] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(Boolean(saved?.routes?.some(Boolean)));
+  const [routes, setRoutes] = useState<Routes>(() => template.choices.map((_, i) => initial?.routes?.[i] ?? null));
+  const customCount = routes.filter(Boolean).length;
+  const normalized = routes.map(route => route && { cta: route.cta.trim(), destination: route.destination.trim() });
+  const link = destination.trim();
+  const selected = choice === null ? null : normalized[choice];
+  const previewLink = selected?.destination ?? link;
+  const unchanged = copy && copy.business === business.trim() && copy.destination === link &&
+    copy.question === question.trim() && copy.color === color &&
+    normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
+  const needsLink = Boolean(onSave) && !link;
+  const disabled = busy || stale || !canGenerate || unchanged || needsLink;
+  const checkCredits = !stale && funding && funding !== "ready";
+
+  useEffect(() => {
+    if (!refreshing.current || funding === "checking") return;
+    refreshing.current = false;
+    // The refresh button disappears when funding returns. Leave focus alone
+    // if the creator has already moved back into a field while waiting.
+    if (funding === "ready" && document.activeElement === document.body) submitButton.current?.focus();
+  }, [funding]);
+
+  useEffect(() => {
+    const element = dialog.current!;
+    const trigger = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
+
+  function updateRoute(index: number, next: Routes[number]) {
+    setChoice(index);
+    setRoutes(previous => previous.map((route, i) => i === index ? next : route));
+  }
+
+  function fields(form: HTMLFormElement, action: "save" | "build"): CampaignInput | undefined {
+    const field = (key: string) => form.elements.namedItem(key) as HTMLInputElement;
+    const plain = (key: string, value: string) => {
+      field(key).setCustomValidity(!value.trim() || /[<>@]|:\/\/|\bwww\./i.test(value) ? "Use plain text without markup, links or email addresses." : "");
+    };
+    plain("business", business);
+    plain("question", question);
+    const linkError = "Enter a public HTTPS link with a simple path, such as https://book.example.com/join.";
+    field("destination").setCustomValidity((action === "save" && !link) || validCampaignLink(link) ? "" : linkError);
+    normalized.forEach((route, i) => {
+      if (!route) return;
+      field(`button-${i}`).setCustomValidity(validButtonText(route.cta) ? "" : "Enter plain button text without links or credentials.");
+      field(`link-${i}`).setCustomValidity(validCampaignLink(route.destination) ? "" : linkError);
+    });
+    // Reveal hidden fields before native validation tries to focus them.
+    if (!expanded && form.querySelector("#answer-links input:invalid")) flushSync(() => setExpanded(true));
+    if (!form.reportValidity()) return;
+    return {
+      id: template.id, version: template.version, business: business.trim(), color, destination: link, question: question.trim(),
+      ...(customCount || copy?.routes?.some(Boolean) ? { routes: normalized } : {}),
+    };
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    const details = fields(event.currentTarget, "build");
+    if (details) onSubmit(event, details);
+  }
+
+  return <dialog ref={dialog} className={styles.campaignDialog} aria-labelledby="campaign-heading"
+    onCancel={event => { event.preventDefault(); if (!busy) onDismiss(); }}>
+    <form onSubmit={submit} autoComplete="off" noValidate>
+      <header>
+        <span>Template v{template.version} · {template.title}</span>
+        <h2 id="campaign-heading">{copy ? "Edit your campaign" : saved ? "Resume your quiz" : "Personalize your copy"}</h2>
+      </header>
+      <div className={styles.campaignColumns}>
+        <fieldset className={styles.campaignFields} disabled={busy || stale}>
+          <label>Business name
+            <input required name="business" maxLength={56} placeholder="Northline Studio" value={business}
+              onChange={e => { e.currentTarget.setCustomValidity(""); setBusiness(e.currentTarget.value); }} />
+          </label>
+          <label>Question
+            <input required name="question" maxLength={130} value={question}
+              onChange={e => { e.currentTarget.setCustomValidity(""); setQuestion(e.currentTarget.value); }} />
+          </label>
+          <fieldset className={styles.swatches}>
+            <legend>Accent color</legend>
+            {(Object.keys(palettes) as Color[]).map(key => <label key={key}>
+              <input type="radio" name="accent" value={key}
+                checked={color === key} onChange={() => setColor(key)} />
+              <span style={{ backgroundColor: palettes[key][0] }}>
+                {color === key && <Check size={16} aria-hidden="true" />}
+              </span>{key[0].toUpperCase() + key.slice(1)}
+            </label>)}
+          </fieldset>
+          <label>Booking or funnel URL
+            <input required={!onSave} type="url" name="destination" maxLength={300} placeholder="https://book.example.com/join" value={destination}
+              spellCheck={false} aria-describedby="destination-hint"
+              onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
+          </label>
+          <p id="destination-hint">{onSave && "You can save without this link. Add it before building. "}
+            Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
+          <button type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
+            aria-label="Links by answer" aria-describedby="route-count" onClick={() => setExpanded(!expanded)}>
+            Links by answer
+            <span id="route-count">{customCount ? `${customCount} custom` : "Optional"}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <div className={styles.routePanel} id="answer-links" inert={!expanded}>
+            <div>
+              <p>Each checked answer needs button text and a link. Unchecked answers use the main link above.</p>
+              {template.choices.map(({ label }, index) => {
+                const route = routes[index];
+                return <div className={styles.routeRow} key={index}>
+                  <label className={styles.routeChoice}>
+                    <input type="checkbox" aria-label={`Custom link for ${label}`} checked={!!route}
+                      onChange={e => updateRoute(index, e.currentTarget.checked ? { cta: template.cta, destination: "" } : null)} />
+                    {label}
+                  </label>
+                  {route && <div className={styles.routeFields} onFocus={() => setChoice(index)}>
+                    <label>Button text
+                      <input required name={`button-${index}`} aria-label={`Button text for ${label}`} maxLength={42}
+                        value={route.cta} onChange={e => {
+                          e.currentTarget.setCustomValidity("");
+                          updateRoute(index, { ...route, cta: e.currentTarget.value });
+                        }} />
+                    </label>
+                    <label>URL
+                      <input required type="url" name={`link-${index}`} aria-label={`URL for ${label}`} maxLength={300}
+                        placeholder="https://offer.example.com/start" spellCheck={false} aria-describedby="destination-hint"
+                        value={route.destination} onChange={e => {
+                          e.currentTarget.setCustomValidity("");
+                          updateRoute(index, { ...route, destination: e.currentTarget.value });
+                        }} />
+                    </label>
+                  </div>}
+                </div>;
+              })}
+            </div>
+          </div>
+        </fieldset>
+        <section className={styles.campaignSample} aria-label="Campaign preview" style={{ borderTopColor: palettes[color][0] }}>
+          <strong style={{ color: palettes[color][1] }}>{business.trim() || "Your business"}</strong>
+          <h3>{template.headline}</h3>
+          <p>{question.trim() || "Your question"}</p>
+          {template.choices.map((item, index) => <button type="button" key={index} aria-pressed={choice === index}
+            style={choice === index ? { backgroundColor: palettes[color][0] } : undefined}
+            onClick={() => setChoice(choice === index ? null : index)}>
+            {item.label} <ChevronRight size={14} aria-hidden="true" />
+          </button>)}
+          <div aria-live="polite">
+            {choice !== null && <p>{template.choices[choice].result}</p>}
+            <strong>{selected ? validButtonText(selected.cta) ? selected.cta : "Your button text" : template.cta}</strong>
+            <small>{validCampaignLink(previewLink) ? previewLink : "Your booking or funnel link"}</small>
+          </div>
+        </section>
+      </div>
+      <p id="campaign-notice" className={styles.campaignNotice}>{demo
+        ? "Local demo. Try an answer to see the result. Links stay inside the preview."
+        : supervised === "restored" ? "You can try the quiz here. Building and publishing are closed on this restored copy."
+        : <>{generationCostNotice} Use fictional content only. {privatePreview ? "Open your private draft from your signed-in workspace. Publishing creates a separate public site." : "Anyone with the preview link can view your draft. Other creators may be able to copy the app."} {supervised
+          ? copy
+            ? canGenerate ? "Choosing Apply changes uses your one approved edit. Check every result and link first. Publishing needs separate approval." : "Editing requires separate approval and available credits."
+            : canGenerate ? "This uses your one approved build. Check every result and link before submitting." : "Building requires separate approval and confirmed credits."
+          : "Check every result and link before publishing."}</>}</p>
+      {error && <div className={styles.error} role="alert"><CircleAlert size={16} /><span>{error}</span></div>}
+      {checkCredits && <p className={styles.campaignNotice} role="status">
+        {funding === "checking" ? "Checking your workspace credits…" :
+          funding === "reserved" ? "Your credits are reserved for work in progress. Refresh after it finishes." :
+          funding === "negative" && supervised ? "Your workspace balance is below zero. Contact support to review your charges." :
+          funding === "negative" ? "Your workspace balance is below zero. Check unexpected charges with support before buying another pack." :
+          funding === "empty" && supervised ? "There are no available credits. You can still try the quiz for free." :
+          funding === "empty" ? "Your workspace needs credits to build. Wait for your payment and available balance before starting." :
+          "Your credit balance is unavailable. Refresh to check again."}
+      </p>}
+      {!stale && onSave && <p className={styles.campaignNotice} id="quiz-save-notice">
+        {needsLink ? "Save now and add your booking or funnel link when you’re ready to build."
+          : saved ? "Save to update this quiz. Cancel keeps the last saved version." : "Save one quiz in your account for free."} Saving won’t start a build or a purchase.
+      </p>}
+      {!stale && !copy && !onSave && !error && <p className={styles.campaignNotice}>
+        Changes here won’t be saved. To update a saved quiz, close this form and choose Resume quiz.
+      </p>}
+      {!stale && !onSave && checkCredits && <p className={styles.campaignNotice}>
+        Keep this tab open to preserve your draft. <a href="/workspace" target="_blank" rel="noopener noreferrer">Open your workspace in a new tab</a> and review Credits &amp; account.
+      </p>}
+      <footer>
+        <button type="button" className={styles.secondaryButton} onClick={onDismiss} disabled={busy}>Cancel</button>
+        {checkCredits && <button type="button" className={styles.secondaryButton} disabled={busy}
+          aria-busy={funding === "checking"} aria-disabled={funding === "checking"} onClick={() => {
+            if (funding === "checking") return;
+            refreshing.current = true;
+            onRefreshCredits();
+          }}><RefreshCw size={16} aria-hidden="true" className={funding === "checking" ? styles.spinner : undefined} />Refresh credits</button>}
+        {!stale && onSave && <button type="button" aria-describedby="quiz-save-notice"
+          className={checkCredits || needsLink ? styles.primaryButton : styles.secondaryButton} disabled={busy}
+          onClick={e => {
+            const details = fields(e.currentTarget.form!, "save");
+            if (details) onSave(details);
+          }}>{saving ? "Saving…" : checkCredits ? "Save & review credits" : "Save for later"}</button>}
+        {stale ? <button className={styles.primaryButton} type="button" onClick={onRefresh} disabled={busy}>
+          {copy ? "Refresh app" : "Refresh workspace"}
+        </button> : <button ref={submitButton} className={styles.primaryButton} type="submit" aria-describedby="campaign-notice" disabled={disabled}>
+          {busy && !saving ? <Loader2 size={16} className={styles.spinner} /> : <ArrowRight size={15} />}
+          {busy && !saving ? "Starting…" : copy ? "Apply changes" : "Build from template"}
+        </button>}
+      </footer>
+    </form>
+  </dialog>;
+}

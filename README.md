@@ -2,53 +2,68 @@
 
 An example AI app builder powered by the Overskill partner API. Customize the interface for your agency, integrate it into an existing product, or use it as the starting point for your own branded builder.
 
-[**Try the interactive demos at openoverskill.com**](https://openoverskill.com/) · [Run your own copy](#run-the-customer-demo) · [Operator handbook](WHITE_LABEL.md)
+[**Run your own copy**](#run-the-customer-demo) · [Try the examples](EXAMPLES.md) · [Operator handbook](WHITE_LABEL.md)
 
 The starter interface, examples, admin console and server adapter are open source under MIT. The full demo runs locally. Overskill manages live generation. Hosted white label requires separate approval.
 
+**For a HighLevel or ClickFunnels agency**, [try the two-client quiz](EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client). Edit one client’s copy, brand your local builder and give one creator access to the template. The demo creates no CRM records or domains. [Review template access](WHITE_LABEL.md#share-agency-templates).
+
 ## Try three branded builders
+
+[Start the local server](#run-the-customer-demo) before opening these examples. See how [creator accounts](CUSTOMER_AUTH.md), [credit packs](CUSTOMER_AUTH.md#creator-credit-pack-checkout) and [client access](WHITE_LABEL.md#invite-or-remove-a-client) work.
 
 | Open an example | Try it in your browser |
 | --- | --- |
-| [Baking school](https://openoverskill.com/?example=academy#examples) | Complete a lesson, then add a weekly bake tracker. |
-| [Design agency](https://openoverskill.com/?example=agency#examples) | Approve sample artwork and add a delivery checklist. |
-| [Coaching practice](https://openoverskill.com/?example=coaching#examples) | Pick a time and prepare for the session. |
+| [Baking school](http://127.0.0.1:3577/?example=academy#examples) | Complete a lesson, then add a weekly bake tracker. |
+| [Design agency](http://127.0.0.1:3577/?example=agency#examples) | Approve sample artwork and add a delivery checklist. |
+| [Coaching practice](http://127.0.0.1:3577/?example=coaching#examples) | Pick a time and prepare for the session. |
 
-Select the pencil to try your own name. Shared links contain only the original example. The public demos use sample data and require no account or payment. [Follow the two-person walkthrough](EXAMPLES.md) to configure a brand, manage access and reopen a saved app on your own installation.
+Select the pencil to try your own name. Shared links contain only the original example. The examples use sample data. Running them locally requires no account or payment. [Follow the two-person walkthrough](EXAMPLES.md) to configure a brand, manage access and reopen a saved app on your own installation.
 
 ## White label preview
 
-See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The hosted program requires approval. Do not purchase Ultra solely for this preview.
+See the [operator handbook](WHITE_LABEL.md) for eligibility, setup, billing, access controls, limits, recovery and support. Follow the [agency walkthrough](EXAMPLES.md#run-an-agency-with-two-clients) to share a quiz with two clients and simulate a [custom domain](WHITE_LABEL.md#connect-a-client-domain). Try `/white-label` to compare plans and `/admin` to customize the builder. Creators can use `/help` without signing in. The [hosting and recovery guide](HOSTED_PILOT.md) covers the separate HTTPS service, invitation list and recovery rehearsal. The hosted program requires approval. Do not purchase Ultra solely for this preview.
 
 ### Set up with a coding agent
 
-[Copy the setup prompt](SETUP_WITH_AN_AGENT.md) to configure a local brand, test access with two browser profiles and verify a saved example app. The agent needs a terminal and a browser. No paid account is required for the demo.
+Open the extracted starter folder and [copy its setup prompt](SETUP_WITH_AN_AGENT.md) to configure a local brand, test two independent clients and verify a saved campaign. The agent needs a terminal and a browser. No paid account is required for the demo.
 
 ## Run the customer demo
 
-Use **Node 22.23 or newer** and a writable, persistent local directory:
+Use **Node 22.23 or newer**. Download or clone the starter revision that includes this README and open its root directory. Start without live service settings. Run the full [checks](#checks) in a clean checkout before setup if you want to verify the package.
 
 ```sh
-git clone https://github.com/OverskillDev/open-overskill.git
-cd open-overskill
-npm ci
+npm ci --include=dev
 npm run setup
 npm run doctor -- --customer
-npm run dev
-# Open http://127.0.0.1:3577/workspace
 ```
 
-Use the exact configured origin: `127.0.0.1` and `localhost` are different origins. The included server scripts bind to loopback. `setup` creates a demo `.env.local` without overwriting an existing file or printing secrets.
+Check for `ready: true`, `demo: true` and `target: "customer"` before running `npm run dev`. Use the exact configured origin. `127.0.0.1` and `localhost` are different origins. The included server scripts bind to loopback. `setup` creates a demo `.env.local` without overwriting an existing file or printing secrets.
 
-In `/workspace`:
+**Try the agency workflow first.** Open [One template, two client quizzes](http://127.0.0.1:3577/?example=agency#agency). Expand **Edit this client’s quiz** and change Northwind’s headline. Switch to **Cedar Fitness** to check its copy, then return to **Northwind Design**. Both clients are fictional. Reloading clears preview edits.
 
-1. Continue as fictional customer Alice and create a demo workspace.
+Choose **Download offline quiz**. Open `northwind-design-first-appointment.html` in a browser to play it. Nothing gets booked. Keep the original file to import the same quiz into this local demo.
+
+**Using a hosted builder?** Check the hint under **Admin → Templates → Import quiz**. If it mentions offline quizzes, use that same original download. If your installation asks for JSON, choose **Need a JSON file? → Download quiz data (JSON)** in the demo editor for `consultation-first-appointment.quiz.json`. Only the wording carries over. Check each answer and the selected client before sharing.
+
+**Changing the sample name won’t rename your saved builder.** To share the quiz with one client in the [local walkthrough](EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client), follow these steps.
+
+1. Choose **Open agency admin** to open [quiz setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz) in a new tab. Your edits stay in the original tab. Nothing transfers automatically. Choose **Explore as Alice**, then **Load Forma Studio → Save changes** or keep your existing brand.
+2. In a separate private browser profile, open [the workspace](http://127.0.0.1:3577/workspace). Choose **Continue as Bob → Create demo workspace**. Find Bob’s full account reference in **Credits & account**.
+3. In Alice’s Admin tab, choose **Continue to Templates → Import quiz**. Open the original `northwind-design-first-appointment.html`. In **Review imported quiz**, check the template name and headline. Only the quiz wording carries over. Remove any private details you typed. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**.
+4. As Bob, open **Your apps → Refresh templates**. Find **First appointment** under **Campaign templates**. If Alice saved a different name, look for that name. Your saved brand and published templates persist locally.
+
+For an existing copy, read the [upgrade notes](HOSTED_PILOT.md#choose-the-right-upgrade-path) before moving any data.
+
+For a simple personal app, open [the workspace](http://127.0.0.1:3577/workspace).
+
+1. Choose **Continue as Bob → Create demo workspace**. If you already have a workspace, choose **Your apps**. Use a separate browser profile if you are signed in as Alice, the agency administrator.
 2. Describe an app, follow its simulated build, and open the preview.
 3. Edit the app or choose **Publish demo** to exercise the publication UI.
 4. Return to **Your apps**, sign out, and sign in again to reopen the saved app.
-5. Sign in as Bob to explore a separate customer workspace.
+5. Sign out and choose **Continue as Cara**. Create her demo workspace if needed. Check that Bob’s app is absent.
 
-Demo app metadata and account bindings persist in SQLite across sign-out and server restart. The preview uses curated examples or a generic template; no LLM creates its contents. Generation, credits, and publication are simulated. The demo exposes no credit-pack offers or prices, creates no purchases, makes no provider calls, and does not publish a public website. Demo customers are available only on loopback.
+The demo saves app records and account bindings in SQLite across sign-out and server restart. Previews use curated examples or a generic template. The demo simulates generation, credits and publication without calling a provider, offering credit packs, charging anyone or publishing a website. Demo customers are available only on loopback.
 
 ## What's included
 
@@ -101,6 +116,10 @@ The starter saves a durable purchase intent before its one checkout dispatch. Th
 
 Whop checkout links can be reused. Preventing duplicate checkout creation in this app is not a guarantee of only one payment through a link. Unknown or abandoned purchases need manual reconciliation; there is no automatic cancellation, expiration recovery or blind retry. See [CUSTOMER_AUTH.md](CUSTOMER_AUTH.md#creator-credit-pack-checkout) for the contract and operational boundaries.
 
+Agency administrators can [start with a booking or funnel quiz and transfer it between builders](WHITE_LABEL.md#move-a-quiz-between-agency-builders). Each imported quiz starts as a draft. The administrator chooses its new audience before publishing. Client accounts, links, billing and application records stay with the original workspace.
+
+Clients can check their own pack balance. Open **Credits & account**. If you see **Usage and billing details**, expand it. Under **Creator workspace credits**, choose **Refresh usage and credits**. The creator usage API reports generation credits spent over the last 30 days, the current spendable balance, pending holds and the balance after holds. The client can still check these figures with a current creator key during an agency plan lapse. A request count can include work in progress. Gross generation usage excludes refunds and other charges. The pack view omits merchant balances and automatic billing settings. On older servers, a missing endpoint (404) allows a partial balance without usage or holds. An access refusal never triggers that fallback.
+
 Balances and recorded gross usage are observations, not invoices, spending caps, or proof of an isolated provider wallet. Before creating app state or dispatching a build, the customer server blocks a zero/negative balance, credits fully reserved for other work, or unknown funding information. The UI distinguishes **add credits**, **refresh after work finishes**, and **balance unavailable**; an unavailable reading never becomes zero. A positive balance is not a promise that a particular build will be admitted. Core remains responsible for every spending decision and existing workspace billing settings.
 
 ## Live readiness
@@ -121,7 +140,7 @@ The core creator-pack feature gate defaults to OFF. The starter exposes checkout
 
 Do not infer production readiness from a successful local demo, fixture checkout, unit test, sign-in or catalog read. Live calls can create workspaces, start real checkout sessions, consume credits and request deployments. Live provisioning can also invoke core account-setup jobs. Confirm the approved customer, spending policy and relevant backend support before enabling live writes. A real end-to-end payment and refund acceptance run remains required; fixture status changes are not payment evidence.
 
-No merge of all customers into one Team is required for this model. Operator-funded usage and partner-specific purchase attribution are possible future contracts, not capabilities shipped in this reference.
+Each creator funds their own workspace. The installation label identifies the agency on generated apps. It cannot change who pays or who receives the credits.
 
 ## Configuration
 
@@ -141,21 +160,26 @@ The customer backend targets **one Node process with persistent disk**. It uses 
 
 Customer state defaults to `.data/`, with separate demo and live databases. Creator keys and pending OIDC secrets are encrypted; profiles, prompts, transcripts and purchase journal entries still require protected disk and backups. Never publish databases, environment files, encryption keys, backups, private briefs, or old Git history with a source release.
 
-Public customer sign-in requires an explicitly configured HTTPS origin and reverse proxy. The original operator routes remain loopback-only. Preview embedding needs an approved HTTPS origin; a sandboxed preview may not support every authenticated app feature, so use its external preview link when needed. Incoming webhook routes remain disabled; this reference polls authenticated status reads instead.
+Public customer sign-in requires an explicitly configured HTTPS origin and reverse proxy. The original operator routes remain loopback-only. Incoming webhook routes remain disabled. The builder polls authenticated status endpoints.
+
+Embedded previews require an approved HTTPS origin. Anyone with a standard hosted preview link may be able to open it. For [private drafts of static apps](HOSTED_PILOT.md#private-drafts-for-static-apps), sign in as the creator, open the latest completed build and choose **View private draft**. A copied link alone does not grant access. After an edit, reopen the latest draft from the project. Share only the confirmed public URL after publishing.
+
+**If a build response gets lost**, keep the same tab and signed-in account open. The editor checks the original request once. Choose **Check build receipt** to check again. The builder never sends another prompt during those checks. If the reference stays unresolved, share the reference and approximate time privately with support. Opening another app won’t resolve the request.
+
+The tab saves only an opaque reference and, for edits, the local app ID under the signed-in customer’s ID in session storage. Where tab storage is unavailable, reloading removes the local reminder. Check **Your apps** and ask support to confirm the outcome before sending anything again. The server keeps its own record on the persistent volume. See [the recovery drill](HOSTED_PILOT.md#recover-a-build-or-edit).
 
 Ambiguous build or publication submissions remain held for reconciliation. Restarting the server does not clear those locks or justify repeating a potentially accepted operation. The UI labels unresolved app submissions **Needs review** and does not automatically retry writes. Purchase intent state also persists across restart; pending or uncertain checkout requests prevent another checkout and offer read-only status refresh. Automatic purchase checks stop after two minutes; manual refresh remains available.
 
 ## Checks
 
+Use a separate clean checkout, or run these checks **before** `npm run setup`. The hosted tests refuse to start if they find a local environment file. Keep any configured installation and its data intact. Use a POSIX shell, Node.js 22.23 or later, npm and OpenSSL with `-addext` support. Keep live credentials out of the test environment.
+
 ```sh
+npm ci --include=dev
 npm run typecheck
-npm run test:security
-npm run test:cli
-npm run test:builder
-npm run test:credits
-npm run test:customers
+npm test
 npm run build
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run test:e2e
 ```
 
@@ -163,6 +187,6 @@ Tests use local fixtures and temporary stores. Customer tests cover identity ver
 
 ## License and service boundary
 
-The original code and documentation in the public source export are licensed under the standard MIT text included as `LICENSE`. In the development repository, that release-specific file is `release/LICENSE`; the export maps it to `LICENSE`. This grant covers the exported originals and does not relicense private source history or files outside the export. Third-party dependencies retain their own licenses and notices, summarized in the exported `THIRD_PARTY_NOTICES.md`.
+The original starter code and documentation use the [MIT license](LICENSE). Third-party dependencies retain their own [licenses and notices](THIRD_PARTY_NOTICES.md).
 
 API access, hosted generation pipelines, credits and other managed Overskill services are separate from the source license. Brand and trademark permissions are separate as well. The MIT release does not provide access to private core code or imply that the hosted paid service has launched.

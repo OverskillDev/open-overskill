@@ -1,9 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ArrowUp, ShieldCheck, ArrowLeft } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ShieldCheck, ArrowLeft, PanelsTopLeft, RefreshCw, Copy, UserPlus } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
-import { palettes, type Dashboard, type Settings } from "@/lib/white-label";
+import { brandStyle, palettes, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
+import { TemplateEditor } from "./TemplateEditor";
+import { LogoEditor, LogoPreview, type LogoDraft } from "./LogoEditor";
+import brand from "./logo-editor.module.css";
 import s from "./operator.module.css";
 
 const presets = {
@@ -13,6 +16,133 @@ const presets = {
 } as const;
 
 type Identity = { user?: {id: string; name: string}; demoAvailable: boolean; loginAvailable: boolean };
+const credentialLabels: Record<string,string> = {
+  unprovisioned: "Awaiting setup", provisioning: "Setting up", ready: "Ready",
+  expired: "Expired", failed: "Setup failed", recovery_required: "Recovery required",
+};
+const utc = new Intl.DateTimeFormat("en-US", {
+  month:"short", day:"numeric", year:"numeric", hour:"2-digit", minute:"2-digit", hourCycle:"h23", timeZone:"UTC",
+});
+
+function CreatorLimit({label,count,limit}: {label:string; count:number; limit:number}) {
+  return <div className={s.creatorLimit}>
+    <dt>{label}</dt>
+    <dd>{count} / {limit}</dd>
+    <dd><progress aria-hidden="true" max={limit} value={Math.min(count,limit)}/></dd>
+    {count>=limit && <dd className={s.atLimit}>{count>limit ? "Over limit" : "Limit reached"}</dd>}
+  </div>;
+}
+
+// Every client uses the same address. Invitations never carry login or account details.
+function workspaceAddress() {
+  return typeof window === "undefined" ? "/workspace" : new URL("/workspace", window.location.origin).href;
+}
+
+function WorkspaceLink({onNotice}: {onNotice?:(message:string)=>void}) {
+  const [feedback, setFeedback] = useState("");
+  const notify = onNotice ?? setFeedback;
+  const address = workspaceAddress();
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(address);
+      notify("Workspace link copied.");
+    } catch {
+      notify("Select the workspace address and copy it manually.");
+    }
+  }
+  return <div className={s.workspaceLink}>
+    <code>{address}</code>
+    <button type="button" className={s.secondary} onClick={copyAddress}>
+      <Copy size={15} aria-hidden="true"/>Copy workspace link
+    </button>
+    {!onNotice && <small role="status">{feedback}</small>}
+  </div>;
+}
+
+type InvitationBrand = Pick<Settings,"name" | "support">;
+
+function InvitationMessage({brand, returning, disabled}: {
+  brand: InvitationBrand; returning: boolean; disabled: boolean;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [feedback,setFeedback] = useState("");
+  const message = [
+    returning ? "Welcome back to "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
+    workspaceAddress(),
+    returning
+      ? "Choose Continue securely and use the same verified account as before. Open Your apps to find saved work or finish setup if prompted."
+      : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
+    returning
+      ? "Check Credits & account for your balance and purchases. If your work is missing, contact us before starting over."
+      : "Setup is free. Your workspace starts with 0 credits. If we shared a template, open Your apps to try it. AI builds use paid credits. Check with us before buying a pack.",
+    "Need help? Contact "+brand.support,
+  ].join("\n\n");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(message);
+      setFeedback("Message copied. Send it privately to the client.");
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setFeedback("Copy the selected message manually, then send it privately.");
+    }
+  }
+  return <details className={s.invitationMessage} onToggle={()=>setFeedback("")}>
+    <summary>{returning ? "Preview return message" : "Preview invitation"}</summary>
+    <div>
+      <textarea ref={field} aria-label="Message to client" readOnly rows={9} value={message} />
+      <div className={s.buttons}>
+        <button className={s.secondary} type="button" disabled={disabled} onClick={copy}>
+          <Copy size={15} aria-hidden="true"/>Copy message
+        </button>
+        <small role="status">{feedback}</small>
+      </div>
+    </div>
+  </details>;
+}
+
+function ClientInvitations({invitations, disabled, onChange, onNotice, removalOnly, brand}: {
+  removalOnly?: boolean;
+  brand?: InvitationBrand;
+  invitations: ClientInvitation[]; disabled: boolean;
+  onChange: (change: {action:"invitation"; ref:string; active:boolean}, message:string)=>void;
+  onNotice: (message:string)=>void;
+}) {
+  return <section className={s.invitations} aria-labelledby="invitation-heading">
+    <h3 id="invitation-heading"><UserPlus size={17} aria-hidden="true"/>Client invitations</h3>
+    {removalOnly
+      ? <p>You can still remove access. New invitations and other changes require an active plan.</p>
+      : <p>Invite a client to grant access. Preview their message and send it privately. Only their approved account can sign in. No email is sent automatically.</p>}
+    {invitations.map(({ref,label,active,memberId,previouslyInvited})=>{
+      const account = removalOnly ? undefined : memberId;
+      const returning = previouslyInvited || !!account;
+      const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
+      const status = active ? (removalOnly || memberId ? "Access granted" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
+      return <article key={ref} className={s.invitationRow} aria-label={label} data-testid="invitation-row">
+        <div className={s.invitationName}>
+          <strong>{label}</strong>
+          {account && <small id={"invited-"+account}>{account}</small>}
+        </div>
+        <span key={status} className={s.invitationStatus} data-active={active}>{status}</span>
+        <button type="button" className={active ? s.secondary : s.cta} disabled={disabled}
+          aria-label={active ? "Remove access for "+label : action+" "+label}
+          aria-describedby={account ? "invited-"+account : undefined}
+          onClick={()=>{
+            const reference = account ? "\n\nAccount reference "+account : "";
+            if (active && !window.confirm("Remove builder access for "+label+"?"+reference+"\n\nThis signs the client out and blocks new sign-ins. Apps, credits and published sites stay in place. Pending work and checkouts can still finish.")) return;
+            onChange({action:"invitation",ref,active:!active}, active
+              ? "Removed builder access for "+label+"."
+              : label+" can sign in. Preview the message below and send it privately.");
+          }}>{action}</button>
+        {active && !removalOnly && brand && <InvitationMessage key={account ?? "new"}
+          brand={brand} returning={!!account} disabled={disabled}/>}
+      </article>;
+    })}
+    {!removalOnly && <WorkspaceLink onNotice={onNotice}/>}
+  </section>;
+}
+
+class InvalidTemplate extends Error {}
 async function request(path: string, id?: string, data?: object) {
   const response = await fetch(path, {
     method: data ? "POST" : "GET", cache: "no-store", redirect: "error",
@@ -20,23 +150,112 @@ async function request(path: string, id?: string, data?: object) {
     body: data ? JSON.stringify(data) : undefined,
   });
   const body = await response.json();
+  if (!response.ok && data && "action" in data && data.action === "template") {
+    if (response.status === 400 && body.code === "invalid_audience") {
+      throw new InvalidTemplate("This quiz wasn’t published. Refresh accounts, check each reference and remove unavailable recipients. Your wording is still in this tab.");
+    }
+    if (response.status === 400) throw new InvalidTemplate(body.error || "Review the template fields.");
+    // A known version conflict did not write anything. Preserve edits in this
+    // tab only. An identity or access error must still clear the dashboard.
+    if (response.status === 409 && ["stale_settings","stale_template","template_limit"].includes(body.code)) {
+      throw new InvalidTemplate("This quiz wasn’t published. "+body.error+" Download draft before reloading to keep your wording. Import it as a new quiz and choose an audience again.");
+    }
+  }
   if (!response.ok) throw new Error(body.error || "Unable to confirm access. Reload to check your session.");
   return body;
 }
 
-export function Admin({exampleId}: {exampleId?: string}) {
+function ActivationDraft({teamId, pending}: {teamId: number; pending: boolean}) {
+  const subject = pending ? "White label activation" : "White label eligibility";
+  const message = pending
+    ? `Please confirm activation and the approved number of creators for operator workspace ${teamId}. What steps remain before I invite clients?`
+    : `Please confirm whether operator workspace ${teamId} qualifies for white label. Which plan and terms apply, and how many creators can I invite?`;
+  return <SalesDraft subject={subject} message={message}/>;
+}
+
+// Before installation there is no verified workspace. Build a question from
+// fixed choices. Workspace-specific billing links stay in the signed-in console.
+export function FirstInstallationDraft() {
+  const [subscriber, setSubscriber] = useState(false);
+  const [clients, setClients] = useState("one client");
+  const opening = subscriber
+    ? "We already subscribe to Overskill. Does our current plan qualify for white label?"
+    : "Which plan would our agency need for white label?";
+  const message = `${opening} We’d like to try a branded builder with ${clients}. Please reply with the exact agency workspace number, price, renewal and cancellation terms, and how to get approval and activate it before installation.`;
+  return <div className={s.card}>
+    <div className={s.grid}>
+      <fieldset className={s.audience}>
+        <legend>Your agency</legend>
+        <label><input type="radio" name="subscription" checked={!subscriber} onChange={()=>setSubscriber(false)}/>I’m comparing plans</label>
+        <label><input type="radio" name="subscription" checked={subscriber} onChange={()=>setSubscriber(true)}/>I already subscribe to Overskill</label>
+      </fieldset>
+      <fieldset className={s.audience}>
+        <legend>Who would try the builder?</legend>
+        <label><input type="radio" name="clients" checked={clients==="one client"} onChange={()=>setClients("one client")}/>One client</label>
+        <label><input type="radio" name="clients" checked={clients==="two clients"} onChange={()=>setClients("two clients")}/>Two clients</label>
+      </fieldset>
+    </div>
+    <SalesDraft subject={subscriber ? "White label for an existing subscription" : "White label eligibility"} message={message}/>
+  </div>;
+}
+
+function SalesDraft({subject, message}: {subject:string; message:string}) {
+  return <section className={s.invitations} aria-labelledby="sales-draft">
+    <h3 id="sales-draft">Draft for sales@overskill.com</h3>
+    <p aria-live="polite" style={{userSelect:"all"}}>{message}</p>
+    <small>Review and send from your email app. Keep API keys and client details private.</small>
+    <DraftActions key={message} subject={subject} message={message}/>
+  </section>;
+}
+
+function DraftActions({subject, message}: {subject:string; message:string}) {
+  const [feedback, setFeedback] = useState("");
+  async function copyDraft() {
+    try {
+      await navigator.clipboard.writeText(message);
+      setFeedback("Message copied. Nothing was sent.");
+    } catch {
+      setFeedback("Select the message above and copy it manually.");
+    }
+  }
+  return <>
+    <div className={s.buttons}>
+      <a className={s.cta} href={`mailto:sales@overskill.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`}>Open email draft <ArrowUpRight size={15} aria-hidden="true"/></a>
+      <button type="button" className={s.secondary} onClick={copyDraft}><Copy size={15} aria-hidden="true"/>Copy message</button>
+    </div>
+    <p role="status">{feedback}</p>
+  </>;
+}
+
+export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId?: string; quizGuide?: boolean; hosted?: boolean}) {
   const example = findExample(exampleId);
   const [identity, setIdentity] = useState<Identity>();
   const [report, setReport] = useState<Dashboard>();
   const [draft, setDraft] = useState<Settings>();
+  // Undefined preserves the existing logo. Null explicitly clears it.
+  const [logoChange, setLogoChange] = useState<LogoDraft | null>();
+  const [decoding, setDecoding] = useState(false);
+  const [logoReset, setLogoReset] = useState(0);
+  const logo = logoChange === undefined ? draft?.logo : logoChange?.preview;
   const [tab, setTab] = useState("Builder");
+  const [templateDirty, setTemplateDirty] = useState(false);
   const [page, setPage] = useState(0);
+  const [loadedAt, setLoadedAt] = useState<Date>();
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(report?.settings);
+  const nextStep = useRef<HTMLHeadingElement>(null);
+  const [focusNextStep, setFocusNextStep] = useState(false);
+  useEffect(() => {
+    if (!focusNextStep) return;
+    nextStep.current?.focus({preventScroll:true});
+    nextStep.current?.parentElement?.scrollIntoView({block:"center", behavior:"instant"});
+    setFocusNextStep(false);
+  }, [focusNextStep]);
+  const dirty = logoChange !== undefined || JSON.stringify(draft) !== JSON.stringify(report?.settings);
+  const invalidColor = !!draft?.customColor && !/^#[0-9a-f]{6}$/i.test(draft.customColor);
 
-  async function refresh(action?: object, targetPage = 0) {
+  async function refresh(action?: object, targetPage = 0, message = "Saved. Changes apply to new requests.") {
     setBusy(true); setNotice(""); setError("");
     try {
       if (action && "persona" in action) await request("/api/customer/demo", undefined, action);
@@ -50,17 +269,28 @@ export function Admin({exampleId}: {exampleId?: string}) {
       const change = action && !("persona" in action) ? {...action, revision:report?.revision} : undefined;
       const data: Dashboard = await request("/api/operator?page="+targetPage, me.user.id, change);
       setReport(data); setDraft(data.settings); setPage(targetPage);
-      if (change) setNotice("Saved. Changes apply to new requests.");
+      setLoadedAt(new Date());
+      setLogoChange(undefined);
+      setTemplateDirty(false);
+      if ((hosted || (quizGuide && data.plan === "demo")) && action && "action" in action && action.action === "settings") setFocusNextStep(true);
+      if (change || tab === "Creators") setNotice(message);
     } catch (e) {
+      if (e instanceof InvalidTemplate) return e.message;
       setReport(undefined); setDraft(undefined);
       setError(e instanceof Error ? e.message : "Could not load the dashboard.");
     } finally { setBusy(false); }
   }
   useEffect(() => { void refresh(); }, []);
-  const edit = (update: Partial<Settings>) => setDraft(d => d && {...d, ...update});
+  const edit = (update: Partial<Settings>) => {
+    setNotice(""); setDraft(d => d && {...d, ...update});
+  };
+  function updateLogo(next: LogoDraft | null) {
+    setNotice("");
+    setLogoChange(next === null && !report?.settings.logo ? undefined : next);
+  }
   const active = report?.status === "active";
   return <main className={s.shell}>
-    <header className={s.top}><a href="/white-label"><ArrowLeft size={15}/> White label</a><div><a href="/workspace">Open builder <ArrowUpRight size={15}/></a><ThemeToggle /></div></header>
+    <header className={s.top}><a href="/white-label"><ArrowLeft size={15}/> White label</a><div><a href="/workspace">{hosted ? "Account" : "Open builder"} <ArrowUpRight size={15}/></a><ThemeToggle /></div></header>
     <div className={s.wrap}>
       <div className={s.kicker}>Operator console</div>
       <h1>Builder settings</h1>
@@ -68,42 +298,117 @@ export function Admin({exampleId}: {exampleId?: string}) {
       {error && <div role="alert" className={s.card}><p>{error}</p><a className={s.cta} href="/admin">Reload settings</a> <a href="/workspace">Switch account</a></div>}
       {busy && !report && <p role="status">Checking your access…</p>}
       {identity && !identity.user && !busy && <div className={s.card}><h2>Sign in to manage your builder</h2>
-        <p>Use the administrator identity configured for this installation.</p>
+        <p>{quizGuide && identity.demoAvailable
+          ? "Alice runs this demo agency. Set the builder brand here, then share your quiz with Bob, a sample client. Keep your quiz tab open."
+          : "Use the administrator identity configured for this installation."}</p>
         {identity.demoAvailable ? <button className={s.cta} onClick={() => void refresh({persona:"alice"})}>Explore as Alice <ChevronRight size={16}/></button> :
           identity.loginAvailable ? <a className={s.cta} href="/api/customer/login?return=admin">Sign in securely</a> : <a href="/white-label#setup">Connect identity first</a>}</div>}
-      {report && !active && <section className={s.card}>
-        <h2>{report.status === "approval_required" ? "Your plan qualifies. Activation is pending." : "Choose an eligible operator plan"}</h2>
-        <p>Confirm program access with sales before buying for this purpose. Send the workspace number above. Never send an API key.</p>
-        <a className={s.cta} href="mailto:sales@overskill.com?subject=White%20label%20activation">Request activation</a>
-        {report.upgradeUrl && <a className={s.secondary} href={report.upgradeUrl}>Review Ultra</a>}
-        <a href="/white-label">View requirements</a></section>}
+      {report?.restoredPilot && <section id="restored-pilot" className={s.recoveryNotice} role="status">
+        <h2>Restored pilot</h2>
+        <p>Purchases, app builds, edits and publishing stay closed on this copy. Reinviting a client lets them review saved work without restoring spending approval.</p>
+        <p>Check the client list, pauses and outstanding payments with your support team before you reinvite anyone.</p>
+        <a className={s.inline} href="/help#restored-pilot">Recovery help <ChevronRight size={15} aria-hidden="true"/></a>
+      </section>}
+      {report && !active && <section className={s.card} aria-busy={busy}>
+        {report.restoredPilot ? <p>Client invitations need an active plan. You can still remove access while support checks the plan. A plan change won’t reopen purchases or builds on this copy.</p> : <>
+          <h2 aria-live="polite">{report.status === "unavailable" ? "We couldn’t verify your plan" : report.status === "approval_required" ? "Your plan qualifies. Activation is pending." : "Choose an eligible operator plan"}</h2>
+          <p>{report.status === "unavailable" ? <>Check your connection and try again. If the problem persists, <a className={s.inline} href="mailto:support@overskill.com">contact support</a>. Avoid making another purchase.</> : report.status === "approval_required"
+            ? "No additional purchase is needed. Request activation for this workspace, then check again after approval."
+            : "Confirm eligibility with Sales first. Already subscribed or waiting for confirmation? Check Billing for this workspace. Don’t pay twice."}</p>
+          <p>Clients with current workspace access can review saved work and receipts. New builds, edits and purchases are paused. If client access expires, restore the agency plan first, then ask the client to verify their account and renew access.</p>
+          {!busy && (report.status === "contact_sales" || report.status === "approval_required") && report.teamId &&
+            <ActivationDraft teamId={report.teamId} pending={report.status === "approval_required"}/>}
+          {!busy && report.status === "contact_sales" && (report.upgradeUrl
+            ? <p>Sign in to Overskill as the administrator of workspace <strong>{report.teamId}</strong> and select it first. If a different or new workspace appears, stop and contact support. Before paying, confirm the amount, billing period and renewal terms. Return here to check activation.</p>
+            : <p>No verified link is available. Ask Sales to confirm the purchase path for workspace {report.teamId} before paying.</p>)}
+        </>}
+        <div className={s.buttons}>
+          {!report.restoredPilot && !busy && report.status === "contact_sales" && report.upgradeUrl && <a className={s.secondary} href={report.upgradeUrl} target="_blank" rel="noopener noreferrer">{report.upgradeUrl === "https://www.overskill.com/account/billing" ? "Review billing" : "Review Ultra"} <ArrowUpRight size={15}/></a>}
+          <button className={s.secondary} disabled={busy} onClick={() => void refresh()}><RefreshCw size={15}/>{busy ? "Checking…" : "Check activation"}</button>
+          <a href="/white-label">View requirements</a>
+        </div>
+        {notice && <p role="status">{notice}</p>}
+        {!!report.invitations?.length && <ClientInvitations invitations={report.invitations} disabled={busy} removalOnly
+          onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
+      </section>}
       {active && draft && report && <>
-        <nav className={s.tabs} aria-label="Administration">{[["Builder",Settings2],["Creators",Users],["Activity",History]].map(([label,Icon]) =>
-          <button key={String(label)} disabled={busy} aria-pressed={tab===label} onClick={()=>{setTab(String(label)); setNotice("");}}><Icon size={16}/>{String(label)}</button>)}</nav>
-        <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing access." : "")}</div>
-        {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{ e.preventDefault(); void refresh({action:"settings", settings:draft}); }}>
-          <fieldset disabled={busy} className={s.card}>
+        <nav className={s.tabs} aria-label="Administration">{[["Builder",Settings2],["Templates",PanelsTopLeft],["Creators",Users],["Activity",History]].map(([label,Icon]) =>
+          <button key={String(label)} disabled={busy || decoding || (label==="Templates" && dirty)} aria-pressed={tab===label} onClick={()=>{
+            if (tab === label || (templateDirty && !window.confirm("Discard your unsaved template changes?"))) return;
+            setTemplateDirty(false); setTab(String(label)); setNotice("");
+          }}><Icon size={16}/>{String(label)}</button>)}</nav>
+        <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
+        {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{
+          e.preventDefault();
+          if (busy || decoding || !dirty || invalidColor) return;
+          const {logo: _saved, ...settings} = draft;
+          const logoPixels = logoChange === null ? null : logoChange?.pixels;
+          void refresh({action:"settings", settings, logoPixels});
+        }}>
+          <fieldset disabled={busy || decoding} className={s.card}>
             {example && report.plan === "demo" && <section className={s.example}>
               <div className={s.kicker}>Local walkthrough · {example.audience}</div>
-              <h2>{example.title}</h2>
-              <p>Load the sample brand into this form, then review and save. Your limits and help address stay the same.</p>
+              <h2>{quizGuide ? "Share your quiz with a client" : example.title}</h2>
+              <p>{quizGuide
+                ? <>Keep your brand, or load the sample and choose <strong>Save changes</strong> to replace your brand, logo and design instructions.</>
+                : "Load the sample brand into this form, then review and save. Your limits and help address stay the same."}</p>
               <button type="button" className={s.secondary} onClick={()=>{
                 const {name,mark,welcome,color,assistant,instructions} = example;
-                edit({name,mark,welcome,color,assistant,instructions});
+                updateLogo(null); setLogoReset(value => value + 1);
+                edit({name,mark,color,customColor:undefined,assistant,
+                  welcome:quizGuide ? "What would you like to help visitors choose?" : welcome,
+                  instructions:quizGuide ? "Design a short quiz with a clear result and next step for each answer. Use fictional examples and accessible controls." : instructions});
               }}>Load {example.name}</button>
-              {report.settings.name === example.name && !dirty && <p>Open <a className={s.inline} href="/workspace">/workspace</a> in a private window. Continue as Bob and choose <strong>{example.title}</strong>. Try the edit, publish the demo and sign back in.</p>}
+              {quizGuide ? !dirty && <div className={s.quizNext}>
+                <h3 tabIndex={-1} ref={nextStep}>{report.settings.name} · Set up your demo client</h3>
+                <p>Open this link in a private window to try the client’s side.</p>
+                <WorkspaceLink/>
+                <p>Choose <strong>Continue as Bob</strong> and create a demo workspace. Find Bob’s account reference in <strong>Credits &amp; account</strong>.</p>
+                <p>Back here as Alice, choose <strong>Import quiz</strong> in Templates and select your downloaded offline quiz.</p>
+                <button type="button" className={s.cta} onClick={()=>{ setNotice(""); setTab("Templates"); }}>
+                  Continue to Templates <ChevronRight size={16} aria-hidden/>
+                </button>
+              </div> : report.settings.name === example.name && !dirty && <p>Open <a className={s.inline} href="/workspace">/workspace</a> in a private window. Continue as Bob and choose <strong>{example.title}</strong>. Try the edit, publish the demo and sign back in.</p>}
             </section>}
             <h2>Brand & experience</h2>
             <details className={s.presets}><summary>Start with a template</summary>
               <small>Choose a starting point for the headline, assistant, color and design instructions. Review the preview before saving.</small>
               <div className={s.buttons}>{Object.entries(presets).map(([label,values])=>
-                <button type="button" key={label} className={s.secondary} onClick={()=>edit(values)}>{label}</button>)}</div>
+                <button type="button" key={label} className={s.secondary} onClick={()=>edit({...values,customColor:undefined})}>{label}</button>)}</div>
             </details>
             <div className={s.row}><label>Builder name<input required maxLength={36} value={draft.name} onChange={e=>edit({name:e.target.value})}/></label>
             <label>Initials<input placeholder="OS" maxLength={3} value={draft.mark} onChange={e=>edit({mark:e.target.value})}/></label></div>
+            {report.plan === "demo" && <small>New demo builds and edits use your saved builder name. A published demo keeps its previous name until the client publishes the updated app.</small>}
+            <div data-brand={draft.color} style={brandStyle(draft)}>
+              <LogoEditor key={report.revision + "-" + logoReset} logo={logo} initials={draft.mark}
+                onChange={updateLogo} decoding={decoding} onDecoding={setDecoding}/>
+            </div>
             <label>Sign-in headline<input required maxLength={80} value={draft.welcome} onChange={e=>edit({welcome:e.target.value})}/></label>
-            <div className={s.colors} role="group" aria-label="Accent color">{Object.entries(palettes).map(([name,[hex]])=>
-              <button key={name} type="button" aria-label={name} title={name} aria-pressed={draft.color===name} style={{backgroundColor:hex}} onClick={()=>edit({color:name as Settings["color"]})}>{draft.color===name && <Check size={18}/>}</button>)}</div>
+            <div className={brand.color}>
+              <label htmlFor="brand-hex">Brand hex color</label>
+              <div className={brand.colorRow}>
+                <div className={brand.exact}>
+                  <input id="brand-hex" type="text" maxLength={32} pattern="#[0-9a-fA-F]{6}" placeholder="#7252db"
+                    spellCheck={false} autoCapitalize="none" autoComplete="off" aria-invalid={invalidColor}
+                    aria-describedby={invalidColor ? "brand-color-error" : "brand-color-help"}
+                    value={draft.customColor ?? ""} onChange={e=>edit({customColor:e.target.value || undefined})}/>
+                  <input type="color" aria-label="Choose brand color"
+                    value={!invalidColor && draft.customColor ? draft.customColor : palettes[draft.color][0]}
+                    onChange={e=>edit({customColor:e.target.value})}/>
+                </div>
+                <div className={s.colors} role="group" aria-label="Accent color">
+                  {Object.entries(palettes).map(([name,[hex]])=>{
+                    const selected = !draft.customColor && draft.color===name;
+                    return <button key={name} type="button" aria-label={name} title={name} aria-pressed={selected}
+                      style={{backgroundColor:hex}} onClick={()=>edit({color:name as Settings["color"],customColor:undefined})}>
+                      {selected && <Check size={18}/>}
+                    </button>;
+                  })}
+                </div>
+              </div>
+              {invalidColor && <small id="brand-color-error" role="alert" className={brand.error}>Enter # and six hex digits, like #7252db, or clear the field to use a preset.</small>}
+              <small id="brand-color-help">This color applies to your builder and help center. Campaigns start with the {draft.color} preset. Clients can choose their own.</small>
+            </div>
             <label>Assistant name<input required maxLength={28} value={draft.assistant} onChange={e=>edit({assistant:e.target.value})}/></label>
             <label>Design instructions<input placeholder="Use clear headings and generous spacing." maxLength={500} value={draft.instructions} onChange={e=>edit({instructions:e.target.value})}/></label>
             <small>Sent with each new build and edit. Keep private data and credentials out.</small>
@@ -112,41 +417,125 @@ export function Admin({exampleId}: {exampleId?: string}) {
             <div className={s.pair}><label>Saved apps<input required type="number" min="1" max="100" value={draft.appLimit || ""} onChange={e=>edit({appLimit:Number(e.target.value)})}/></label>
             <label>Builds per day<input required type="number" min="1" max="1000" value={draft.dailyLimit || ""} onChange={e=>edit({dailyLimit:Number(e.target.value)})}/></label></div>
             <small>Each build or edit counts once. The daily count resets at midnight UTC. Lowering limits keeps existing apps and credits.</small>
-            <div className={s.buttons}><button className={s.cta} disabled={!dirty}>Save changes</button><button type="button" disabled={!dirty} onClick={()=>setDraft(report.settings)}>Discard</button></div>
+            <div className={s.buttons}><button className={s.cta} disabled={!dirty || invalidColor}>Save changes</button><button type="button" disabled={!dirty} onClick={()=>{
+              setDraft(report.settings); setLogoChange(undefined); setLogoReset(value => value + 1); setNotice("");
+            }}>Discard</button></div>
           </fieldset>
-          <aside className={s.side} data-brand={draft.color}>
+          <aside className={s.side} data-brand={draft.color} style={brandStyle(draft)}>
             <div className={s.card}>
-              <div className={s.kicker}>Live preview</div>
+              <div className={s.kicker}>Brand preview</div>
               <div className={s.preview}>
-                <strong><b>{draft.mark || "‹/›"}</b>{draft.name}</strong>
+                <strong>{logo ? <LogoPreview src={logo}/> : <b>{draft.mark || "‹/›"}</b>}{draft.name}</strong>
                 <h2>{draft.welcome}</h2>
-                <div className={s.prompt}><Sparkles size={16}/> Ask {draft.assistant}<b><ArrowUp size={16}/></b></div>
+                <div className={s.assistant}><Sparkles size={16} aria-hidden="true"/>Assistant · {draft.assistant || "Choose a name"}</div>
                 <small>Powered by Overskill</small>
               </div>
-              <small>Sign-in and assistant preview. Open the builder after saving to see it in context.</small>
+              {!hosted ? <small>Save your changes, then choose Open builder to see your brand in the workspace.</small>
+                : busy || decoding || dirty ? <small>Only you can see these edits until you save.</small>
+                : <section className={s.quizNext} aria-labelledby="client-sign-in">
+                  <h3 id="client-sign-in" tabIndex={-1} ref={nextStep}>Check client sign-in</h3>
+                  <p>Copy the link and open it in a private window to see how clients sign in to <strong>{report.settings.name}</strong>. This window stays signed in as administrator.</p>
+                  <WorkspaceLink/>
+                  <p>{!report.invitations
+                    ? "Ask your host to confirm the client’s account before sending the link privately."
+                    : report.invitations.some(client=>client.active)
+                      ? "Check invitations and paused accounts in Creators before sending the link privately."
+                      : "Invite an approved client in Creators before sending the link privately."}</p>
+                  <div className={s.handoffActions}>
+                    {report.invitations && <button type="button" className={s.cta} onClick={()=>{
+                      setNotice(""); setTab("Creators"); setFocusNextStep(true);
+                    }}>Go to Creators <ChevronRight size={16} aria-hidden="true"/></button>}
+                    <a className={s.inline} href="/help" target="_blank" rel="noopener noreferrer">Client help <ArrowUpRight size={15} aria-hidden="true"/></a>
+                  </div>
+                </section>}
             </div>
             <div className={s.card}><h2><ShieldCheck size={18}/> Access & billing</h2><p>Creators fund their own workspaces. Limits control activity and never grant credits.</p>
               <ul className={s.checks}>
                 <li>{report.plan==="demo" ? "Demo mode" : "Operator access confirmed"}</li>
                 <li>{report.settings.name==="Open Overskill" ? "Choose a builder name" : "Brand saved"}</li>
                 <li>{report.settings.support==="support@overskill.com" ? "Set your public help address" : "Help address saved"}</li>
-                <li>Verify the creator journey before launch</li>
+                <li>{report.restoredPilot ? "Check existing receipts with support. Keep checkout closed." : report.plan==="demo" ? "Verify the creator journey before launch" : "Check creator checkout separately. Ask an approved tester to verify pack availability in Credits & account."}</li>
               </ul>
               <a className={s.inline} href="/white-label#setup">Setup and administration <ChevronRight size={15}/></a>
-              {report.plan !== "demo" && <a className={s.inline} href="https://www.overskill.com/account/billing">Manage plan <ArrowUpRight size={15}/></a>}</div>
+              {report.plan !== "demo" && <>
+                <p>Check Billing for renewal or cancellation dates. If the plan ends, clients can review saved work and receipts while their workspace access is current. Builds, changes and purchases pause until the plan is active again.</p>
+                <div className={s.buttons}>
+                  <a className={s.inline} href="https://www.overskill.com/account/billing" target="_blank" rel="noopener noreferrer">Manage plan <ArrowUpRight size={15}/></a>
+                  <button type="button" className={s.secondary} disabled={busy || dirty || decoding} onClick={() => void refresh()}><RefreshCw size={15}/> Check activation</button>
+                </div>
+              </>}</div>
           </aside>
-        </form> : tab === "Creators" ? <section className={s.card}>
-          <h2>Creators · {report.total}</h2>
-          <p>Pause new setup, purchases, builds and publishing. Open checkouts, existing apps and pending work are unaffected.</p>
-          {report.members.map(member=><div key={member.id} className={s.member}><div><strong>{member.name}</strong><small>{member.id}</small><small>{member.paused ? "Paused" : member.state.replaceAll("_"," ")} · {member.apps} apps · {member.builds} builds today</small>
-            {member.expiresAt && <small>Access expiry · {new Date(member.expiresAt).toLocaleString()}</small>}
-            {member.recovery === "recover" && <button className={s.inline} disabled={busy || dirty} onClick={()=>void refresh({action:"lookup",target:member.id},page)}>Refresh workspace binding</button>}
-            {member.recovery && <button disabled={busy || dirty} className={s.inline} onClick={()=>{
-              if (member.recovery==="recover" && !window.confirm("Replace the lost credential for "+member.id+"? This revokes the previous key and keeps its expiry.")) return;
-              void refresh({action:member.recovery,target:member.id},page);
-            }}>{member.recovery === "lookup" ? member.state==="expired" ? "Check interrupted renewal" : "Locate existing workspace" : "Recover lost access"}</button>}</div>
-            {member.id===identity?.user?.id ? <small>You</small> : <button disabled={dirty || busy} className={s.secondary} onClick={()=>void refresh({action:"access",target:member.id,paused:!member.paused},page)}>{member.paused ? "Resume" : "Pause"}</button>}</div>)}
-          <div className={s.buttons}><button disabled={busy || dirty || !page} onClick={()=>void refresh(undefined,page-1)}>Previous</button><button disabled={busy || dirty || 25*(page+1)>=report.total} onClick={()=>void refresh(undefined,page+1)}>Next</button></div>
+        </form> : tab === "Templates" ? <TemplateEditor key={report.revision} report={report} quizGuide={quizGuide && report.plan === "demo"}
+          busy={busy} onDirty={setTemplateDirty} onOpen={()=>setNotice("")}
+          onBrowse={async index=>{
+            const latest: Dashboard = await request("/api/operator?page="+index, identity?.user?.id);
+            if (latest.status !== "active" || !!latest.invitations !== !!report.invitations) throw new Error("Check your access. Download draft before reloading to keep your wording.");
+            return { members:latest.members, total:latest.total, invitations:latest.invitations, revision:latest.revision };
+          }}
+          onChange={(change,message)=>refresh(change,page,message)} /> : tab === "Creators" ? <section className={s.card} aria-labelledby="creator-heading" aria-busy={busy}>
+          <div className={s.creatorHeader}>
+            <div><h2 id="creator-heading" tabIndex={-1} ref={nextStep}>Creator access & usage</h2>
+              {loadedAt && <small>Loaded <time dateTime={loadedAt.toISOString()}>{utc.format(loadedAt)} UTC</time></small>}
+            </div>
+            <button className={s.secondary} disabled={busy || dirty}
+              onClick={()=>void refresh(undefined,page,"Creator accounts refreshed.")}><RefreshCw size={15}/> Refresh creators</button>
+          </div>
+          {report.invitations && <ClientInvitations invitations={report.invitations} brand={report.settings} disabled={busy || dirty}
+            onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
+          <div className={s.creatorGuide}>
+            <p>Build requests include edits and pending submissions. They reset at midnight UTC and count separately from credits. The saved app limit still allows edits. In supervised pilots, each edit needs separate approval.</p>
+            <p>{report.restoredPilot ? "Confirm access with each client. Reinviting leaves existing pauses in place. Checkout, builds, edits and publishing remain closed here." : report.invitations ? "Pause blocks new purchases, builds and publishing. Clients can still sign in to review their work. Remove access signs them out. Reinviting keeps any pause in place." : "Pausing blocks new setup, purchases, builds and publishing. Open checkouts and pending work can continue. Creators keep their apps and credits."}</p>
+          </div>
+          {report.members.map(member=>{
+            const self = member.id === identity?.user?.id;
+            const client = report.invitations?.find(i=>i.memberId===member.id);
+            const removed = report.invitations !== undefined && !client?.active;
+            const name = report.invitations && !self ? client?.label ?? "Former client" : member.name;
+            return <article key={member.id} className={s.creatorRow} data-testid={self ? "operator-row" : "creator-row"}
+              aria-labelledby={"member-"+member.id}>
+              <div className={s.creatorName}>
+                <h3 id={"member-"+member.id}>{name}</h3>
+                {report.invitations && !self && <span>Profile · <bdi>{member.name}</bdi></span>}
+                <small id={"reference-"+member.id}>{member.id}</small>
+              </div>
+              {self ? <span className={s.adminLabel}>Administrator · You</span> : <>
+                <div className={s.creatorAccess}>
+                  {removed ? <span className={s.removedStatus}>Sign-in removed{member.paused ? " · Paused" : ""}</span> :
+                    <span className={s.accessStatus} data-paused={!!member.paused} key={member.paused}>Agency access · <span>{member.paused ? "Paused" : "Enabled"}</span></span>}
+                  <small>Workspace · {credentialLabels[member.state] ?? "Check status"}</small>
+                  {member.expiresAt && <small>Access expiry · <time dateTime={member.expiresAt}>{utc.format(new Date(member.expiresAt))} UTC</time></small>}
+                </div>
+                <dl className={s.creatorLimits}>
+                  <CreatorLimit label="Saved apps" count={member.apps} limit={report.settings.appLimit}/>
+                  <CreatorLimit label="Build requests today" count={member.builds} limit={report.settings.dailyLimit}/>
+                </dl>
+                {!removed && <button disabled={dirty || busy} className={s.secondary} aria-describedby={"member-"+member.id+" reference-"+member.id}
+                  onClick={()=>void refresh({action:"access",target:member.id,paused:!member.paused},page,
+                    member.paused ? "Resumed access for "+name+"." : "Paused new actions for "+name+".")}>
+                  {member.paused ? "Resume" : "Pause"}
+                </button>}
+                {!removed && member.recovery && <div className={s.recoveryActions}>
+                  <span>{member.recovery === "lookup"
+                    ? "Match the full account reference with the client. This check only looks for their existing workspace."
+                    : "Workspace found. Confirm the account reference with the client before replacing lost access."}</span>
+                  {member.recovery === "recover" && <button className={s.inline} disabled={busy || dirty} onClick={()=>void refresh({action:"lookup",target:member.id},page,"Workspace verified again. Access is unchanged.")}>Refresh workspace binding</button>}
+                  <button disabled={busy || dirty} className={s.inline} aria-describedby={"member-"+member.id+" reference-"+member.id} onClick={()=>{
+                    if (member.recovery==="recover" && !window.confirm("Restore access for "+name+"?\n\nAccount reference "+member.id+"\n\nThis revokes the previous key, keeps its expiry and preserves the client’s workspace and credits.")) return;
+                    void refresh({action:member.recovery,target:member.id},page,member.recovery==="lookup"
+                      ? "Workspace located. Access is unchanged."
+                      : "Access restored. Ask the client to choose Check workspace status.");
+                  }}>{member.recovery === "lookup" ? member.state==="expired" ? "Check interrupted renewal" : "Locate existing workspace" : "Recover lost access"}</button>
+                </div>}
+              </>}
+            </article>;
+          })}
+          <div className={s.creatorPages}>
+            <small>Page {page+1} of {Math.max(1,Math.ceil(report.total/25))} · {report.total} {report.total===1 ? "account" : "accounts"} including you</small>
+            {report.total>25 && <div>
+              <button className={s.secondary} disabled={busy || dirty || !page} onClick={()=>void refresh(undefined,page-1,"Loaded page "+page+".")}>Previous</button>
+              <button className={s.secondary} disabled={busy || dirty || 25*(page+1)>=report.total} onClick={()=>void refresh(undefined,page+1,"Loaded page "+(page+2)+".")}>Next</button>
+            </div>}
+          </div>
         </section> : <section className={s.card}><h2>Latest 10 changes</h2>{!report.history.length && <p>No changes yet.</p>}{report.history.map((item,i)=><div key={i} className={s.member}><strong>{item.action} {item.target}</strong><small>{new Date(item.at).toLocaleString()}</small></div>)}</section>}
       </>}
     </div>

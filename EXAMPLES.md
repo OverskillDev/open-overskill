@@ -1,10 +1,31 @@
 # Run your first white-label builder
 
-Try a branded builder from both sides. Alice runs the installation. Bob builds an app for his audience. The three examples use fictional data, scripted edits and a private demo preview. No account, API key, card or live generation is needed.
+Try a branded builder from both sides. Alice runs the installation. Bob and Cara are independent clients. The examples use fictional data and private demo previews. No account, API key, card or live generation is needed.
+
+## Take a quiz from the preview to a client
+
+[Start a clean demo](#start-a-clean-demo) and open [One template, two client quizzes](http://127.0.0.1:3577/?example=agency#agency). Northwind and Cedar are fictional examples. **Changing the sample name won’t rename your saved builder.** Reloading the preview clears your edits. The brand you save in Admin, templates you publish and apps you build stay in your local installation.
+
+1. With **Northwind Design** selected, expand **Edit this client’s quiz**. Keep **First appointment** as the starting template. Set **Quiz headline** to *Find your first consultation* and **Button text** to *Choose a time*.
+2. Pick an answer, click **Choose a time**, then select **Tuesday at 10 am**. You’ll see the time you picked. The quiz sends nothing to HighLevel and books no appointment. On a phone, **Try quiz** takes you to the preview and **Go to editor** takes you back.
+3. Switch to **Cedar Fitness**. Check that its gym quiz still has its original wording. Return to **Northwind Design** and check your headline.
+4. Choose **Download offline quiz**. Keep `northwind-design-first-appointment.html`. You can open it in a browser to play the quiz and see the builder and client names. Use this same unmodified file for the local import.
+5. Choose **Open agency admin**. The [quiz setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz) opens in a new tab. Your edits stay in the original tab. Nothing transfers automatically. Choose **Explore as Alice**, then **Load Forma Studio → Save changes** or keep your existing saved brand.
+6. In a separate private browser profile, open the [workspace](http://127.0.0.1:3577/workspace) and choose **Continue as Bob → Create demo workspace**. Find Bob’s full account reference in **Credits & account**.
+7. Return to Alice’s Admin tab. Choose **Continue to Templates → Import quiz** and open Northwind’s original HTML download. In **Review imported quiz**, check the template name and the headline *Find your first consultation*. Remove any private details in the wording. The draft has no audience. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**. **All active creators** would include future clients.
+8. As Bob, open **Your apps** and choose **Refresh templates**. Under **Campaign templates**, choose **First appointment** or the name Alice saved. Enter *Northwind Design* and choose Lagoon. To try pausing here, leave the main link blank, choose **Save for later** and wait for **Quiz saved**. Sign out, continue as Bob and choose **Resume quiz**. Set **Booking or funnel URL** to `https://book.example.com/northwind`. Choose **Build from template**, try the quiz and choose **Publish demo**. Reopen the saved app from **Your apps**. In a separate profile, create Cara’s demo workspace and confirm she cannot see the template or open Bob’s app.
+
+**Which file works where?** You can play the original file from **Download offline quiz** and use that same file in **Admin → Templates → Import quiz** in this version. Check the name first. If you have `cedar-fitness-first-appointment.html`, that’s Cedar’s quiz. Switch back to Northwind before downloading again. If an older builder asks for JSON, choose **Edit this client’s quiz → Need a JSON file? → Download quiz data (JSON)**. Northwind’s file is `consultation-first-appointment.quiz.json` and Cedar’s is `fitness-first-appointment.quiz.json`. Both local and hosted Admin accept quiz JSON, including files downloaded from the template library.
+
+**What changes?** Import copies the quiz wording into a new draft. The original file stays as it was. Branding, client names, selected answers, accounts, domains and booking or CRM links stay out of the import. Anything you type into the wording itself carries over.
+
+**How would the gym get an actual booking?** Both the on-screen quiz and the downloaded file use the same sample times. Switching clients clears your time selection. The file keeps the wording, so you can play again offline. For an approved live app, the gym would choose its own HighLevel calendar or ClickFunnels page, check each answer’s link, publish the app and verify a test booking in the right account. The visitor finishes on that page. A link alone cannot connect accounts or sync quiz answers. [Check where leads arrive](WHITE_LABEL.md#verify-where-leads-arrive).
+
+For a second campaign shared with both clients, follow [the next agency exercise](#run-an-agency-with-two-clients).
 
 ## Pick a use case
 
-Start at [openoverskill.com](https://openoverskill.com/#examples) to preview all three examples without installing anything. To save a brand and try the operator and creator workflows, run the local demo below.
+[Start the local demo](#start-a-clean-demo) to try the examples, save a brand and explore the operator and creator workflows.
 
 | Builder | What a creator makes | What to try in the app | Suggested edit |
 | --- | --- | --- | --- |
@@ -16,26 +37,41 @@ The links above open your own local server once it is running. On the overview, 
 
 ## Start a clean demo
 
-Use Node.js 22.23 or later. Start in a new folder with no live service configuration or credentials. Leave any existing installation and its storage alone.
+Use Node.js 22.23 or later. Run these commands from a clean checkout of the starter version that includes this walkthrough, with no live service configuration or credentials. Leave any existing installation and its storage alone.
 
 ```sh
-git clone https://github.com/OverskillDev/open-overskill.git
-cd open-overskill
-npm ci
+npm ci --include=dev
 npm run setup
 npm run doctor -- --customer
 ```
 
 Check that the doctor says `ready: true`, `demo: true` and `target: "customer"` in its JSON output. If it reports live mode, stop and check your shell and local configuration. Then run `npm run dev` and open [the overview](http://127.0.0.1:3577/). The setup command preserves an existing configuration. Use exactly the same host and port in each window.
 
-## 1. Set up the operator
+## Run an agency with two clients
+
+Use a local build that includes the **Templates** tab. Use three browser profiles or keep Alice in one browser and switch between Bob and Cara by signing out in a second browser. Tabs in one profile share a sign-in.
+
+1. **As Alice**, open [agency setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz). Choose **Explore as Alice** if prompted. Keep your saved brand or choose **Load Forma Studio**. For the sample, try **Upload logo** with a small square PNG or JPEG, enter `#341C72` in **Brand hex color** and set **Support email** to `help@example.invalid`. Allow at least two daily builds per client. Review the preview and choose **Save changes**. In a private window check the [builder](http://127.0.0.1:3577/workspace) and the email link in [Help](http://127.0.0.1:3577/help). The sample address cannot receive mail.
+2. Choose **Continue to Templates → New template**. Name it *Growth strategy quiz*. Change the headline to *Find your growth strategy*. Try **Book more calls** in the visitor preview. For this shared sample, choose **All active creators** and **Publish template**. Anyone with an active creator workspace can use it, including future clients.
+3. **As Bob**, open [the builder](http://127.0.0.1:3577/workspace) and choose **Continue as Bob → Create demo workspace** if needed. Returning creators can open **Your apps**. Choose *Growth strategy quiz* under **Campaign templates**. Enter *Northwind Design*, choose Lagoon and use `https://book.example.com/northwind`. Personalize the question and choose **Build from template**.
+4. Choose an answer in the app preview. Expand **Book a strategy call** to check the destination. Choose **Publish demo → Open demo**. This is a private sample. Copy that address into Alice’s browser and confirm it is unavailable.
+5. **As Cara**, repeat with *Cedar Fitness*, Peach and `https://funnel.example.com/cedar`. Confirm only Cara’s copy appears in **Your apps**. Neither demo sends answers, opens a booking site or contacts a CRM.
+6. **As Alice**, edit the quiz headline. Choose **Selected creators** and check Cara’s account reference. Publish version 2. Choose **Refresh templates** in each client’s workspace. Only Cara should see the new version under **Your apps**. Both saved apps keep the original headline. Withdraw the template and confirm it disappears from both clients’ pickers.
+7. **As Bob**, open the original app and choose **Edit campaign**. Change the link to `https://book.example.com/revised` and choose **Apply changes**. Check the destination and publish the demo again. Sign out and back in. Bob’s edit should remain. Cara’s destination should be unchanged.
+8. **As Bob**, choose **Custom domains** on the published demo, enter `quiz.northwind.test`, confirm **I manage this domain** and choose **Connect domain**. Inspect the sample CNAME, select **Simulate verification** and then **Make primary**. Reopen the app after signing in again. The demo models one address per client workspace. It never creates a public hostname. To free the example slot, select **Remove domain**, type the exact name and confirm. Cara’s workspace has its own independent slot.
+
+If someone joins while the template editor is open, choose **Refresh accounts**. If a build is refused after a template or campaign changed, refresh the workspace or app, check the current version and link, then decide whether to submit again. Live generation uses credits. [See the operator handbook](WHITE_LABEL.md#share-agency-templates) for scope and recovery.
+
+## Baking school walkthrough
+
+### 1. Set up the operator
 
 1. In a regular browser window choose **Course creators → Set up this example**. You can also go directly to [the Crumb Studio setup](http://127.0.0.1:3577/admin?example=academy).
-2. Choose **Explore as Alice** and **Load Crumb Studio**. Review the preview, assistant name, design instructions, initials and color. Loading fills a draft. It leaves the help address and existing limits alone.
+2. Choose **Explore as Alice** and **Load Crumb Studio**. Loading an example clears the draft logo and custom accent while preserving the help address and limits. Choose **Discard** to restore the saved brand or [add your own artwork and color](WHITE_LABEL.md#brand-your-builder) before saving.
 3. Set a public help address such as `help@example.invalid`. Allow at least one saved app and two daily builds for the walkthrough. Choose **Save changes**. This applies to the whole demo installation. Note your earlier settings if you want to restore them.
 4. Leave Alice signed in. In a separate private window open [the creator workspace](http://127.0.0.1:3577/workspace). Confirm the Crumb Studio name and headline before continuing.
 
-## 2. Make a member app as Bob
+### 2. Make a member app as Bob
 
 1. Choose **Continue as Bob** and **Create demo workspace**. Returning creators can go straight to their apps. Demo credits have no monetary value.
 2. Choose **The Bread Club** below the prompt. Leave the suggested text unchanged and choose **Build app**. The preview shows the lesson, member club and live session. Mark the lesson complete.
@@ -43,7 +79,7 @@ Check that the doctor says `ready: true`, `demo: true` and `target: "customer"` 
 4. Choose **Publish demo → Open demo**. The link opens a private sample in Bob’s session. Copy its address into Alice’s window to verify it cannot open Bob’s app. It should also be unavailable after Bob signs out.
 5. Sign in as Bob again and reopen **The Bread Club** under **Your apps**. The guided edit and publication state persist. Individual sample checkmarks reset. Use **Credits & account** to inspect usage and **Help** to verify the support address.
 
-## 3. Manage access and repeat
+### 3. Manage access and repeat
 
 In Alice’s **Admin → Creators**, match Bob’s identifier and choose **Pause**. In Bob’s window attempt a new action and confirm it is refused. Choose **Resume** as Alice and retry as Bob. Check **Activity**. Pausing preserves existing apps and balances. It does not cancel previously opened payment links or revoke identity-provider access.
 
@@ -54,16 +90,14 @@ To try another brand, select it on the overview and repeat the draft and save st
 | Symptom | What to check |
 | --- | --- |
 | No Alice or Bob button | Use the loopback demo. Sign out or open a fresh profile. Public example pages do not provide customer accounts. |
-| Port already in use | Leave the existing process alone. Use a free port for both the origin and server, for example `OPEN_OVERSKILL_ORIGIN=http://127.0.0.1:3578 npx next dev --hostname 127.0.0.1 -p 3578`. Substitute that port in the links. |
+| Port already in use | Leave the existing process running. For port 3578, run `export OPEN_OVERSKILL_ORIGIN=http://127.0.0.1:3578` before `npm run doctor -- --customer`. After the demo checks pass, run `npx next dev --hostname 127.0.0.1 -p 3578` in the same shell. Use that port in every link. |
 | Generic preview | Start a new app and use the exact suggested prompt. Custom text uses a generic template. |
 | Missing setup button | Open the selected example from the overview in a demo installation. Check Alice’s session and the example identifier. |
 | No changes after loading | Save the reviewed draft in Admin and reload the creator window. A daily limit must cover both build and edit. |
-| Need to stop or start over | Press Control-C in the server terminal. Restart with `npm run dev` to keep your work. For an empty demo, use a separate checkout and unused data directory. |
+| Need to stop or start over | Press Control-C in the server terminal. Restart with the same origin and port to keep your work. For an empty demo, use a separate checkout and unused data directory. |
 
-## Verify and package
+## Verify the starter
 
-After `npm ci`, run `npm run typecheck`, `node --test tests/*.test.cjs`, `npm run build`, `npx playwright install chromium` and `npm run test:e2e`. The browser tests use isolated temporary servers, fictional identities and simulated provider responses. See [setup with a coding agent](SETUP_WITH_AN_AGENT.md) for prerequisites.
-
-To package only the interactive overview, run `npm run build:showcase -- /absolute/path/to/a-new-folder` after installation. The parent directory must exist. Verify the generated files with `SHOWCASE_DIR=/absolute/path/to/a-new-folder node --test tests/static-showcase.e2e.mjs`. Use a static HTTP server for that output. It contains no sign-in, server, customer data, payment routes or generation. Its metadata and links identify the Open Overskill reference. Change the canonical URL, share card and brand before adapting the page for a different organization.
+Use a separate clean checkout without environment files or service credentials. The hosted tests refuse the `.env.local` created by demo setup. After `npm ci --include=dev`, run `npm run typecheck`, `npm test`, `npm run build`, `npx playwright install chromium webkit` and `npm run test:e2e`. The browser tests use isolated temporary servers, fictional identities and simulated provider responses. See [setup with a coding agent](SETUP_WITH_AN_AGENT.md) for prerequisites.
 
 For hosted operation, review [the operator handbook](WHITE_LABEL.md), [identity and storage](CUSTOMER_AUTH.md) and [the integration components](COMPONENTS.md). Live generation, runtime and billing are managed services. Confirm availability and approval with Sales before purchasing for this purpose. The starter uses per-creator credit packs and retains attribution. A local demo does not grant resale rights.

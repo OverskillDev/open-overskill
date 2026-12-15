@@ -1,3 +1,11 @@
+// A return is a hint to check the signed-in buyer's latest order. Preserve
+// malformed or duplicate hints as empty so they can never resume checkout.
+export function purchaseReturnId(params: URLSearchParams): string | undefined {
+  const ids = params.getAll("purchase_id");
+  if (!ids.length) return undefined;
+  return ids.length === 1 && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ids[0]) ? ids[0] : "";
+}
+
 export type CreditMetricSource =
   | "credit_transaction_and_token_ledger_entry"
   | "team_credit_balance_excluding_expired_sources"
@@ -28,7 +36,7 @@ export interface CreatorUsageMeter {
     reservations: CreditMetric;
     available_for_admission: CreditMetric;
   };
-  whop: {
+  whop: null | {
     cached_balance: CreditMetric;
     pending_sync: CreditMetric;
     last_synced_at: string | null;
@@ -161,7 +169,12 @@ export function normalizeCreatorUsage(usage: unknown, teamId: number, { simulate
   const duration = Number((input.period as string).slice(0, -1)) * 24 * 60 * 60 * 1000;
   if (Date.parse(through) - Date.parse(from) !== duration || Date.parse(through) !== Date.parse(observedAt)) invalidMeter();
   const metrics = record(input.metrics), whop = record(input.whop), auto = record(input.auto_billing);
-  if (!metrics || !whop || !auto || whop.provider_authoritative !== false || whop.wallet_isolation !== "unverified" || input.spending_cap !== null || record(input.trial)?.status !== "requires_app_context" || record(input.refunds)?.status !== "not_reported" || record(input.net_charge)?.status !== "not_reported") invalidMeter();
+  // An explicit null identifies a workspace funded by packs. Missing or
+  // malformed provider data on other snapshots must still fail validation.
+  if (input.whop === null) {
+    if (auto?.status !== "not_reported") invalidMeter();
+  } else if (!whop || whop.provider_authoritative !== false || whop.wallet_isolation !== "unverified") invalidMeter();
+  if (!metrics || !auto || input.spending_cap !== null || record(input.trial)?.status !== "requires_app_context" || record(input.refunds)?.status !== "not_reported" || record(input.net_charge)?.status !== "not_reported") invalidMeter();
   if (auto.status !== "reported" && auto.status !== "not_reported") invalidMeter();
   for (const field of ["topup_enabled", "tier_upgrade_enabled", "overage_enabled"]) {
     if (auto[field] !== null && typeof auto[field] !== "boolean") invalidMeter();
@@ -174,12 +187,12 @@ export function normalizeCreatorUsage(usage: unknown, teamId: number, { simulate
     reservations: metric(metrics.reservations, "credit_transaction_pending_reservations", true),
     available_for_admission: metric(metrics.available_for_admission, "team_spendable_minus_pending_reservations"),
   };
-  const normalizedWhop: CreatorUsageMeter["whop"] = {
+  const normalizedWhop: CreatorUsageMeter["whop"] = whop ? {
     cached_balance: metric(whop.cached_balance, "token_balance_cache"),
     pending_sync: metric(whop.pending_sync, "token_balance_pending_deductions", true),
     last_synced_at: whop.last_synced_at === null ? null : timestamp(whop.last_synced_at),
     provider_authoritative: false, wallet_isolation: "unverified",
-  };
+  } : null;
   const { spendable, reservations, available_for_admission: available } = normalizedMetrics;
   if (available.status === "known") {
     if (spendable.value === null || reservations.value === null || available.value === null) invalidMeter();
@@ -187,8 +200,10 @@ export function normalizeCreatorUsage(usage: unknown, teamId: number, { simulate
     const tolerance = Number.EPSILON * Math.max(1, Math.abs(expected), Math.abs(spendable.value), Math.abs(reservations.value)) * 4;
     if (Math.abs(available.value - expected) > tolerance) invalidMeter();
   }
-  const known = [...Object.values(normalizedMetrics), normalizedWhop.cached_balance, normalizedWhop.pending_sync].filter(item => item.status === "known").length;
-  const status = known === 6 ? "ready" : known === 0 ? "unavailable" : "partial";
+  const measured = Object.values(normalizedMetrics);
+  if (normalizedWhop) measured.push(normalizedWhop.cached_balance, normalizedWhop.pending_sync);
+  const known = measured.filter(item => item.status === "known").length;
+  const status = known === measured.length ? "ready" : known === 0 ? "unavailable" : "partial";
   if (input.status !== status) invalidMeter();
   const meter: CreatorUsageMeter = {
     schema_version: 1, team_id: teamId, status, period: input.period as CreatorUsageMeter["period"],
@@ -211,14 +226,17 @@ export function hasUsableCreditSnapshot(snapshot: CreditAccountSnapshot | null):
     typeof snapshot.balance?.credits === "number" && Number.isFinite(snapshot.balance.credits);
 }
 
-export type WorkspaceFundingState = "unknown" | "empty" | "reserved" | "ready";
+export type WorkspaceFundingState = "unknown" | "negative" | "empty" | "reserved" | "ready";
 
 /** Customer onboarding/preflight only. Core still authorizes every real spend. */
 export function workspaceFundingState(snapshot: CreditAccountSnapshot | null): WorkspaceFundingState {
   if (!snapshot) return "unknown";
   const balance = snapshot.balance;
   if (!balance || balance.status === "unavailable" || typeof balance.credits !== "number" || !Number.isFinite(balance.credits)) return "unknown";
-  if (balance.credits <= 0) return "empty";
+  // Only the workspace balance can establish a deficit. Holds can temporarily
+  // make admission negative even when the underlying balance is still positive.
+  if (balance.credits < 0) return "negative";
+  if (balance.credits === 0) return "empty";
   if (snapshot.meter) {
     const available = snapshot.meter.metrics.available_for_admission;
     if (available.status !== "known" || typeof available.value !== "number" || !Number.isFinite(available.value)) return "unknown";

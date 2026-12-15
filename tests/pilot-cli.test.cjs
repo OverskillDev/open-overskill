@@ -30,7 +30,7 @@ function live(overrides = {}) {
   return Object.entries({
     OVERSKILL_MOCK: '0', OVERSKILL_LIVE_ENABLED: '1', OVERSKILL_PARTNER_API_KEY: secret,
     OPEN_OVERSKILL_OPERATOR_TOKEN: token, OPEN_OVERSKILL_CREATOR_EMAIL: email,
-    OVERSKILL_CREATOR_ID: 'private-stable-creator-id',
+    OVERSKILL_CREATOR_ID: 'private-stable-creator-id', OVERSKILL_PARTNER_SLUG:'fixture-studio',
     OVERSKILL_API_BASE: 'https://www.overskill.com', ...overrides,
   }).map(([key, value]) => `${key}=${value}`).join('\n');
 }
@@ -51,6 +51,7 @@ function customerLive(directory, overrides = {}) {
     OVERSKILL_MOCK: '0', OVERSKILL_LIVE_ENABLED: '1', OVERSKILL_PARTNER_API_KEY: secret,
     OPEN_OVERSKILL_OPERATOR_TOKEN: token, OVERSKILL_API_BASE: 'https://www.overskill.com',
     OPEN_OVERSKILL_ORIGIN: customerOrigin, OPEN_OVERSKILL_HOSTED: '1',
+    OPEN_OVERSKILL_CREATOR_SUBJECTS:'["invited-fixture"]', OVERSKILL_PARTNER_EMBED_ORIGINS:customerOrigin, OVERSKILL_PARTNER_SLUG:'test-studio',
     OPEN_OVERSKILL_ADMIN_SUBJECT:'owner-fixture', OPEN_OVERSKILL_PARENT_TEAM_ID:'48123',
     OPEN_OVERSKILL_OIDC_ISSUER: customerIssuer, OPEN_OVERSKILL_OIDC_CLIENT_ID: customerClient,
     OPEN_OVERSKILL_OIDC_CLIENT_SECRET: customerSecret, OPEN_OVERSKILL_ENCRYPTION_KEY: customerKey,
@@ -119,7 +120,7 @@ test('doctor identifies missing live fields without making a connection', () => 
   const report = JSON.parse(result.stdout);
   assert.equal(report.ready, false);
   assert.equal(report.demo, false);
-  assert.deepEqual(report.missing, ['OVERSKILL_LIVE_ENABLED', 'OVERSKILL_PARTNER_API_KEY', 'OPEN_OVERSKILL_OPERATOR_TOKEN', 'OPEN_OVERSKILL_CREATOR_EMAIL', 'OVERSKILL_CREATOR_ID']);
+  assert.deepEqual(report.missing, ['OVERSKILL_LIVE_ENABLED', 'OVERSKILL_PARTNER_API_KEY', 'OPEN_OVERSKILL_OPERATOR_TOKEN', 'OPEN_OVERSKILL_CREATOR_EMAIL', 'OVERSKILL_CREATOR_ID', 'OVERSKILL_PARTNER_SLUG']);
   noSecrets(result);
 });
 
@@ -231,6 +232,83 @@ test('customer doctor accepts explicit live configuration without operator creat
   assert.equal(JSON.parse(operator.stdout).target, undefined);
 });
 
+test('hosted doctor explains direct and managed admission without exposing accounts or changing access', () => {
+  const directory = fixture();
+  const env = customerLive(directory);
+  const direct = run('doctor', directory, env, ['--customer', '--production']);
+  assert.equal(direct.status, 0, direct.stdout);
+  const directHints = JSON.parse(direct.stdout).hints.join(' ');
+  assert.match(directHints, /Direct access.*without an owner invitation/);
+  assert.doesNotMatch(directHints, /OVERSKILL_PARTNER_SLUG/);
+  assert.doesNotMatch(directHints, /Managed invitations/);
+  const label = 'Private agency client';
+  const slug = 'private-assigned-slug';
+  const managed = run('doctor', directory, {
+    ...env,
+    OPEN_OVERSKILL_CREATOR_SUBJECTS: JSON.stringify([{ subject: 'invited-fixture', label }]),
+    OVERSKILL_PARTNER_SLUG: slug,
+  }, ['--customer', '--production']);
+  assert.equal(managed.status, 0, managed.stdout);
+  const managedHints = JSON.parse(managed.stdout).hints.join(' ');
+  assert.match(managedHints, /Managed invitations.*agency owner.*Creators/);
+  assert.doesNotMatch(managedHints, /Direct access|OVERSKILL_PARTNER_SLUG/);
+  for (const result of [direct, managed]) {
+    noCustomerSecrets(result, [env.OPEN_OVERSKILL_DATA_DIR, 'invited-fixture', env.OPEN_OVERSKILL_ADMIN_SUBJECT,
+      env.OPEN_OVERSKILL_PARENT_TEAM_ID, label, slug]);
+  }
+  assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
+});
+
+test('hosted doctor requires an explicit operator label and never echoes it', () => {
+  const directory = fixture();
+  for (const slug of ['', 'private@example.invalid', 'bad label', 'open-overskill', 'bad--label', 'x'.repeat(65)]) {
+    const result = run('doctor', directory, customerLive(directory, { OVERSKILL_PARTNER_SLUG: slug }), ['--customer', '--production']);
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready, false);
+    assert.deepEqual(slug ? report.invalid : report.missing, ['OVERSKILL_PARTNER_SLUG']);
+    assert.match(report.hints.join(' '), /hosted startup require this setting/);
+    if (slug) noCustomerSecrets(result, [slug]);
+  }
+});
+
+test('customer doctor rejects hosted demo settings even at a loopback origin', () => {
+  const directory = fixture();
+  for (const mode of ['1', 'auto', undefined]) {
+    const result = run('doctor', directory, {
+      OPEN_OVERSKILL_ORIGIN: 'http://127.0.0.1:3577', OPEN_OVERSKILL_HOSTED: '1', OVERSKILL_MOCK: mode,
+    }, ['--customer', '--production']);
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready, false);
+    assert.equal(report.demo, true);
+    assert.deepEqual(report.invalid, ['OPEN_OVERSKILL_HOSTED']);
+    assert.match(report.hints.join(' '), /leave OPEN_OVERSKILL_HOSTED off/);
+  }
+  assert.deepEqual(fs.readdirSync(directory), []);
+});
+
+test('customer doctor applies the hosted launcher checks beyond individual field syntax', () => {
+  const directory = fixture();
+  const env = customerLive(directory);
+  const showcase = 'https://openoverskill.com';
+  for (const [overrides, field] of [
+    [{ OVERSKILL_API_BASE: 'https://api.example.invalid' }, 'OVERSKILL_API_BASE'],
+    [{ OPEN_OVERSKILL_ORIGIN: showcase, OVERSKILL_PARTNER_EMBED_ORIGINS: showcase }, 'OPEN_OVERSKILL_ORIGIN'],
+    [{ OPEN_OVERSKILL_OIDC_ISSUER: customerOrigin + '/identity' }, 'OPEN_OVERSKILL_OIDC_ISSUER'],
+    [{ OPEN_OVERSKILL_ADMIN_SUBJECT: ' owner-fixture ' }, 'OPEN_OVERSKILL_ADMIN_SUBJECT'],
+    [{ OPEN_OVERSKILL_OIDC_CLIENT_ID: ' invalid-client ' }, 'OPEN_OVERSKILL_OIDC_CLIENT_ID'],
+  ]) {
+    const result = run('doctor', directory, { ...env, ...overrides }, ['--customer']);
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready, false);
+    assert.deepEqual(report.invalid, [field]);
+    assert.doesNotMatch(report.hints.join(' '), /Managed invitations|Direct access/);
+    noCustomerSecrets(result, ['owner-fixture', 'invited-fixture', ...Object.values(overrides)]);
+  }
+});
+
 test('customer and production flags compose in either order with Next environment precedence', () => {
   const directory = fixture({ '.env.development.local': 'OVERSKILL_MOCK=0\n' });
   const env = customerLive(directory);
@@ -253,7 +331,7 @@ test('customer doctor lists required live customer settings without legacy ident
   const report = JSON.parse(result.stdout);
   assert.deepEqual(report.missing, [
     'OVERSKILL_LIVE_ENABLED', 'OVERSKILL_PARTNER_API_KEY', 'OPEN_OVERSKILL_OPERATOR_TOKEN',
-    'OVERSKILL_API_BASE', 'OPEN_OVERSKILL_ORIGIN', 'OPEN_OVERSKILL_OIDC_ISSUER',
+    'OVERSKILL_PARTNER_SLUG', 'OVERSKILL_API_BASE', 'OPEN_OVERSKILL_ORIGIN', 'OPEN_OVERSKILL_OIDC_ISSUER',
     'OPEN_OVERSKILL_OIDC_CLIENT_ID', 'OPEN_OVERSKILL_ENCRYPTION_KEY', 'OPEN_OVERSKILL_DATA_DIR',
   ]);
   assert.deepEqual(fs.readdirSync(directory), ['.env.local']);
@@ -278,6 +356,8 @@ test('customer doctor rejects unsafe issuer, origin, encryption and hosted opt-i
     ['OPEN_OVERSKILL_ENCRYPTION_KEY', Buffer.alloc(31, 9).toString('base64')],
     ['OPEN_OVERSKILL_ENCRYPTION_KEY', customerKey.slice(0, -1)],
     ['OPEN_OVERSKILL_HOSTED', 'true'],
+    ['OPEN_OVERSKILL_CREATOR_SUBJECTS', '["owner-fixture"]'],
+    ['OVERSKILL_PARTNER_EMBED_ORIGINS', 'https://other.example.invalid'],
   ];
   for (const [name, value] of cases) {
     const result = run('doctor', directory, { ...env, [name]: value }, ['--customer']);

@@ -1,18 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronRight, Circle,
-  CircleAlert, Code2, Coins, Folder, Globe2, LayoutGrid, Loader2, LogOut,
+  CircleAlert, Code2, Coins, Copy, Folder, Globe2, LayoutGrid, Loader2, LogOut,
   MessageSquare, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
 import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
-import type { Brand } from "@/lib/white-label";
+import { brandStyle, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
+import { CampaignEditor, CampaignLibrary, CampaignReview, generationCostNotice, type CampaignInput } from "./CampaignEditor";
+import { BillingSupport, BuildActivity, PreviousPurchases } from "./AccountActivity";
+import { AppDomains, PreviousRelease } from "./AppDomains";
+import { PrivateDraft, remainingReviewTime, type PublicationReview } from "./PrivateDraft";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PreviewPanel, safePreviewUrl } from "@/components/builder/PreviewPanel";
 import { CreditAccountNotice } from "@/components/builder/CreditAccountNotice";
-import { workspaceFundingState, type CreditAccountSnapshot } from "@/lib/credit-account";
+import { purchaseReturnId, workspaceFundingState, type CreditAccountSnapshot } from "@/lib/credit-account";
 import type { ChatMessage, StatusResponse } from "@/lib/types";
 import styles from "./workspace.module.css";
 
@@ -22,19 +27,47 @@ type Customer = { id: string; name: string; email: string; simulated: boolean };
 type Identity = { authenticated: boolean; user?: Customer; loginAvailable: boolean; demoAvailable: boolean };
 type WorkspaceApp = {
   id: string; name: string; prompt: string; jobId: string | null;
-  status: StatusResponse | null; messages: ChatMessage[]; publishedUrl: string | null;
+  status: StatusResponse | null; messages: ChatMessage[]; publishedUrl: string | null; publicationRef?: string;
   deployState: "idle" | "queued" | "demo" | "published";
   createdAt: string; updatedAt: string; simulated: boolean;
   submissionState?: "confirmed" | "unknown" | "pending";
-  attention?: string; deployIssue?: string;
+  attention?: string; deployIssue?: string; publicationFailed?: true; unpublishedChanges?: boolean;
+  receiptCheck?: "build" | "edit" | "deploy";
+  campaign?: CampaignCopy;
+  privatePreview?: true;
 };
-type WorkspaceData = { credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean }; operator?: boolean; user: Customer; apps: WorkspaceApp[]; provisioned: boolean; mode: "demo" | "live" };
+type BuilderAccess = "active" | "inactive" | "unknown";
+type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput };
+type WorkspaceData = { privatePreview?: true; quizDraft?: { revision: string; title?: string; needsDestination?: true }; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
+type BuildReference = { requestId: string; appId?: string };
+type BuildReceipt = { requestId: string; app: WorkspaceApp; limits: WorkspaceLimits };
+type ReceiptResult = { state: "accepted" | "held" | "rejected"; app: WorkspaceApp | null; requestId?: string };
+
+// Only opaque references survive a reload in this tab. Authentication and
+// ownership come from the server. No prompts, destinations or keys go here.
+const referenceKey = (customer: string) => "open-overskill:build:" + customer;
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+function savedReference(customer: string): BuildReference | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(referenceKey(customer)) || "null");
+    if (typeof value?.requestId !== "string" || !uuid.test(value.requestId) ||
+      (value.appId !== undefined && (typeof value.appId !== "string" || !uuid.test(value.appId)))) return null;
+    return { requestId: value.requestId, appId: value.appId };
+  } catch { return null; }
+}
+function rememberBuild(customer: string, ref: BuildReference | null) {
+  try {
+    if (ref) sessionStorage.setItem(referenceKey(customer), JSON.stringify(ref));
+    else sessionStorage.removeItem(referenceKey(customer));
+  } catch { /* Storage can be disabled. Keep the in-memory hold and server record. */ }
+}
 type CreditPack = { id: string; name: string; credits: number; priceCents: number; currency: string; description?: string };
-type Packs = { packs: CreditPack[]; checkoutAvailable: boolean; simulated: boolean; message?: string };
+type Packs = { builderAccess: BuilderAccess; packs: CreditPack[]; checkoutAvailable: boolean; simulated: boolean; message?: string };
 type Purchase = {
   id: string; packId: string; checkoutState: "submitting" | "open" | "unknown" | "resolved" | "rejected";
+  receiptId: string | null; createdAt: string;
   purchaseStatus: string | null; credits: number | null; priceCents: number | null; currency: "USD";
-  checkoutUrl: string | null; creditsGranted: boolean; readAvailable: boolean; updatedAt: string; message: string;
+  checkoutUrl: string | null; checkoutPaused?: boolean; builderAccess?: BuilderAccess; creditsGranted: boolean; readAvailable: boolean; updatedAt: string; message: string;
 };
 
 const ideas = [
@@ -47,10 +80,62 @@ class RequestError extends Error {
   constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
+// A session change discards the previous customer's receipt reference. An
+// empty marker keeps unrelated checkouts hidden until deliberate navigation.
+function afterIdentityChange() {
+  return new URLSearchParams(window.location.search).has("purchase_id") ? "/workspace?purchase_id=" : "/workspace";
+}
+
+// A provider redirect can outlive the one-time login attempt. This tab remembers
+// only that a buyer was returning. It can withhold checkout, never authorize it.
+const paymentTab = "open-overskill:returning-buyer";
+function signInReturn(params: URLSearchParams) {
+  const hint = purchaseReturnId(params);
+  try {
+    if (hint !== undefined) sessionStorage.setItem(paymentTab, "1");
+    else if (params.get("access") === "expired" && sessionStorage.getItem(paymentTab) === "1") return "";
+    else sessionStorage.removeItem(paymentTab);
+  } catch {
+    if (params.get("access") === "expired") return "";
+  }
+  return hint;
+}
+
+// The opaque starter order ID is only a reminder to withhold a payment
+// prompt. Never store Whop URLs or use this marker to look up a receipt.
+const returnedOrderKey = "open-overskill:checkout-return";
+function checkoutChannel(order: string) {
+  try { return new BroadcastChannel(returnedOrderKey + ":" + order); }
+  catch { return null; } // Cross-tab reminders are optional.
+}
+
+function returnedToOrder(order: string) {
+  if (window.history.state?.[returnedOrderKey] === order) return true;
+  try { return sessionStorage.getItem(returnedOrderKey) === order; }
+  catch { return false; }
+}
+
+function rememberOrderReturn(order: string) {
+  try { sessionStorage.setItem(returnedOrderKey, order); }
+  catch {
+    // A browser may disallow session storage. Retain the hold on this entry.
+    window.history.replaceState({ ...window.history.state, [returnedOrderKey]: order }, "");
+  }
+}
+
+const signInIssues = {
+  invitation: ["Check your invitation", "This account isn’t on the guest list. Use the account your agency invited. If your provider picks a different account, try a private window."],
+  verify: ["Verify your email", "Finish email verification with your sign-in provider. Then come back here and sign in again with that same account."],
+  expired: ["Start a fresh sign-in", "This sign-in expired or opened in another browser. Continue here and finish in the same tab. Use the latest sign-in you started."],
+  retry: ["Sign-in didn’t finish", "Try again with the same account. If this keeps happening, contact support with the time it happened. Keep sign-in links and codes private."],
+};
+type SignInIssue = keyof typeof signInIssues;
+
 async function request<T>(path: string, body?: unknown, signal?: AbortSignal, expectedCustomer?: string): Promise<T> {
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin", cache: "no-store", signal,
+    ...(path.endsWith("/preview") || path.includes("?view=publication&release=") ? { redirect: "error" } : {}),
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(expectedCustomer ? { "X-Open-Overskill-Customer": expectedCustomer } : {}),
@@ -63,25 +148,146 @@ async function request<T>(path: string, body?: unknown, signal?: AbortSignal, ex
   if (!response.ok) {
     // A fresh page discards customer-specific app, draft, and credit state.
     // Never replay the rejected action under the new account.
-    if (response.status === 401 || payload.code === "customer_session_changed") window.location.assign("/workspace");
+    if (response.status === 401 || payload.code === "customer_session_changed") window.location.replace(afterIdentityChange());
     throw new RequestError(typeof payload.message === "string" ? payload.message : typeof payload.error === "string" ? payload.error : "That request did not complete. Refresh to check the current state before trying again.", response.status, typeof payload.code === "string" ? payload.code : undefined);
   }
   return payload as T;
 }
 
+async function readWorkspace(customer?: string, signal?: AbortSignal) {
+  const home = await request<WorkspaceData & { checkedAt?: number }>("/api/workspace", undefined, signal, customer);
+  const credential = home.credential;
+  if (home.mode === "live" && credential?.expiresAt && !credential.expired) {
+    // Keep the device clock out of the access decision. Core and the host
+    // enforce expiry. This local countdown retires the old view.
+    const remaining = Date.parse(credential.expiresAt) - (home.checkedAt ?? Date.now());
+    if (Number.isFinite(remaining)) credential.deadline = performance.now() + Math.max(0, remaining);
+  }
+  return home;
+}
+
 function problem(error: unknown) { return error instanceof Error ? error.message : "Something went wrong. Refresh to check the current state."; }
+function accessRefusal(error: unknown) {
+  return error instanceof RequestError && (
+    (error.status === 403 && error.code === "operator_inactive") ||
+    (error.status === 503 && error.code === "operator_access_unknown") ||
+    ["creator_paused", "creator_key_expired", "workspace_app_limit", "daily_limit",
+      "supervised_purchase_closed", "supervised_build_closed", "supervised_publish_closed"].includes(error.code || "")
+  );
+}
+function definiteBuildRefusal(error: unknown) {
+  if (!(error instanceof RequestError)) return false;
+  if (error.status === 503 && (error.code === "credits_unavailable" || error.code === "model_unverified" ||
+      error.code === "draft_verification_failed" || accessRefusal(error))) return true;
+  return error.status >= 400 && error.status < 500 && (accessRefusal(error) || [
+    "invalid_input", "invalid_campaign", "invalid_destination", "stale_campaign", "stale_template", "draft_changed",
+    "build_in_progress", "build_rejected", "workspace_changed", "workspace_required", "app_not_found",
+    "credits_required", "credits_reserved", "submission_unresolved", "customer_session_changed", "session_ended", "receipt_access_changed",
+    "customer_session_required", "credential_expired", "creator_access_denied",
+  ].includes(error.code || ""));
+}
+function fundingRefusal(error: unknown) {
+  return error instanceof RequestError && (
+    (error.status === 402 && (error.code === "credits_required" || error.code === "build_rejected")) ||
+    (error.status === 409 && error.code === "credits_reserved") ||
+    (error.status === 503 && error.code === "credits_unavailable")
+  );
+}
+function resetLabel(value: string) {
+  const date = new Date(value);
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) + " at 00:00 UTC";
+}
 function working(app: WorkspaceApp | null) { return app?.status?.status === "queued" || app?.status?.status === "processing"; }
-function needsAttention(app: WorkspaceApp) { return app.submissionState === "unknown" || app.submissionState === "pending" || Boolean(app.attention); }
+function needsAttention(app: WorkspaceApp) {
+  return app.submissionState === "unknown" || app.submissionState === "pending" || Boolean(app.attention || app.receiptCheck);
+}
+function confirmed(app: WorkspaceApp | null | undefined, id: string): app is WorkspaceApp {
+  return !!app && app.id === id && !needsAttention(app) && app.submissionState === "confirmed" &&
+    typeof app.name === "string" && typeof app.prompt === "string" && Array.isArray(app.messages) &&
+    typeof app.jobId === "string" && !!app.jobId && app.status?.job_id === app.jobId &&
+    ["queued", "processing", "completed", "failed", "cancelled"].includes(app.status.status) &&
+    ["idle", "queued", "published", "demo"].includes(app.deployState);
+}
+function PublicLink({ id, jobId, customerId, url, release, disabled, onError, actionRef }: {
+  id: string; jobId: string; customerId: string; url: string; release: string; disabled: boolean;
+  onError: (copy: boolean) => void; actionRef: React.Ref<HTMLButtonElement>;
+}) {
+  const [state, setState] = useState<"idle" | "checking" | "copied" | "manual">("idle");
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (state !== "copied") return;
+    const reset = window.setTimeout(() => setState("idle"), 3000);
+    return () => window.clearTimeout(reset);
+  }, [state]);
+  const verify = useCallback(async (copy: boolean) => {
+    if (running.current || disabled || document.hidden) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setState("checking");
+    try {
+      const result = await request<{ id: string; jobId: string; url: string }>(
+        "/api/workspace/apps/" + encodeURIComponent(id) + "?view=publication&release=" + encodeURIComponent(release), undefined,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]), customerId);
+      if (controller.signal.aborted) return;
+      if (result.id !== id || result.jobId !== jobId || result.url !== url) throw new Error("Release changed");
+      if (!copy) { setState("idle"); return; }
+      try {
+        await navigator.clipboard.writeText(result.url);
+        if (!controller.signal.aborted) setState("copied");
+      } catch {
+        if (!controller.signal.aborted) setState("manual");
+      }
+    } catch {
+      if (!controller.signal.aborted) onError(copy);
+    } finally {
+      if (running.current === controller) running.current = null;
+    }
+  }, [id, jobId, customerId, url, release, disabled, onError]);
+  // Retire pending reads and the manual address when switching apps or tabs.
+  // Returning can check the receipt, but only a click can write the clipboard.
+  useLayoutEffect(() => {
+    function cancel() { running.current?.abort(); running.current = null; }
+    function visibility() {
+      if (document.hidden) { cancel(); setState("checking"); }
+      else void verify(false);
+    }
+    if (disabled) setState("idle");
+    document.addEventListener("visibilitychange", visibility);
+    return () => { cancel(); document.removeEventListener("visibilitychange", visibility); };
+  }, [disabled, verify]);
+  const checking = state === "checking" && !disabled;
+  return <>
+    <form action={"/api/workspace/apps/" + encodeURIComponent(id)} method="get" target="_blank" rel="noopener noreferrer" className={styles.openPublic}>
+      <input type="hidden" name="view" value="open" />
+      <input type="hidden" name="release" value={release} />
+      <button type="submit" disabled={checking || disabled} title="Check the published link and open it in a new tab">
+        Open app<ArrowUpRight size={14} aria-hidden="true" />
+      </button>
+    </form>
+    <button ref={actionRef} className={styles.copyPublic} type="button" aria-label="Copy public link" disabled={disabled}
+      aria-disabled={checking} onClick={() => void verify(true)}>
+      {state === "copied" ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+      <span role="status">{checking ? "Checking link…" : state === "copied" ? "Public link copied." : "Copy public link"}</span>
+    </button>
+    {state === "manual" && <label className={styles.manualPublic}>Select and copy this public address
+      <input aria-label="Public app address" autoFocus value={url} readOnly onFocus={event => event.currentTarget.select()} />
+    </label>}
+  </>;
+}
+
+const receiptLabel = { build: "build", edit: "edit", deploy: "publication" } as const;
+const publicationAccepted = "Publication request accepted. Check the app for its publishing status.";
 function appStatus(app: WorkspaceApp) {
   if (needsAttention(app)) return "Needs review";
   if (working(app)) return "Building";
   if (app.status?.status === "failed") return "Needs attention";
   if (app.status?.status === "cancelled") return "Build cancelled";
-  if (app.deployState === "demo") return "Demo published";
+  if (app.deployState === "demo") return "Local demo";
+  if (app.publicationFailed) return "Publication failed";
+  if (app.deployIssue) return app.deployState === "queued" ? "Publication unconfirmed" : "Check publication";
   if (app.deployState === "published") return "Published";
-  if (app.deployIssue) return "Check publication";
   if (app.deployState === "queued") return "Publish requested";
-  return "Draft";
+  return app.unpublishedChanges ? "Unpublished changes" : "Draft";
 }
 function money(pack: { priceCents: number; currency: string }) {
   try { return new Intl.NumberFormat(undefined, { style: "currency", currency: pack.currency.toUpperCase(), maximumFractionDigits: 2 }).format(pack.priceCents / 100); }
@@ -99,79 +305,330 @@ function safeCheckoutUrl(value: string | null | undefined) {
 }
 function purchaseLabel(purchase: Purchase | null) {
   if (!purchase) return "Checking checkout";
+  if (purchase.purchaseStatus === "processing") return "Payment processing";
+  if (purchase.purchaseStatus === "failed") return "Payment failed";
+  if (purchase.purchaseStatus === "expired") return "Checkout expired";
+  if (purchase.purchaseStatus === "completed") return "Payment confirmed";
+  if (purchase.purchaseStatus === "partially_refunded") return "Partial reversal";
+  if (purchase.purchaseStatus === "refunded") return "Payment reversed";
   return { submitting: "Preparing checkout", open: "Checkout ready", unknown: "Needs confirmation", resolved: "Purchase updated", rejected: "Checkout unavailable" }[purchase.checkoutState];
+}
+function paymentStatus(status: string | null) {
+  if (status === "partially_refunded") return "Partial reversal";
+  if (status === "refunded") return "Reversed";
+  return status ? status[0].toUpperCase() + status.slice(1) : "Not reported";
 }
 function relativeDate(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Saved" : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export function Workspace({brand}: {brand: Brand}) {
+export function Workspace({brand, hosted = false}: {brand: Brand; hosted?: boolean}) {
+  // Remount on expiration so a delayed editor, payment or preview response
+  // cannot reopen the old client view. Never replay the action that was pending.
+  const [session, setSession] = useState(0);
+  const recheck = useCallback(() => setSession(n => n + 1), []);
+  return <WorkspaceSession key={session} brand={brand} hosted={hosted} recheck={recheck}/>;
+}
+
+function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boolean; recheck: () => void}) {
+  const router = useRouter();
+  const templateTarget = useRef<HTMLButtonElement>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
+  const [signInIssue, setSignInIssue] = useState<SignInIssue>();
+  const [adminRetry, setAdminRetry] = useState(false);
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retiringTo, setRetiringTo] = useState<string>();
   const [error, setError] = useState("");
   const [action, setAction] = useState("");
-  const [view, setView] = useState<"apps" | "credits">("apps");
+  const [view, setView] = useState<"initial" | "apps" | "credits">("initial");
   const [activeApp, setActiveApp] = useState<WorkspaceApp | null>(null);
+  const [servedReview,setServedReview] = useState<PublicationReview>();
+  const [closedReview,setClosedReview] = useState<string>();
+  const review = servedReview && servedReview.customerId===workspace?.user.id && servedReview.appId===activeApp?.id &&
+    servedReview.jobId===activeApp.jobId ? servedReview : undefined;
+  const reviewRef = review?.reference;
+  const canSubmit = !!review?.cutoff && closedReview!==reviewRef && remainingReviewTime(review)>0;
+  useEffect(() => {
+    if (!review?.cutoff) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining=remainingReviewTime(review);
+      if (remaining<=0) setClosedReview(review.reference);
+      else timer=setTimeout(check,Math.ceil(remaining));
+    };
+    check();
+    window.addEventListener("pageshow",check);
+    document.addEventListener("visibilitychange",check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pageshow",check);
+      document.removeEventListener("visibilitychange",check);
+    };
+  },[review]);
+  const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; saved?: QuizDraft }) | null>(null);
+  const draftPanel = useRef<HTMLElement>(null);
+  const [campaignStale, setCampaignStale] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const [editPrompt, setEditPrompt] = useState("");
+  // This component is remounted on sign-out or identity change. Keep unsent
+  // text here only, never in a checkout URL, browser storage or an API read.
+  const [editDrafts, setEditDrafts] = useState(() => new Map<string,{ text: string; jobId: string | null }>());
+  const editDraft = activeApp && editDrafts.get(activeApp.id);
+  const editPrompt = editDraft?.text ?? "";
+  const submittedText = useRef<(BuildReference & { text:string }) | null>(null);
+  function setEditPrompt(text: string) {
+    if (!activeApp) return;
+    setEditDrafts(previous => {
+      const next = new Map(previous);
+      if (text) next.set(activeApp.id, { text, jobId: activeApp.jobId });
+      else next.delete(activeApp.id);
+      return next;
+    });
+  }
+  function clearSubmittedText(requestId?: string) {
+    const sent = submittedText.current;
+    if (!sent || sent.requestId !== requestId) return;
+    submittedText.current = null;
+    const appId = sent.appId;
+    if (!appId) {
+      setPrompt(previous => previous.trim() === sent.text ? "" : previous);
+      return;
+    }
+    setEditDrafts(previous => {
+      if (previous.get(appId)?.text.trim() !== sent.text) return previous;
+      const next = new Map(previous);
+      next.delete(appId);
+      return next;
+    });
+  }
   const [account, setAccount] = useState<CreditAccountSnapshot | null>(null);
   const [creditLoading, setCreditLoading] = useState(false);
   const [creditError, setCreditError] = useState("");
   const [packs, setPacks] = useState<Packs | null>(null);
   const [packsError, setPacksError] = useState("");
+  const [offerNotice, setOfferNotice] = useState("");
   const [purchase, setPurchase] = useState<Purchase | null>(null);
   const [purchaseLoaded, setPurchaseLoaded] = useState(false);
   const [purchaseLoading, setPurchaseLoading] = useState(false);
   const [purchaseError, setPurchaseError] = useState("");
+  const [returnHint, setReturnHint] = useState<string>();
+  const [returnedOrder, setReturnedOrder] = useState<string>();
+  const unverifiedReturn = returnHint !== undefined;
   const [purchaseUncertain, setPurchaseUncertain] = useState(false);
   const [purchasePollPaused, setPurchasePollPaused] = useState(false);
-  const [purchasePollRevision, setPurchasePollRevision] = useState(0);
   const [pollError, setPollError] = useState("");
   const [pollRevision, setPollRevision] = useState(0);
   const [appLoading, setAppLoading] = useState(false);
-  const [uncertainWrite, setUncertainWrite] = useState(false);
+  const [missingBuild, setMissingBuild] = useState<BuildReference | null>(null);
+  const [uncertainPublication, setUncertainPublication] = useState<string>();
+  const [receiptMessage, setReceiptMessage] = useState("");
+  const balancePanel = useRef<HTMLElement>(null);
+  const receiptStatus = useRef<HTMLParagraphElement>(null);
+  const linkAction = useRef<HTMLButtonElement>(null);
+  const focusLinkFor = useRef<string | null>(null);
+  const uncertainWrite = Boolean(missingBuild || uncertainPublication);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const selectionRef = useRef(0);
   const mounted = useRef(true);
   const writePending = useRef(false);
   const customerIdRef = useRef<string | undefined>(undefined);
   const purchaseRequestRef = useRef(0);
+  const packsRequestRef = useRef(0);
   const purchaseDeadlineRef = useRef(0);
-  const purchaseCreditSignalRef = useRef("");
+  const returnReceiptRef = useRef<string | null>(null);
+  const creditRequestRef = useRef(0);
+  const limitsRequestRef = useRef(0);
+  const [templateCheck, setTemplateCheck] = useState<"idle" | "checking" | "done" | "failed">("idle");
+  const [limitsLoading, setLimitsLoading] = useState(false);
+  const [limitsError, setLimitsError] = useState(false);
+  const customerId = workspace?.user.id;
+  const readActivity = useCallback(<T,>(path: string, signal: AbortSignal) =>
+    request<T>(path, undefined, signal, customerId), [customerId]);
+  const limits = workspace?.limits;
+  const supervised = workspace?.mode === "live" ? limits?.supervised : undefined;
+  const restoredPilot = supervised?.restored === true;
+  const paused = Boolean(limits?.paused);
+  const builderHeld = workspace?.mode === "live" && workspace.builderAccess !== "active";
+  // Capability and receipt reads can discover a lapse before the next focus
+  // event. Only an explicit workspace recheck may restore access.
+  const holdBuilder = useCallback((access?: BuilderAccess) => {
+    if (access === "inactive" || access === "unknown") {
+      setWorkspace(previous => previous ? { ...previous, builderAccess: access, templates: [] } : previous);
+    }
+  }, []);
+  const expireView = useCallback(() => {
+    if (!mounted.current) return;
+    mounted.current = false;
+    recheck();
+  }, [recheck]);
+  // An idle preview or receipt can stay open after the agency revokes access.
+  // Ask only the builder host. A paused client still has a reading session.
+  const liveCustomer = workspace?.mode === "live" ? customerId : undefined;
+  useEffect(() => {
+    if (!liveCustomer) return;
+    let pending: AbortController | undefined;
+    const check = async () => {
+      if (pending || !mounted.current) return;
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch("/api/workspace?view=session", {
+          cache: "no-store", credentials: "same-origin", redirect: "error",
+          headers: { "X-Open-Overskill-Customer": liveCustomer }, signal: controller.signal,
+        });
+        if (controller.signal.aborted || !mounted.current || customerIdRef.current !== liveCustomer) return;
+        if (response.status === 401 || response.status === 409) {
+          // Hide the old view immediately. Replace the document too, since the
+          // original checkout URL can survive a React remount in Next's page data.
+          mounted.current = false;
+          const destination = afterIdentityChange();
+          setRetiringTo(destination);
+          window.location.replace(destination);
+        }
+      } catch {
+        // A network interruption does not establish revocation. Keep any unsent
+        // text and retry. The server checks access on each read and write.
+      } finally {
+        clearTimeout(timeout);
+        pending = undefined;
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+    const interval = setInterval(check, 15_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", check);
+      pending?.abort();
+    };
+  }, [liveCustomer]);
+  const deadline = workspace?.credential?.deadline;
+  useEffect(() => {
+    if (deadline === undefined || workspace?.administratorOnly) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) { expireView(); return; }
+      // A 30-day term exceeds the browser's maximum single timeout.
+      timer = setTimeout(check, Math.min(Math.ceil(remaining), 2_147_483_647));
+    };
+    check();
+    window.addEventListener("pageshow", check);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [deadline, expireView, workspace?.administratorOnly]);
+  const purchaseWriting = action.startsWith("purchase:");
 
   const refreshCredits = useCallback(async () => {
+    // A balance requested before a payment or reversal can arrive last.
+    const revision = ++creditRequestRef.current;
+    const customer = customerIdRef.current;
+    const current = () => mounted.current && revision === creditRequestRef.current && customer === customerIdRef.current;
     setCreditLoading(true); setCreditError("");
-    try { setAccount(await request<CreditAccountSnapshot>("/api/workspace/credits", undefined, undefined, customerIdRef.current)); }
-    catch (error) { setAccount(null); setCreditError(problem(error)); }
-    finally { setCreditLoading(false); }
+    try {
+      const snapshot = await request<CreditAccountSnapshot>("/api/workspace/credits", undefined, undefined, customer);
+      if (current()) setAccount(snapshot);
+    } catch (error) {
+      if (current()) { setAccount(null); setCreditError(problem(error)); }
+    } finally { if (current()) setCreditLoading(false); }
   }, []);
 
   const refreshPacks = useCallback(async () => {
+    const revision = ++packsRequestRef.current;
+    const customer = customerIdRef.current;
+    const current = () => mounted.current && revision === packsRequestRef.current && customer === customerIdRef.current;
     setPacksError("");
-    try { setPacks(await request<Packs>("/api/workspace/packs", undefined, undefined, customerIdRef.current)); }
-    catch (error) { setPacks(null); setPacksError(problem(error)); }
-  }, []);
+    try {
+      const next = await request<Packs>("/api/workspace/packs", undefined, undefined, customer);
+      if (!current()) return;
+      setPacks(next);
+      holdBuilder(next.builderAccess);
+    }
+    catch (error) { if (current()) { setPacks(null); setPacksError(problem(error)); } }
+  }, [holdBuilder]);
 
   const acceptPurchase = useCallback((next: Purchase | null) => {
-    setPurchase(next); setPurchaseLoaded(true); setPurchaseUncertain(false);
+    // The server independently selects the latest purchase for this creator.
+    // Compare only after an authenticated read. Never look up an ID from a URL.
+    if (returnReceiptRef.current !== null) {
+      if (returnReceiptRef.current && next?.readAvailable && next.receiptId === returnReceiptRef.current) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("purchase_id");
+        if (pendingPurchase(next)) {
+          rememberOrderReturn(next.id);
+          // Checkout may have opened in a separate tab. Tell any tab looking
+          // at this same order to withhold its old link too.
+          const channel = checkoutChannel(next.id);
+          channel?.postMessage("returned");
+          channel?.close();
+        }
+        // Replace the route as well as the address so a prior query is not
+        // left in the router's saved page state after checkout.
+        if (window.history.state?.[returnedOrderKey] === next.id) {
+          window.history.replaceState(window.history.state, "", url);
+        } else {
+          router.replace(url.pathname + url.search + url.hash, { scroll: false });
+        }
+        returnReceiptRef.current = null;
+        try { sessionStorage.removeItem(paymentTab); } catch { /* optional sign-in reminder */ }
+        setReturnHint(undefined);
+      } else {
+        // A later poll cannot silently release a mismatched checkout.
+        returnReceiptRef.current = "";
+      }
+    }
+    if (next && returnedToOrder(next.id)) {
+      // A reload resets the view. Keep the receipt visible when delayed
+      // settlement makes the first positive balance available.
+      setView(current => current === "initial" ? "credits" : current);
+      if (pendingPurchase(next)) setReturnedOrder(next.id);
+      else if (next.readAvailable && next.checkoutState === "resolved") {
+        try { sessionStorage.removeItem(returnedOrderKey); } catch { /* Optional reminder only. */ }
+        setReturnedOrder(undefined);
+      }
+    }
+    holdBuilder(next?.builderAccess);
+    setPurchase(next); setPurchaseLoaded(true); setPurchaseUncertain(false); setPurchaseError("");
     if (pendingPurchase(next)) {
       if (!purchaseDeadlineRef.current) purchaseDeadlineRef.current = Date.now() + 120_000;
     } else { purchaseDeadlineRef.current = 0; setPurchasePollPaused(false); }
-    const creditSignal = next ? `${next.id}:${next.creditsGranted}:${next.purchaseStatus}:${next.checkoutState}` : "";
-    if (next?.readAvailable === true && creditSignal !== purchaseCreditSignalRef.current && (next.creditsGranted || next.checkoutState === "resolved")) void refreshCredits();
-    if (!next || next.readAvailable === true) purchaseCreditSignalRef.current = creditSignal;
-  }, [refreshCredits]);
+    // Separate partial reversals share the same receipt status. Read the
+    // workspace balance after each settlement check instead of inferring it.
+    if (next?.readAvailable && next.checkoutState === "resolved") void refreshCredits();
+  }, [refreshCredits, holdBuilder, router]);
 
   const refreshPurchase = useCallback(async (signal?: AbortSignal) => {
     const revision = ++purchaseRequestRef.current;
     const customer = customerIdRef.current;
-    setPurchaseLoading(true); setPurchaseError("");
+    setPurchaseLoading(true);
     try {
-      const result = await request<{ purchase: Purchase | null }>("/api/workspace/purchases", undefined, signal, customer);
+      const result = await request<{ purchase: Purchase | null; supervised?: WorkspaceLimits["supervised"] }>("/api/workspace/purchases", undefined, signal, customer);
       if (!mounted.current || signal?.aborted || revision !== purchaseRequestRef.current || customer !== customerIdRef.current) return undefined;
       acceptPurchase(result.purchase);
+      const latest = result.supervised;
+      if (latest) setWorkspace(previous => {
+        if (!previous?.limits.supervised || previous.user.id !== customer) return previous;
+        const before = previous.limits.supervised;
+        return { ...previous, limits: { ...previous.limits, supervised: {
+          ...(latest.restored || before.restored ? {restored:true as const} : {}),
+          checkout: before.checkout === "used" ? "used" : latest.checkout,
+          build: before.build === "used" ? "used" : latest.build,
+          continuation: latest.continuation?.stage === before.continuation?.stage &&
+            before.continuation?.state === "used" ? before.continuation : latest.continuation,
+        } } };
+      });
       return result.purchase;
     } catch (error) {
       if (mounted.current && !signal?.aborted && revision === purchaseRequestRef.current) setPurchaseError(problem(error));
@@ -180,43 +637,176 @@ export function Workspace({brand}: {brand: Brand}) {
   }, [acceptPurchase]);
 
   const load = useCallback(async () => {
+    ++limitsRequestRef.current;
+    setTemplateCheck("idle");
+    setLimitsLoading(false);
     setLoading(true); setError("");
     try {
       const nextIdentity = await request<Identity>("/api/customer/me");
       if (!mounted.current) return;
       if (customerIdRef.current && nextIdentity.user?.id !== customerIdRef.current) {
-        window.location.assign("/workspace");
+        window.location.replace(afterIdentityChange());
         return;
       }
       setIdentity(nextIdentity);
+      const params = new URLSearchParams(window.location.search);
+      const issue = params.get("access");
+      if (issue && Object.hasOwn(signInIssues, issue)) {
+        if (nextIdentity.authenticated) setError("Check the current account before continuing. " + signInIssues[issue as SignInIssue][1]);
+        else {
+          setSignInIssue(issue as SignInIssue);
+          setAdminRetry(params.get("return") === "admin");
+        }
+        window.history.replaceState(window.history.state, "", returnReceiptRef.current !== null ? "/workspace?purchase_id=" : "/workspace");
+      }
       if (nextIdentity.authenticated) {
-        const data = await request<WorkspaceData>("/api/workspace", undefined, undefined, nextIdentity.user?.id);
+        const data = await readWorkspace(nextIdentity.user?.id);
         if (!mounted.current) return;
         customerIdRef.current = data.user.id;
         setWorkspace(data);
-        setUncertainWrite(false);
+        setLimitsError(false);
+        setMissingBuild(current => current || savedReference(data.user.id));
         if (data.credential?.expired && new URLSearchParams(window.location.search).get("renewal")==="verify") {
           setError("We could not verify a fresh sign-in. Use the original account and try again. For help, contact support.");
-          window.history.replaceState(null,"","/workspace");
+          const url = new URL(window.location.href);
+          url.searchParams.delete("renewal");
+          window.history.replaceState(window.history.state,"",url);
         }
         if (data.provisioned && !data.credential?.expired) await Promise.all([refreshCredits(), refreshPacks(), refreshPurchase()]);
         if (data.credential?.expired) { setAccount(null); setPacks(null); setPurchase(null); }
+        return data.setupStatus;
       } else { customerIdRef.current = undefined; setWorkspace(null); setAccount(null); setPacks(null); setPurchase(null); setPurchaseLoaded(false); }
     } catch (error) { if (mounted.current) setError(problem(error)); }
     finally { if (mounted.current) setLoading(false); }
   }, [refreshCredits, refreshPacks, refreshPurchase]);
 
-  useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; selectionRef.current += 1; }; }, [load]);
+  // Daily requests and saved apps are local agency controls. Neither is
+  // derived from a credit balance, a payment or a successful model run.
+  const refreshLimits = useCallback(async (scope?: "templates") => {
+    const customer = customerIdRef.current;
+    if (!customer || !mounted.current) return;
+    const revision = ++limitsRequestRef.current;
+    const current = () => mounted.current && revision === limitsRequestRef.current && customerIdRef.current === customer;
+    const library = scope === "templates";
+    setTemplateCheck(old => library ? "checking" : old === "checking" ? "idle" : old);
+    setLimitsLoading(true);
+    try {
+      // Refresh access without replacing an open editor or its unsent draft.
+      // The demo keeps its local-only counters and never calls the provider.
+      const live = workspace?.mode === "live";
+      const restoring = paused || builderHeld || limitsError;
+      const data: Partial<WorkspaceData> & { limits: WorkspaceLimits; builderAccess: BuilderAccess; credentialExpired?: boolean } =
+        library ? await request("/api/workspace?view=templates", undefined, AbortSignal.timeout(15000), customer) :
+        restoring ? await readWorkspace(customer) :
+          await request(live ? "/api/workspace?view=access" : "/api/workspace?view=limits", undefined, undefined, customer);
+      if (!current()) return;
+      if (live && !workspace?.credential?.expired && (data.credentialExpired || data.credential?.expired)) {
+        expireView();
+        return;
+      }
+      if (!data.limits) throw new Error("Missing workspace limits");
+      if (library && !Array.isArray(data.templates)) throw new Error("Missing templates");
+      const checkCredential = restoring && live && workspace?.provisioned;
+      if (checkCredential && (data.user?.id !== customer || !data.provisioned || typeof data.credential?.expired !== "boolean")) {
+        throw new Error("Cannot confirm workspace access");
+      }
+      const held = data.limits.paused || (live && data.builderAccess !== "active");
+      setWorkspace(previous => previous?.user.id === customer ? {
+        ...previous, limits: data.limits, builderAccess: live ? data.builderAccess : "active",
+        ...(checkCredential ? { credential: data.credential } : {}),
+        templates: held ? [] : data.templates ?? previous.templates,
+        quizDraft: held ? undefined : restoring || library ? data.quizDraft : previous.quizDraft,
+      } : previous);
+      if (library || held || restoring) setTemplateCheck(library && !held ? "done" : "idle");
+      // The agency may have saved a new brand with the quiz. Refresh the
+      // public page props and tab title while keeping the client editor mounted.
+      if (library && !held) router.refresh();
+      setLimitsError(false);
+      if (checkCredential && data.credential?.expired) {
+        // The agency and the creator can expire independently. Discard reads
+        // in flight and require fresh verification before showing account data.
+        ++creditRequestRef.current;
+        ++purchaseRequestRef.current;
+        setAccount(null); setCreditLoading(false); setPacks(null);
+        setPurchase(null); setPurchaseLoaded(false); setPurchaseLoading(false);
+      } else if (held) {
+        setPurchase(previous => previous?.checkoutState === "open" ? { ...previous, checkoutUrl: null, checkoutPaused: true } : previous);
+      } else if (checkCredential) {
+        // Holds, refunds and pack prices may have changed during the pause.
+        // Refresh even a settled receipt and never repeat a checkout.
+        setPacks(null);
+        void refreshCredits();
+        void refreshPacks();
+        if (!purchaseWriting && !unverifiedReturn) void refreshPurchase();
+      } else if (!library && data.limits.supervised && workspace?.provisioned && !workspace.credential?.expired && !unverifiedReturn) {
+        // A quote can change while checkout stays "one". A pending link can
+        // be revoked while it stays "used". Recheck the relevant read only.
+        if (data.limits.supervised.checkout === "used") {
+          if (!purchaseWriting) void refreshPurchase();
+        } else {
+          setPacks(null);
+          void refreshPacks();
+        }
+      }
+    } catch {
+      if (current()) {
+        if (library) setTemplateCheck("failed");
+        else setLimitsError(true);
+      }
+    } finally {
+      if (current()) setLimitsLoading(false);
+    }
+  }, [router, expireView, paused, builderHeld, limitsError, workspace?.mode, workspace?.provisioned, workspace?.credential?.expired,
+    purchaseWriting, unverifiedReturn, refreshCredits, refreshPacks, refreshPurchase]);
+
   useEffect(() => {
-    // Returning from checkout selects this pane only. The query cannot identify
-    // a purchase, prove payment, or grant credits; authenticated reads do that.
-    if (new URLSearchParams(window.location.search).has("purchase_id")) setView("credits");
-  }, []);
+    if (!limits || loading || workspace?.administratorOnly) return;
+    const foreground = () => {
+      if (document.visibilityState === "visible" && !writePending.current) void refreshLimits();
+    };
+    // A suspended background tab checks the server again when it returns.
+    const delay = Date.parse(limits.resetsAt) - Date.now();
+    const timer = delay > 0 ? setTimeout(foreground, delay + 500) : undefined;
+    document.addEventListener("visibilitychange", foreground);
+    window.addEventListener("focus", foreground);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", foreground);
+      window.removeEventListener("focus", foreground);
+    };
+  }, [limits, loading, workspace?.administratorOnly, refreshLimits]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const hint = signInReturn(params);
+    if (hint !== undefined) {
+      returnReceiptRef.current = params.has("access") ? "" : hint;
+      setView("credits");
+      setReturnHint(returnReceiptRef.current);
+    }
+    void load();
+    return () => { mounted.current = false; selectionRef.current += 1; creditRequestRef.current += 1; };
+  }, [load]);
 
   const purchasePending = pendingPurchase(purchase) || purchaseUncertain;
-  const purchaseWriting = action.startsWith("purchase:");
+  const checkingReturnedOrder = Boolean(purchase && returnedOrder === purchase.id && purchasePending);
+  const waitingForPayment = checkingReturnedOrder && purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending";
+  const openOrderId = purchase?.checkoutState === "open" ? purchase.id : null;
   useEffect(() => {
-    if (!workspace?.provisioned || workspace.mode === "demo" || !purchasePending || purchaseWriting) return;
+    if (!openOrderId || checkingReturnedOrder) return;
+    const channel = checkoutChannel(openOrderId);
+    if (!channel) return;
+    channel.onmessage = event => {
+      if (event.data !== "returned") return;
+      setView(current => current === "initial" ? "credits" : current);
+      rememberOrderReturn(openOrderId);
+      setReturnedOrder(openOrderId);
+    };
+    return () => channel.close();
+  }, [openOrderId, checkingReturnedOrder]);
+  useEffect(() => {
+    if (!workspace?.provisioned || workspace.credential?.expired || workspace.mode === "demo" || !purchasePending || purchaseWriting || purchasePollPaused || unverifiedReturn) return;
     const controller = new AbortController();
     const deadline = purchaseDeadlineRef.current || (purchaseDeadlineRef.current = Date.now() + 120_000);
     let timer: ReturnType<typeof setTimeout>;
@@ -227,13 +817,13 @@ export function Workspace({brand}: {brand: Brand}) {
       if (Date.now() >= deadline || controller.signal.aborted) return;
       const next = await refreshPurchase(controller.signal);
       if (controller.signal.aborted) return;
-      if (next === undefined) { clearTimeout(stop); setPurchasePollPaused(true); return; }
+      if (next === undefined || next?.readAvailable === false) { clearTimeout(stop); setPurchasePollPaused(true); return; }
       if (pendingPurchase(next)) timer = setTimeout(poll, Math.min(5000, Math.max(0, deadline - Date.now())));
       else clearTimeout(stop);
     };
     timer = setTimeout(poll, Math.min(5000, deadline - Date.now()));
     return () => { controller.abort(); clearTimeout(timer); clearTimeout(stop); };
-  }, [workspace?.provisioned, workspace?.mode, purchasePending, purchase?.id, purchaseWriting, purchasePollRevision, refreshPurchase]);
+  }, [workspace?.provisioned, workspace?.credential?.expired, workspace?.mode, purchasePending, purchase?.id, purchaseWriting, purchasePollPaused, refreshPurchase, unverifiedReturn]);
 
   const updateApp = useCallback((app: WorkspaceApp) => {
     setActiveApp(current => current?.id === app.id ? app : current);
@@ -241,10 +831,30 @@ export function Workspace({brand}: {brand: Brand}) {
   }, []);
 
   const activeId = activeApp?.id;
+  const hidePublicLink = useCallback((copy: boolean) => {
+    if (!activeApp) return;
+    if (copy) focusLinkFor.current = activeApp.id;
+    // Retire the cached URL in the list too. Reopening this app still needs
+    // a new read, even when a different tab last changed the publication.
+    updateApp({ ...activeApp, publishedUrl: null, publicationFailed: undefined, deployIssue: copy
+      ? "We couldn’t confirm this public link. Nothing was copied. Wait before sharing it."
+      : "We couldn’t confirm this public link. Check it again before sharing." });
+    setReceiptMessage("");
+  }, [activeApp, updateApp]);
+  useEffect(() => {
+    if (!focusLinkFor.current || appLoading) return;
+    if (focusLinkFor.current === activeId && document.activeElement === document.body) linkAction.current?.focus();
+    focusLinkFor.current = null;
+  }, [activeId, activeApp?.deployIssue, appLoading]);
   const isBuilding = working(activeApp) && !Boolean(activeApp && needsAttention(activeApp));
-  const awaitingPublish = activeApp?.deployState === "queued" && !activeApp.deployIssue;
   const activeAttention = Boolean(activeApp && needsAttention(activeApp));
-  const reviewRequired = workspace?.apps.find(needsAttention);
+  const trackedPublication = activeApp?.deployState === "queued" && !activeAttention;
+  const awaitingPublish = trackedPublication && !activeApp.deployIssue;
+  const reviewRequired = activeApp && activeAttention ? activeApp : workspace?.apps.find(needsAttention);
+  useEffect(() => {
+    // The lookup button disappears once the hold is resolved.
+    if (receiptMessage && !reviewRequired) receiptStatus.current?.focus();
+  }, [receiptMessage, reviewRequired]);
   useEffect(() => {
     if (!activeId || activeAttention || (!isBuilding && !awaitingPublish)) return;
     const controller = new AbortController();
@@ -254,8 +864,12 @@ export function Workspace({brand}: {brand: Brand}) {
     const poll = async () => {
       try {
         const result = await request<{ app: WorkspaceApp }>(`/api/workspace/apps/${encodeURIComponent(activeId)}`, undefined, controller.signal, customerIdRef.current);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || result.app.id !== activeId) return;
         updateApp(result.app);
+        if (needsAttention(result.app)) return;
+        if (awaitingPublish && (result.app.deployState !== "queued" || result.app.deployIssue)) {
+          setReceiptMessage(message => message === publicationAccepted ? "" : message);
+        }
         polls += 1;
         if (working(result.app) || (result.app.deployState === "queued" && !result.app.deployIssue)) {
           if (polls < 100) timer = setTimeout(poll, 3000);
@@ -267,134 +881,665 @@ export function Workspace({brand}: {brand: Brand}) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [activeId, isBuilding, awaitingPublish, activeAttention, pollRevision, refreshCredits, updateApp]);
 
-  async function sessionAction(kind: "alice" | "bob" | "logout") {
+  async function sessionAction(kind: "alice" | "bob" | "cara" | "logout") {
     if (writePending.current) return;
     writePending.current = true; setAction(kind); setError("");
     try {
       await request(kind === "logout" ? "/api/customer/logout" : "/api/customer/demo", kind === "logout" ? {} : { persona: kind });
       // A full navigation clears all in-memory app and credit state between customers.
-      window.location.assign("/workspace");
+      window.location.replace(afterIdentityChange());
     } catch (error) { setError(problem(error)); setAction(""); writePending.current = false; }
   }
 
   async function renew() {
-    if (writePending.current || !workspace?.credential?.verifiedForRenewal) return;
+    if (writePending.current || actionsOnHold || !workspace?.credential?.verifiedForRenewal) return;
     writePending.current = true; setAction("renew"); setError("");
     try { await request("/api/workspace/renew", {confirm:true}, undefined, workspace.user.id); await load(); }
-    catch (error) { setError(problem(error)); setWorkspace(current=>current?.credential ? {...current,credential:{...current.credential,verifiedForRenewal:false}} : current); }
+    catch (error) {
+      if (accessRefusal(error)) void refreshLimits();
+      else setError(problem(error));
+      setWorkspace(current=>current?.credential ? {...current,credential:{...current.credential,verifiedForRenewal:false}} : current);
+    }
     finally { setAction(""); writePending.current = false; }
   }
 
   async function provision() {
-    if (writePending.current) return;
+    if (writePending.current || actionsOnHold || workspace?.setupStatus !== "new") return;
     writePending.current = true; setAction("provision"); setError("");
     try { await request("/api/workspace/provision", {}, undefined, workspace?.user.id); await load(); }
-    catch (error) { setError(problem(error)); }
+    catch (error) {
+      // A dropped reply can mean success. Keep creation unavailable until we
+      // know this account's state. The status request never creates a team.
+      setWorkspace(old => old?.user.id === workspace.user.id ? {...old,setupStatus:"pending"} : old);
+      if (await load() === "new" && !accessRefusal(error)) setError(problem(error));
+    }
     finally { setAction(""); writePending.current = false; }
   }
 
   async function openApp(app: WorkspaceApp) {
     const selection = ++selectionRef.current;
-    if (activeApp?.id !== app.id) setEditPrompt("");
-    setActiveApp(app); setView("apps"); setPollError(""); setError(""); setAppLoading(true);
+    setActiveApp(app); setView("apps"); setPollError(""); setError(""); setReceiptMessage(""); setAppLoading(true);
     try {
       const result = await request<{ app: WorkspaceApp }>(`/api/workspace/apps/${encodeURIComponent(app.id)}`, undefined, undefined, workspace?.user.id);
-      if (selectionRef.current === selection) { updateApp(result.app); setUncertainWrite(false); }
+      if (mounted.current && selectionRef.current === selection && workspace?.user.id === customerIdRef.current) {
+        if (result.app.id !== app.id) throw new Error("We couldn’t confirm the selected app. Check again before sharing.");
+        if (needsAttention(app) && !needsAttention(result.app) && !confirmed(result.app, app.id)) {
+          throw new Error("We couldn’t verify the saved request. Contact support before trying again.");
+        }
+        updateApp(result.app);
+        // The job may have finished after polling stopped or while a different
+        // screen was open. Re-read the ledger instead of estimating its cost.
+        if ((working(app) || result.app.jobId !== app.jobId) && confirmed(result.app, app.id) && !working(result.app)) {
+          void refreshCredits();
+        }
+        if (uncertainPublication === app.id && confirmed(result.app, app.id) && result.app.jobId === app.jobId &&
+          ["queued", "published", "demo"].includes(result.app.deployState)) setUncertainPublication(undefined);
+      }
     } catch (error) { if (selectionRef.current === selection) setPollError(problem(error)); }
     finally { if (selectionRef.current === selection) setAppLoading(false); }
   }
 
-  async function generate(event: FormEvent) {
+  function personalize(template: CampaignTemplate) {
+    setError(""); setCampaignStale(false);
+    setCampaign({ ...template, appId: activeApp?.id, expectedJobId: activeApp?.jobId });
+  }
+
+  async function quizAction(kind: "save" | "resume" | "discard", details?: CampaignInput) {
+    if (!customerId || writePending.current || busy || activeApp || restricted || reviewRequired || uncertainWrite) return;
+    const revision = kind === "save" ? campaign?.saved?.revision ?? null : workspace?.quizDraft?.revision;
+    if (revision === undefined || (kind === "save" && (!details || !campaign || campaignStale))) return;
+    if (kind === "discard" && !window.confirm("Discard this saved quiz and its links? This won’t change any apps or credits.")) return;
+    writePending.current = true;
+    setAction(kind); setError("");
+    try {
+      const { draft } = await request<{ draft: QuizDraft | null }>("/api/workspace/quiz-draft",
+        { action: kind, revision, campaign: details }, AbortSignal.timeout(15000), customerId);
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (kind === "discard" ? draft !== null : !draft || !uuid.test(draft.revision) ||
+          !draft.template?.title || draft.template.id !== draft.campaign?.id || draft.template.version !== draft.campaign.version ||
+          (kind === "resume" && draft.revision !== revision)) throw new Error();
+      if (kind === "resume" && draft) {
+        setCampaignStale(false);
+        setCampaign({ ...draft.template, saved: draft });
+        return;
+      }
+      setWorkspace(current => current?.user.id === customerId ? { ...current,
+        quizDraft: draft ? { revision: draft.revision, title: draft.template.title,
+          needsDestination: draft.campaign.destination === "" ? true : undefined } : undefined } : current);
+      if (kind === "save") {
+        setCampaign(null);
+        if (funding !== "ready") showAccount();
+        else dashboard();
+        requestAnimationFrame(() => draftPanel.current?.focus());
+      }
+    } catch (error) {
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (accessRefusal(error)) void refreshLimits();
+      if (error instanceof RequestError && ["draft_changed","stale_template"].includes(error.code || "")) setCampaignStale(true);
+      setError(error instanceof RequestError ? problem(error) : "Couldn’t confirm your saved quiz. Reload the workspace to check the last save. Unsaved changes will be lost.");
+    } finally {
+      writePending.current = false;
+      if (mounted.current) setAction("");
+    }
+  }
+
+  function acceptBuild(customer: string, ref: BuildReference, receipt: BuildReceipt) {
+    const app = receipt?.app;
+    if (!mounted.current || customer !== customerIdRef.current || receipt?.requestId !== ref.requestId ||
+      !app || typeof app.id !== "string" || !uuid.test(app.id) || (ref.appId && app.id !== ref.appId) ||
+      !confirmed(app, app.id) || !receipt.limits) return false;
+    // Ignore reads that predate this exact receipt, including limits and an
+    // open-app response from a different selection.
+    ++selectionRef.current;
+    ++limitsRequestRef.current;
+    setAppLoading(false); setLimitsLoading(false); setLimitsError(false);
+    setWorkspace(previous => previous ? { ...previous, limits: receipt.limits,
+      quizDraft: campaign?.saved && previous.quizDraft?.revision === campaign.saved.revision ? undefined : previous.quizDraft } : previous);
+    updateApp(app); setActiveApp(app); setView("apps"); setCampaign(null);
+    clearSubmittedText(ref.requestId); setError(""); setPollError("");
+    rememberBuild(customer, null); setMissingBuild(null);
+    void refreshCredits();
+    return true;
+  }
+
+  async function recoverBuild(customer: string, ref: BuildReference) {
+    setAction("receipt");
+    try {
+      const receipt = await request<BuildReceipt | {state:"rejected";requestId:string;appId:string|null}>(
+        "/api/workspace/build-receipt?requestId=" + encodeURIComponent(ref.requestId),
+        undefined, AbortSignal.timeout(15000), customer);
+      if (receipt && "state" in receipt) {
+        if (receipt.state !== "rejected" || receipt.requestId !== ref.requestId ||
+            receipt.appId !== (ref.appId ?? null) || !mounted.current || customerIdRef.current !== customer) {
+          throw new Error("Receipt did not match this request.");
+        }
+        // A browser may miss the reconciliation result. Only the exact
+        // recorded refusal can dismiss that tab's unresolved reference.
+        rememberBuild(customer,null); setMissingBuild(null);
+        setReceiptMessage(ref.appId ? "Edit declined. Your saved version is unchanged." : "Build declined. No new app was created.");
+        setError(""); setCampaign(null);
+        void refreshLimits();
+        return;
+      }
+      if (acceptBuild(customer, ref, receipt)) {
+        // After a reload we only know the request ID. A concurrent tab may
+        // have saved a newer quiz while the original receipt was outstanding.
+        if (!campaign && workspace?.quizDraft) await load();
+        return;
+      }
+      const app = receipt?.app;
+      // A saved placeholder proves only the local reservation. Keep this tab's
+      // reference until the matching upstream outcome is known.
+      if (mounted.current && customer === customerIdRef.current && receipt?.requestId === ref.requestId &&
+          app && uuid.test(app.id) && (!ref.appId || ref.appId === app.id) &&
+          ["pending", "unknown"].includes(app.submissionState || "") && typeof app.name === "string" &&
+          typeof app.prompt === "string" && Array.isArray(app.messages)) {
+        updateApp(app);
+        setActiveApp(app);
+        setView("apps");
+      }
+    } catch { /* Unknown, offline or not saved yet. This is never permission to repeat a write. */ }
+    if (!mounted.current || customerIdRef.current !== customer) return;
+    setMissingBuild(ref); setCampaign(null); setError("");
+    void refreshLimits();
+  }
+
+  async function checkBuildReceipt() {
+    if (!missingBuild || !customerId || writePending.current || appLoading) return;
+    writePending.current = true;
+    try { await recoverBuild(customerId, missingBuild); }
+    finally { setAction(""); writePending.current = false; }
+  }
+
+  async function reconcile(held: WorkspaceApp) {
+    const kind = held.receiptCheck;
+    if (!customerId || customerId !== customerIdRef.current || workspace?.credential?.expired ||
+        !kind || !Object.hasOwn(receiptLabel, kind) || !uuid.test(held.id) || writePending.current || appLoading) return;
+    writePending.current = true;
+    const selection = ++selectionRef.current;
+    const current = () => mounted.current && customerIdRef.current === customerId && selection === selectionRef.current;
+    setAction("reconcile"); setReceiptMessage(""); setError(""); setPollError("");
+    try {
+      // This endpoint looks up the server's original operation. Never send a
+      // prompt, a deployment target, or a caller-selected reference.
+      const result = await request<ReceiptResult>(
+        `/api/workspace/apps/${encodeURIComponent(held.id)}/reconcile`, {}, AbortSignal.timeout(20000), customerId);
+      if (!current()) return;
+      if (result?.state === "held") {
+        setReceiptMessage("Still waiting for confirmation. Check again later or contact support. No new request was sent.");
+        return;
+      }
+      const rejected = result?.state === "rejected";
+      const removed = rejected && kind === "build";
+      if ((!rejected && result?.state !== "accepted") ||
+          (result.requestId !== undefined && (typeof result.requestId !== "string" || !uuid.test(result.requestId))) ||
+          (removed ? result.app !== null : !confirmed(result.app, held.id))) {
+        throw new Error("Unexpected receipt.");
+      }
+      if (kind === "deploy") {
+        const allowed = rejected ? ["idle"] : ["queued", "published"];
+        if (result.app?.jobId !== held.jobId || !allowed.includes(result.app.deployState)) throw new Error("Unexpected publication.");
+      }
+      // Home is authoritative for identity, app membership and released limits.
+      // A missing app alone is never evidence of a rejected submission.
+      const home = await readWorkspace(customerId, AbortSignal.timeout(15000));
+      if (!current()) return;
+      if (home?.user?.id !== customerId || home.provisioned !== true || home.administratorOnly ||
+          home.mode !== workspace?.mode || !Array.isArray(home.apps) || typeof home.limits?.paused !== "boolean" ||
+          home.limits.apps !== home.apps.length) throw new Error("Unexpected workspace.");
+      const saved = home.apps.find(app => app.id === held.id);
+      if (removed ? !!saved : !confirmed(saved, held.id) || saved.jobId !== result.app?.jobId ||
+          saved.deployState !== result.app?.deployState || saved.simulated !== held.simulated) {
+        throw new Error("Receipt no longer matches this workspace.");
+      }
+      ++limitsRequestRef.current;
+      setLimitsLoading(false); setLimitsError(false); setWorkspace(home);
+      if (kind === "deploy") {
+        if (uncertainPublication === held.id) setUncertainPublication(undefined);
+      } else if (missingBuild && result.requestId === missingBuild.requestId &&
+          (kind === "edit" ? missingBuild.appId === held.id : !missingBuild.appId)) {
+        rememberBuild(customerId, null);
+        setMissingBuild(null);
+      }
+      if (!activeApp || activeApp.id === held.id) {
+        setView("apps"); setActiveApp(saved ?? null);
+      }
+      if (!rejected && kind !== "deploy") clearSubmittedText(result.requestId);
+      const message = rejected
+        ? kind === "build" ? "Build declined. The temporary app was removed."
+          : kind === "edit" ? "Edit declined. Your last confirmed version was restored."
+          : "Publication declined. Your saved app is unchanged."
+        : kind === "deploy" ? publicationAccepted
+          : kind === "edit" ? "Edit accepted. Check the app for progress." : "Build accepted. Check the app for progress.";
+      setReceiptMessage(message);
+      if (!home.credential?.expired) void refreshCredits();
+    } catch {
+      if (current()) setReceiptMessage("We couldn’t verify the receipt. Reload the workspace to check the saved result. If the request is still on hold, check again or contact support.");
+    } finally {
+      writePending.current = false;
+      if (mounted.current) setAction("");
+    }
+  }
+
+  async function generate(event: FormEvent, details?: CampaignInput) {
     event.preventDefault();
     const text = (activeApp ? editPrompt : prompt).trim();
-    if (!text || writePending.current || activeApp?.deployState === "queued" || isBuilding || !canGenerate) return;
-    writePending.current = true; setAction("generate"); setError(""); setPollError("");
+    if (!customerId || (!details && !text) || writePending.current || activeApp?.deployState === "queued" || isBuilding || appLoading || !canGenerate) return;
+    if (activeApp && !canEdit) return;
+    if (details && (!campaign || campaignStale || details.id !== campaign.id || details.version !== campaign.version || activeApp?.id !== campaign.appId)) return;
+    const ref = { requestId: crypto.randomUUID(), appId: activeApp?.id };
+    submittedText.current = details ? null : { ...ref, text };
+    writePending.current = true; setAction("generate"); setError(""); setPollError(""); setReceiptMessage("");
+    rememberBuild(customerId, ref);
     try {
-      const { app } = await request<{ app: WorkspaceApp }>("/api/workspace/generate", { prompt: text, ...(activeApp ? { appId: activeApp.id } : {}) }, undefined, workspace?.user.id);
-      updateApp(app); setActiveApp(app); setEditPrompt(""); setPrompt("");
-      void refreshCredits();
+      const body = { ...ref, ...(details
+        ? { campaign: details, expectedJobId: campaign?.expectedJobId, draftRevision: campaign?.saved?.revision }
+        : { prompt: text, expectedJobId: activeApp?.jobId }) };
+      const result = await request<BuildReceipt>("/api/workspace/generate", body, AbortSignal.timeout(90000), customerId);
+      if (!acceptBuild(customerId, ref, result)) await recoverBuild(customerId, ref);
     } catch (error) {
-      const uncertain = !(error instanceof RequestError) || error.status >= 500;
-      setUncertainWrite(uncertain);
-      setError(problem(error) + (uncertain ? " Refresh state before sending another build; the first request may have been accepted." : ""));
+      if (!definiteBuildRefusal(error)) {
+        await recoverBuild(customerId, ref);
+        return;
+      }
+      rememberBuild(customerId, null);
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      void refreshLimits();
+      if (accessRefusal(error)) return;
+      if (!details && activeApp && error instanceof RequestError && error.status === 409 && error.code === "workspace_changed") {
+        setPollError(problem(error));
+        return;
+      }
+      if (fundingRefusal(error)) {
+        // A temporary hold is not a changed template. Keep the draft in place
+        // and refresh only the balance, without replaying the rejected write.
+        void refreshCredits();
+        setError("This build didn’t start. Review your workspace credits before submitting again.");
+        return;
+      }
+      if (details && error instanceof RequestError && [403,404,409,410].includes(error.status)) setCampaignStale(true);
+      setError(problem(error));
     }
     finally { setAction(""); writePending.current = false; }
   }
 
   async function publish() {
-    if (!activeApp || writePending.current || uncertainWrite || reviewRequired) return;
-    writePending.current = true; setAction("publish"); setError("");
+    if (!activeApp?.jobId || appLoading || pollError || actionsOnHold || writePending.current || uncertainWrite || reviewRequired) return;
+    if (supervised) {
+      if (!pilotPublish || !review || !canSubmit || !window.confirm("Publish this version to a public URL? Anyone with the link can open it. Continue only if you reviewed the private preview and it contains fictional data.")) return;
+      // A native confirmation can keep the deadline timer from firing.
+      if (remainingReviewTime(review)<=0) {
+        setClosedReview(review.reference);
+        return;
+      }
+    }
+    writePending.current = true; setAction("publish"); setError(""); setReceiptMessage("");
     try {
-      const { app } = await request<{ app: WorkspaceApp }>(`/api/workspace/apps/${encodeURIComponent(activeApp.id)}/deploy`, {}, undefined, workspace?.user.id);
+      const { app } = await request<{ app: WorkspaceApp }>(`/api/workspace/apps/${encodeURIComponent(activeApp.id)}/deploy`,
+        { expectedJobId: activeApp.jobId, ...(supervised && {reviewRef}) }, AbortSignal.timeout(90000), workspace?.user.id);
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (app?.id !== activeApp.id || app.jobId !== activeApp.jobId || !["queued", "published", "demo"].includes(app.deployState)) {
+        throw new Error("Could not confirm this publication.");
+      }
       updateApp(app);
     } catch (error) {
-      const uncertain = !(error instanceof RequestError) || error.status >= 500;
-      setUncertainWrite(uncertain);
-      setError(problem(error) + (uncertain ? " Refresh state before publishing again; the request may have been accepted." : ""));
+      if (accessRefusal(error)) { void refreshLimits(); return; }
+      if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (error instanceof RequestError && error.status === 409 &&
+          (error.code === "stale_publication" || error.code === "workspace_changed")) {
+        setPollError(problem(error));
+        return;
+      }
+      const uncertain = !(error instanceof RequestError) || !error.code || error.status < 400 ||
+        (error.status >= 500 && !["publication_unavailable","model_unverified","draft_verification_failed"].includes(error.code));
+      if (uncertain) {
+        setUncertainPublication(activeApp.id);
+        // Read the local app once to surface any durable publication hold.
+        // Only a deliberate receipt check can reconcile an ambiguous hold.
+        try {
+          const { app } = await request<{ app: WorkspaceApp }>(
+            `/api/workspace/apps/${encodeURIComponent(activeApp.id)}`, undefined, AbortSignal.timeout(15000), customerId);
+          if (mounted.current && customerIdRef.current === customerId && app.id === activeApp.id && app.jobId === activeApp.jobId &&
+              app.deployState === "queued" && needsAttention(app)) updateApp(app);
+        } catch { /* Keep the original hold until the user checks it. */ }
+      } else setError(problem(error));
     }
-    finally { setAction(""); writePending.current = false; }
+    finally {
+      setAction(""); writePending.current = false;
+      if (supervised && mounted.current) void refreshLimits();
+    }
   }
 
   async function buyPack(pack: CreditPack) {
-    if (writePending.current || !workspace || workspace.mode === "demo" || !packs?.checkoutAvailable || packs.simulated ||
-      !purchaseLoaded || purchaseLoading || purchaseError || purchasePending || purchase?.readAvailable === false || !packs.packs.some(item => item.id === pack.id)) return;
+    if (writePending.current || !canBuyPack || !workspace || !packs?.packs.includes(pack)) return;
     writePending.current = true;
     const revision = ++purchaseRequestRef.current;
-    setAction(`purchase:${pack.id}`); setPurchase(null); setPurchaseError(""); setPurchaseUncertain(true); setPurchasePollPaused(false);
+    // The first positive balance normally opens Apps. Once the buyer starts
+    // checkout, keep the receipt in view until they choose where to go next.
+    setView(current => current === "initial" ? "credits" : current);
+    setAction(`purchase:${pack.id}`); setPurchase(null); setPurchaseError(""); setOfferNotice(""); setPurchaseUncertain(true); setPurchasePollPaused(false);
     purchaseDeadlineRef.current = Date.now() + 120_000;
     try {
       // The server selects the creator, price, quantity, return URL and durable
       // idempotency key. This action is never replayed automatically.
-      const result = await request<{ purchase: Purchase }>("/api/workspace/purchases", { packId: pack.id, priceCents: pack.priceCents, credits: pack.credits }, undefined, workspace.user.id);
+      const result = await request<{ purchase: Purchase }>("/api/workspace/purchases", {
+        packId: pack.id, priceCents: pack.priceCents, credits: pack.credits, previousPurchaseId: purchase?.id ?? null,
+      }, undefined, workspace.user.id);
       if (!mounted.current) return;
       if (revision === purchaseRequestRef.current) acceptPurchase(result.purchase);
       else void refreshPurchase();
     } catch (error) {
       if (mounted.current && revision === purchaseRequestRef.current) {
-        setPurchaseError(`${problem(error)} Refresh purchase before trying another pack.`);
+        // An offer can change before dispatch or at the final check in Core.
+        // Read the journal again, including any rejected intent. A supervised
+        // dispatch consumes the approval even when no checkout opened.
+        const changed = error instanceof RequestError && error.status === 409 && error.code === "quote_changed";
+        if (changed || (!supervised && error instanceof RequestError && error.status === 503 && error.code === "purchase_unavailable")) {
+          setPacks(null); setPurchaseUncertain(Boolean(supervised)); setPurchaseLoaded(false);
+          if (supervised) {
+            setOfferNotice(problem(error));
+          } else {
+            setOfferNotice((changed ? "This pack changed." : "This pack is unavailable.") +
+              " No checkout started from this request. Review the current price and credits before choosing a pack.");
+            void refreshPacks();
+          }
+          void refreshPurchase();
+          return;
+        }
+        if (accessRefusal(error)) {
+          setPurchaseUncertain(false);
+          void refreshLimits(); void refreshPurchase();
+          return;
+        }
+        setPurchaseError(`${problem(error)} ${supervised ? "Refresh your purchase to check the original order." : "Refresh purchase before trying another pack."}`);
         setPurchaseUncertain(true);
       }
     } finally { if (mounted.current) setAction(""); writePending.current = false; }
   }
 
   async function checkPurchase() {
+    // Stop the pending timer during a manual check. Resume only if a
+    // current response confirms the checkout can still be tracked.
+    setPurchasePollPaused(true);
     purchaseDeadlineRef.current = Date.now() + 120_000;
-    setPurchasePollPaused(false);
     const next = await refreshPurchase();
-    if (next === undefined) setPurchasePollPaused(true);
-    else setPurchasePollRevision(value => value + 1);
+    if (next !== undefined && next?.readAvailable !== false) setPurchasePollPaused(false);
+    return next;
   }
 
-  function dashboard() { selectionRef.current += 1; setActiveApp(null); setView("apps"); setEditPrompt(""); setError(""); setPollError(""); setAppLoading(false); }
+  async function continueSupervisedCheckout() {
+    // A foreground tab can outlive both the polling window and approval.
+    // Do not leave a reusable payment URL in its markup.
+    if (!supervised || purchaseLoading || !checkoutUrl || !purchase?.receiptId) return;
+    const current = await checkPurchase();
+    if (!current?.readAvailable || returnedToOrder(current.id) || current.checkoutPaused || current.checkoutState !== "open" ||
+        current.purchaseStatus !== "pending" || current.creditsGranted || current.id !== purchase.id ||
+        current.receiptId !== purchase.receiptId || current.packId !== purchase.packId ||
+        current.priceCents !== purchase.priceCents || current.credits !== purchase.credits) return;
+    const destination = safeCheckoutUrl(current.checkoutUrl);
+    if (!mounted.current) return;
+    if (deadline !== undefined && performance.now() >= deadline) { expireView(); return; }
+    if (destination) window.location.assign(destination);
+  }
+
+  function dashboard() { selectionRef.current += 1; setActiveApp(null); setView("apps"); setError(""); setPollError(""); setAppLoading(false); }
   const demo = workspace?.mode === "demo";
   const demoIdeas = examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
     .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name));
-  const suggestion = demo && activeApp?.simulated
+  const suggestion = demo && activeApp?.simulated && !activeApp.campaign
     ? examples.find(item => item.title === activeApp.name && item.prompt === activeApp.prompt)
     : undefined;
   const funding: WorkspaceFundingState = creditLoading ? "checking" : creditError || (!demo && account?.balance.status === "simulated") ? "unknown" : workspaceFundingState(account);
-  const canGenerate = Boolean(workspace?.provisioned && !uncertainWrite && !reviewRequired && funding === "ready");
+  // The ledger's balance is before reservations. Display the independent
+  // admission reading when holds matter. Never derive it from gross usage.
+  const metrics = !demo && !creditLoading && !creditError ? account?.meter?.metrics : undefined;
+  const splitBalance = metrics && (metrics.available_for_admission.status !== "known" ||
+    metrics.available_for_admission.value !== metrics.spendable.value);
+  const balance = splitBalance ? metrics.available_for_admission.value : account?.balance.credits;
+  const formatCredits = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 15 });
+  const balanceValue = creditLoading ? "Reading…" : funding === "unknown" || balance == null ? "Unavailable" :
+    <>{splitBalance ? formatCredits(balance) : balance.toLocaleString()} <small>credits</small></>;
+  const breakdown = splitBalance && [
+    metrics.spendable.value == null ? "Spendable unknown" : formatCredits(metrics.spendable.value) + " spendable",
+    metrics.reservations.value == null ? "Holds unknown" : formatCredits(metrics.reservations.value) + " on hold",
+  ].join(" · ");
+  const limitsUnknown = limitsError || !limits;
+  const actionsOnHold = paused || builderHeld || limitsUnknown;
+  const setupHeld = workspace && !workspace.provisioned && workspace.setupStatus !== "new";
+  const showWorkspaceTools = workspace?.provisioned && !workspace.credential?.expired;
+  const dailyFull = !!limits && limits.builds >= limits.dailyLimit;
+  const libraryFull = !!limits && limits.apps >= limits.appLimit;
   const firstApp = Boolean(workspace && workspace.apps.length === 0);
-  const showCredits = view === "credits" || (firstApp && !activeApp && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
+  const pilotBuildUsed = Boolean(supervised && (supervised.build === "used" || !firstApp || limits?.apps));
+  const settledPack = !unverifiedReturn && purchaseLoaded && !purchaseError && !purchaseUncertain &&
+    purchase?.readAvailable && purchase.purchaseStatus === "completed" && purchase.creditsGranted;
+  const pilotPaid = settledPack && !purchaseLoading;
+  const stage = restoredPilot ? undefined : supervised?.continuation;
+  // Match the approval to the exact completed version. Both the approval and
+  // original payment are verified again by the host on every submission.
+  const stageMatches = supervised?.build === "used" && stage?.state === "one" &&
+    activeApp?.id === stage.appId && activeApp.jobId === stage.expectedJobId && activeApp.privatePreview &&
+    activeApp.status?.status === "completed" && activeApp.deployState === "idle" && !activeAttention;
+  const pilotEdit = stageMatches && stage?.stage === "edit";
+  const reviewOnHold = stageMatches && stage?.stage === "publish" && !!pollError;
+  const showPublish = stageMatches && stage?.stage === "publish" && settledPack && !actionsOnHold && action!=="publish" && !pollError;
+  const pilotPublish = showPublish && !purchaseLoading && !limitsLoading;
+  const cannotCreate = actionsOnHold || dailyFull || libraryFull || pilotBuildUsed;
+  const restricted = actionsOnHold || (workspace?.provisioned && !workspace.credential?.expired && ((pilotBuildUsed && !pilotEdit) || dailyFull || (!activeApp && libraryFull)));
+  // A positive balance alone never releases a supervised build. Saving a
+  // template and reviewing an existing order remain independent of approval.
+  const pilotOrderStarted = Boolean(supervised && (purchase || purchaseWriting || purchaseUncertain || supervised.checkout === "used"));
+  const pilotBuildAllowed = !supervised || (!restoredPilot && pilotPaid && (pilotEdit ? !limitsLoading :
+    supervised.build === "one" && !activeApp && !pilotBuildUsed));
+  const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
+  // A new creator lands on Credits. Honor explicit navigation to the
+  // template editor even at zero balance. canGenerate still gates all writes.
+  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
   const busy = Boolean(action);
+  const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
   const customerName = workspace?.user.name?.split(" ")[0] || "there";
-  const basePreview = activeApp?.status?.app?.preview_url;
+  const privateDraft = !demo && (workspace?.privatePreview || activeApp?.privatePreview);
+  const basePreview = privateDraft ? null : activeApp?.status?.app?.preview_url;
   // A simulated edit changes the saved HTML at the same owner-only endpoint.
   const previewUrl = demo && basePreview?.startsWith("/api/workspace/") && activeApp?.status?.status === "completed"
     ? basePreview + "?revision=" + encodeURIComponent(activeApp.updatedAt)
     : basePreview;
-  const publishedUrl = safePreviewUrl(activeApp?.publishedUrl);
-  const purchaseReadUnavailable = purchase?.readAvailable === false;
-  const checkoutUrl = purchase?.checkoutState === "open" && !purchase.creditsGranted && !purchaseReadUnavailable ? safeCheckoutUrl(purchase.checkoutUrl) : null;
-  const canBuyPack = Boolean(!demo && packs?.checkoutAvailable && !packs.simulated && purchaseLoaded && !purchaseLoading && !purchaseError && !purchasePending && !purchaseReadUnavailable && !busy);
+  const publicationChecked = !appLoading && !pollError && !activeAttention && !activeApp?.deployIssue;
+  // An accepted request can still end without a draft. Only report a final
+  // outcome for this saved app and job, never for an unresolved submission.
+  const stoppedBuild = supervised && privateDraft && !workspace?.credential?.expired &&
+    !uncertainWrite && !reviewRequired && publicationChecked && activeApp && !activeApp.simulated &&
+    activeApp.deployState === "idle" && !activeApp.publishedUrl && confirmed(activeApp, activeApp.id) &&
+    activeApp.status?.app_id && (!activeApp.status.app || activeApp.status.app.id === activeApp.status.app_id) &&
+    (activeApp.status.status === "failed" || activeApp.status.status === "cancelled") ? activeApp : null;
+  useEffect(() => {
+    // A recovered receipt may still be announcing "Check the app for progress".
+    if (stoppedBuild) setReceiptMessage("");
+  }, [stoppedBuild]);
+  const publishedUrl = publicationChecked ? safePreviewUrl(activeApp?.publishedUrl) : null;
+  // Only the current production receipt supplies a visitor URL. Never copy a
+  // draft origin, a previous release, or the owner-only demo address.
+  const publicLink = !demo && activeApp && !activeApp.simulated && activeApp.deployState === "published" &&
+    !activeApp.deployIssue && !activeApp.unpublishedChanges && confirmed(activeApp, activeApp.id) &&
+    activeApp.status?.status === "completed" && publishedUrl?.startsWith("https://") ? publishedUrl : null;
+  const draftJob = privateDraft && activeApp && publicationChecked && !busy && !uncertainWrite && !reviewRequired &&
+    confirmed(activeApp, activeApp.id) && activeApp.status?.status === "completed" &&
+    (activeApp.deployState === "idle" || (activeApp.deployState === "published" && publishedUrl))
+    ? activeApp.jobId : null;
+  const draftUpdate = activeApp?.unpublishedChanges && activeApp.status?.status === "completed" && !activeAttention;
+  const purchaseReadUnavailable = Boolean(purchaseError) || purchase?.readAvailable === false;
+  const checkoutHeld = (restoredPilot || actionsOnHold || supervised?.checkout === "closed" || purchase?.checkoutPaused) && purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending";
+  const checkoutUrl = purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending" && !checkoutHeld && !checkingReturnedOrder && !limitsLoading && !purchase.creditsGranted && !purchaseReadUnavailable && !unverifiedReturn ? safeCheckoutUrl(purchase.checkoutUrl) : null;
+  const pilotOrderAllowed = !supervised || (!restoredPilot && supervised.checkout === "one" && !pilotOrderStarted && !limitsLoading);
+  // The same order can still settle after the buyer closes Whop or signs
+  // in on another device. Only offer a new pack once that order is clear.
+  const showPackOffers = demo || (purchaseLoaded && !purchasePending && !purchaseReadUnavailable);
+  const needsPaymentCheck = !purchaseWriting && (checkingReturnedOrder || purchaseReadUnavailable ||
+    (purchasePending && purchase?.checkoutState !== "open"));
+  const purchaseHeading = purchaseWriting ? "Preparing your checkout" : purchaseReadUnavailable ? "Purchase status unavailable"
+    : checkoutHeld ? "Checkout on hold" : waitingForPayment ? "Waiting for payment confirmation" : purchaseLabel(purchase);
+  const canBuyPack = Boolean(pilotOrderAllowed && !demo && !actionsOnHold && !unverifiedReturn && packs?.checkoutAvailable && !packs.simulated && showPackOffers && !purchaseLoading && !busy);
+  const onAccountPage = workspace?.provisioned && !workspace.credential?.expired && showCredits && !activeApp;
+  const onboarding = firstApp && !restoredPilot && !unverifiedReturn && showPackOffers && !restricted;
+  const templates = workspace?.templates ?? [];
+  const refreshingTemplates = templateCheck === "checking" && limitsLoading;
+  useEffect(() => {
+    if (templateCheck === "done" && document.activeElement === document.body) templateTarget.current?.focus();
+  }, [templateCheck]);
+  const templateStatus = templateCheck === "failed" ? "Couldn’t check templates. Try again."
+    : refreshingTemplates ? "Checking…"
+    : templateCheck !== "done" ? (templates.length ? "" : "Expecting a quiz from your agency?")
+    : !templates.length ? "No templates are shared with you yet. Check with your agency."
+    : templates.length === 1 ? "1 template available" : templates.length + " templates available";
+  const templateRefresh = <div className={styles.templateRefresh}>
+    <button type="button" className={styles.refreshLimits} onClick={() => void refreshLimits("templates")}
+      aria-busy={refreshingTemplates} disabled={busy || limitsLoading || uncertainWrite || Boolean(reviewRequired)}>
+      <RefreshCw size={14} aria-hidden="true" className={refreshingTemplates ? styles.spinner : undefined} />Refresh templates
+    </button>
+    <span role="status">{templateStatus}</span>
+  </div>;
+  const refreshButton = <button type="button" className={styles.refreshLimits} onClick={() => void refreshLimits()}
+    disabled={busy || limitsLoading} aria-busy={limitsLoading}>
+    <RefreshCw size={14} aria-hidden="true" className={limitsLoading ? styles.spinner : undefined} />{builderHeld ? "Refresh access" : "Refresh limits"}
+  </button>;
+  const pilotNotice = restoredPilot ? <section id="supervised-pilot" className={styles.restriction} role="status">
+    <ShieldCheck size={19} aria-hidden="true" />
+    <div className={styles.heldRequest}>
+      <h2>Restored pilot</h2>
+      <p>This builder is running from a backup. New purchases, builds, edits and publishing are closed on this copy. Don’t pay again.</p>
+      <p>Check saved work and receipts with your agency. Recent changes may be missing.</p>
+      <a href="/help#restored-pilot">Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
+    </div>
+  </section> : supervised && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
+    <section id="supervised-pilot" className={styles.restriction} role="status">
+      <ShieldCheck size={19} aria-hidden="true" />
+      <div>
+        <h2>Supervised pilot</h2>
+        <p>{publishedUrl ? "Open the public link in a signed-out browser. Check the content and every destination before sharing it."
+          : awaitingPublish ? "Publication is pending. Wait for the public link before sharing anything."
+          : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
+            <>You’ve reached the daily build limit. Edits count too. The limit resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Refresh limits then to check whether your approval is still valid.</>
+          : stage?.state === "one" && !pilotPaid ? "Check your original pack receipt in Credits & account before continuing."
+          : stage?.state === "one" && stage.stage === "edit" ? "One edit is approved for the saved version. Review the private draft first. The edit uses credits. Publishing stays off."
+          : showPublish && review && !canSubmit ? "Your draft is saved. Ask your agency to review this version before publishing."
+          : stage?.state === "one" && stage.stage === "publish" && !publishedUrl && !awaitingPublish && action!=="publish" ? "One publication is approved for the edited version. Review the private draft first. Anyone with the published link can open it."
+          : pilotBuildUsed ? "Your first build request has been used. Further edits and publication each require separate approval."
+          : !workspace?.provisioned ? "You can create a workspace and prepare a quiz for free. Checkout and building require separate approvals."
+          : pilotBuildAllowed ? "One new build is approved. Check the available balance and review your work before submitting."
+          : purchasePending || purchaseReadUnavailable || purchaseUncertain ? "Check the original order in Credits & account. Wait for payment confirmation and build approval."
+          : pilotOrderStarted ? purchase?.purchaseStatus === "completed" && purchase.creditsGranted ? "Payment confirmed. Wait for your administrator to approve the build, then refresh limits."
+            : "No further orders or builds are available. Check your receipt or contact support."
+          : supervised.checkout === "one" && packs?.checkoutAvailable ? "One checkout is approved. Check the pack and total before paying. Building needs separate approval."
+          : "Checkout and building are closed. You can still personalize and save a quiz."}</p>
+        {!onAccountPage && workspace?.provisioned && <div className={styles.limitActions}>{refreshButton}</div>}
+      </div>
+    </section>;
+  const publicationApp = workspace?.apps.find(app => app.id === uncertainPublication);
+  const heldKind = reviewRequired?.receiptCheck;
+  const checkable = heldKind && Object.hasOwn(receiptLabel, heldKind) ? receiptLabel[heldKind] : null;
+  const heldRequest = reviewRequired && <section id="held-request" className={styles.restriction} aria-labelledby="held-heading">
+    <CircleAlert size={19} aria-hidden="true" />
+    <div className={styles.heldRequest}>
+      <h2 id="held-heading">{checkable ? `Check your ${checkable}` : "This request needs review"}</h2>
+      <p><strong>{reviewRequired.name}</strong></p>
+      <p>{checkable
+        ? "This request may already be running. Checking its receipt won’t send it again. Other builds, edits and publishing are on hold."
+        : "We can’t verify this older request here. Give support the app reference below before trying another build, edit or publication."}</p>
+      <p>App reference <code>{reviewRequired.id}</code></p>
+      <div className={styles.limitActions}>
+        {checkable && !workspace?.credential?.expired &&
+          <button type="button" className={styles.refreshLimits} disabled={busy || appLoading} aria-busy={action === "reconcile"}
+            onClick={() => void reconcile(reviewRequired)}>
+            <RefreshCw size={14} aria-hidden="true" className={action === "reconcile" ? styles.spinner : undefined} />
+            {action === "reconcile" ? "Checking receipt…" : `Check ${checkable} receipt`}
+          </button>}
+        <a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+      </div>
+    </div>
+  </section>;
+  const confirmation = !reviewRequired && (missingBuild || publicationApp) && <section id="submission-check" role="status" className={styles.restriction}>
+    <CircleAlert size={19} aria-hidden="true" />
+    <div>
+      <h2>{missingBuild ? "Check your last build" : "Check your last publication"}</h2>
+      {missingBuild ? <>
+        <p>We couldn’t confirm your request. It may already be running. Check the receipt before sending it again. If it’s still missing, give support this reference.</p>
+        <p style={{overflowWrap:"anywhere"}}><code>{missingBuild.requestId}</code></p>
+      </> : <p>Open the original app to check publication. If it’s still unconfirmed, contact support before publishing again.</p>}
+      <div className={styles.limitActions}>
+        <button type="button" className={styles.refreshLimits} disabled={busy || appLoading}
+          onClick={() => { if (missingBuild) void checkBuildReceipt(); else if (publicationApp) void openApp(publicationApp); }}>
+          <RefreshCw size={14} aria-hidden="true" className={action === "receipt" ? styles.spinner : undefined} />
+          {missingBuild ? (action === "receipt" ? "Checking receipt…" : "Check build receipt") : "Check publication"}
+        </button>
+        <a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+      </div>
+    </div>
+  </section>;
+  const restriction = restricted && (!supervised || actionsOnHold) && <section id="workspace-restriction" role="status" className={styles.restriction}>
+    <CircleAlert size={19} aria-hidden="true" />
+    <div>
+      <h2>{limitsUnknown ? "Check your workspace limits" : paused ? "New actions are paused" : builderHeld ? "This builder is read-only" : dailyFull ? "Daily build limit reached" : "App limit reached"}</h2>
+      <p>{limitsUnknown ? "We couldn’t check your access. Refresh your limits before trying a new action."
+        : paused ? "Ask your administrator to resume access. Your saved work and credits stay in this workspace."
+        : builderHeld ? <>{workspace?.builderAccess === "inactive" ? "Contact your administrator to restore access." : "We couldn’t verify builder access. Try refreshing in a moment."} {workspace?.credential?.expired
+          ? "Once the builder is available, refresh access and renew your workspace to see your apps, credits and receipts."
+          : workspace?.provisioned ? "You can review saved apps, credits and receipts. New builds, changes and purchases are paused." : "Workspace setup is paused."}</>
+        : dailyFull ? <>Builds and edits reopen <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Buying credits won’t increase this limit.</>
+        : "Open a saved app to edit it, or ask your administrator for more space. Buying credits won’t add app slots."}</p>
+      <div className={styles.limitActions}>{!onAccountPage && refreshButton}<a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a></div>
+    </div>
+  </section>;
 
-  function showAccount() { selectionRef.current += 1; setView("credits"); setActiveApp(null); setError(""); }
+  const returnWarning = <section id="purchase-return-warning" className={styles.purchaseCard} role="alert">
+    <div className={styles.purchaseHeading}><CircleAlert size={19} aria-hidden="true"/><h2>Check your payment reference</h2></div>
+    <p>We couldn’t match this return to the latest receipt in this workspace. Don’t pay again. Check the original account and contact support with your receipt and payment time.</p>
+    <div className={styles.purchaseActions}><a className={styles.secondaryButton} href="/workspace">Return to workspace</a><a className={styles.billingHelp} href="/help">Get billing help <ArrowUpRight size={14}/></a></div>
+  </section>;
 
-  return <main className={styles.shell} data-brand={brand.color}>
+  function showAccount() {
+    selectionRef.current += 1; setView("credits"); setActiveApp(null); setError("");
+    setAppLoading(false);
+    void refreshLimits();
+    if (!showCredits && !demo && workspace?.provisioned && !unverifiedReturn && !purchaseLoading && !purchaseWriting) void checkPurchase();
+  }
+
+  const quiz = workspace?.quizDraft;
+  const savedQuiz = quiz && !restricted && !reviewRequired && !uncertainWrite && !unverifiedReturn &&
+    <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
+      <div role="status"><strong>{quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
+        <p>{!quiz.title ? "This template changed or is no longer shared. Check with your agency or discard this save to start over."
+          : quiz.needsDestination ? "Resume your quiz to add a booking or funnel link before building. Saving uses no credits."
+          : "Review your answers and links before building. Saving uses no credits."}</p></div>
+      <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void quizAction("discard")}>Discard quiz</button>
+      {quiz.title && <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => void quizAction("resume")}>
+        Resume quiz <ArrowRight size={15} aria-hidden="true" /></button>}
+    </section>;
+
+  const addQuizLink = Boolean(savedQuiz && quiz?.title && quiz.needsDestination);
+  const accountHeading = !onboarding || supervised ? "Credits & account"
+    : funding === "ready" ? "You have credits available."
+    : funding === "negative" ? "Review your workspace balance."
+    : funding === "empty" ? addQuizLink ? "Finish your quiz for free." : "Add credits. Bring your idea to life."
+    : funding === "reserved" ? "Your credits are in use."
+    : "Let’s check your credits.";
+
+  const savedApps = workspace && !activeApp && !showCredits && <>
+    <div className={styles.sectionHeading}><div><h2>Your apps <span>{workspace.apps.length}</span></h2><p>{demo && workspace.apps.length ? "Open a saved app to see your local demo." : restricted ? "Open an app to review your saved work." : "Come back to an idea and keep going."}</p></div><button className={styles.iconButton} aria-label="Refresh saved apps" onClick={() => void load()} disabled={busy}><RefreshCw size={16} /></button></div>
+    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span className={styles.statusPill}>{appStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
+  </>;
+
+  if (retiringTo) return <main role="status">Session ended. <a href={retiringTo}>Return to the workspace</a></main>;
+  return <main className={styles.shell} data-brand={brand.color} style={brandStyle(brand)}>
     <a href="#workspace-main" className={styles.skipLink}>Skip to workspace</a>
     <header className={styles.header}>
-      <a href="/workspace" className={styles.logo} aria-label={`${brand.name} home`}>{brand.mark ? <b className={styles.monogram}>{brand.mark}</b> : <BrandMark size={30} />}<span>{brand.name === "Open Overskill" ? <BrandName lightClassName={styles.logoLight} /> : brand.name}</span></a>
-      <span className={styles.headerLabel}>POWERED BY OVERSKILL</span>
+      <a href="/workspace" className={styles.logo} aria-label={`${brand.name} home`}>
+        {brand.logo ? <img data-agency-logo="" src={brand.logo} alt="" width={36} height={36} style={{flexShrink:0}}/> :
+          brand.mark ? <b className={styles.monogram}>{brand.mark}</b> : <BrandMark size={30}/>}
+        <span className={styles.brandText}>
+          <span className={styles.brandTitle}>{brand.name === "Open Overskill" ? <BrandName lightClassName={styles.logoLight} /> : brand.name}</span>
+          <span className={styles.headerLabel}>POWERED BY OVERSKILL</span>
+        </span>
+      </a>
       <div className={styles.headerActions}>{workspace?.operator && <a href="/admin">Admin</a>}<a href="/help" className={styles.guideLink}>Help <ArrowUpRight size={14} /></a><ThemeToggle /></div>
     </header>
 
@@ -403,110 +1548,320 @@ export function Workspace({brand}: {brand: Brand}) {
         <div className={styles.signInStory}>
           <span className={styles.eyebrow}><span /> YOUR BUILDER. YOUR WORKSPACE.</span>
           <h1>{brand.welcome}</h1>
-          <p>Start with your own workspace. Add Overskill credits when you’re ready, then build, edit and publish your apps here.</p>
+          <p>{identity?.demoAvailable ? "Try building an app with a fictional account. You can save your edits and reopen them on this computer." :
+            hosted ? "Sign in to create your workspace or return to your saved apps. Your agency controls when you can buy credits, build and publish." :
+            "Start with your own workspace. Add Overskill credits when you’re ready, then build, edit and publish your apps here."}</p>
           <OnboardingProgress step={0} demo={Boolean(identity?.demoAvailable && !identity?.loginAvailable)} />
           <div className={styles.productSketch} aria-hidden="true">
-            <div className={styles.sketchToolbar}><span /><span /><span /><small>YOUR NEXT IDEA</small></div>
+            <div className={styles.sketchToolbar}><span /><span /><span /><small>EXAMPLE PROJECT</small></div>
             <div className={styles.sketchPrompt}><Sparkles size={17} /> A client portal that feels like our brand.</div>
             <div className={styles.sketchApp}><div className={styles.sketchSidebar}><span /><span /><span /><span /></div><div><div className={styles.sketchTitle}>Good things, in progress.</div><div className={styles.sketchCards}><span><Folder size={18} />Projects</span><span><MessageSquare size={18} />Feedback</span><span><Check size={18} />Milestones</span></div><div className={styles.sketchLine} /><div className={styles.sketchLine} /></div></div>
             <div className={styles.sketchFoot}><Check size={13} /> Your idea. Your app.</div>
           </div>
           <span className={styles.powered}>POWERED BY OVERSKILL</span>
         </div>
-        <div className={styles.signInCard}>
-          <div className={styles.cardIcon}><UserRound size={23} /></div>
-          <h2>Start with your account.</h2><p>Sign in or create an account with this builder’s secure sign-in provider. Your apps and credits stay in your own workspace.</p>
+        <div className={styles.signInCard} data-recovery={signInIssue ? "" : undefined}>
+          <div className={styles.cardIcon}>{signInIssue ? <ShieldCheck size={23}/> : <UserRound size={23} />}</div>
+          {signInIssue ? <div className={styles.recovery} role="alert">
+            <h2>{signInIssues[signInIssue][0]}</h2><p>{signInIssues[signInIssue][1]}</p>
+          </div> : hosted ? <>
+            <h2>Use your invited account</h2>
+            <p>Sign in with the account your agency approved and verify your email. A preview code alone won’t open a client workspace.</p>
+          </> : identity?.demoAvailable && !identity.loginAvailable ? <>
+            <h2>Choose a demo role</h2>
+            <p>Alice manages the agency’s templates. Bob and Cara are clients with separate workspaces.</p>
+          </> : <>
+            <h2>Start with your account.</h2><p>Sign in or create an account with this builder’s secure sign-in provider. Your apps and credits stay in your own workspace.</p>
+          </>}
           {error && <ErrorNotice message={error} onRefresh={() => void load()} />}
-          {identity?.loginAvailable ? <a className={styles.primaryButton} href="/api/customer/login">Continue securely <ArrowRight size={16} /></a> : <div className={styles.availabilityNote}>{identity?.demoAvailable ? "Choose a demo account below." : "Customer sign-in is not connected in this installation yet."}</div>}
+          {unverifiedReturn && <div className={styles.buyerNotice}><Coins size={17} aria-hidden="true"/><span>Returning from checkout? Use the original buyer’s account. Check your receipt before paying again.</span></div>}
+          {identity?.loginAvailable ? <a className={styles.primaryButton} href={unverifiedReturn ? `/api/customer/login?purchase_id=${returnHint}` : adminRetry ? "/api/customer/login?return=admin" : "/api/customer/login"}>Continue securely <ArrowRight size={16} /></a> : !identity?.demoAvailable && <div className={styles.availabilityNote}>Customer sign-in is not connected in this installation yet.</div>}
           {identity?.demoAvailable && <>
-            <div className={styles.divider}><span>EXPLORE THE LOCAL DEMO</span></div>
+            {identity.loginAvailable && <div className={styles.divider}><span>EXPLORE THE LOCAL DEMO</span></div>}
             <div className={styles.personas}>
-              <button onClick={() => void sessionAction("alice")} disabled={busy}><span className={styles.personaAvatar}>A</span><span><strong>Continue as Alice</strong><small>Fictional demo customer</small></span>{action === "alice" ? <Loader2 size={17} className={styles.spinner} /> : <ChevronRight size={17} />}</button>
-              <button onClick={() => void sessionAction("bob")} disabled={busy}><span className={styles.personaAvatar}>B</span><span><strong>Continue as Bob</strong><small>A separate demo workspace</small></span>{action === "bob" ? <Loader2 size={17} className={styles.spinner} /> : <ChevronRight size={17} />}</button>
+              <button onClick={() => void sessionAction("alice")} disabled={busy}><span className={styles.personaAvatar}>A</span><span><strong>Continue as Alice</strong><small>Agency administrator</small></span>{action === "alice" ? <Loader2 size={17} className={styles.spinner} /> : <ChevronRight size={17} />}</button>
+              <button onClick={() => void sessionAction("bob")} disabled={busy}><span className={styles.personaAvatar}>B</span><span><strong>Continue as Bob</strong><small>First client</small></span>{action === "bob" ? <Loader2 size={17} className={styles.spinner} /> : <ChevronRight size={17} />}</button>
+              <button onClick={() => void sessionAction("cara")} disabled={busy}><span className={styles.personaAvatar}>C</span><span><strong>Continue as Cara</strong><small>Second client</small></span>{action === "cara" ? <Loader2 size={17} className={styles.spinner} /> : <ChevronRight size={17} />}</button>
             </div>
-            <p className={styles.demoFootnote}>Demo apps are saved locally for each persona. Generation, credits and publishing are simulated. No payments or provider calls.</p>
+            <p className={styles.demoFootnote}>Anyone using this demo can choose any role. Use sample data. Builds are simulated and apps stay on this computer.</p>
           </>}
           {!identity && !error && <button className={styles.secondaryButton} onClick={() => void load()}>Refresh sign-in options</button>}
-          <div className={styles.accountPromise}><ShieldCheck size={16} /><span>New live workspaces start with 0 credits. Choose an existing Overskill pack after signing in.</span></div>
+          {signInIssue ? <div className={styles.signInSupport}>Need a hand? <a href={"mailto:"+brand.support}>Contact {brand.name}</a></div> :
+          <div className={styles.accountPromise}><ShieldCheck size={16} /><span>{identity?.demoAvailable
+            ? "Demo credits are simulated. No purchase is needed."
+            : hosted ? "New workspaces start with 0 credits. Signing in and creating a workspace won’t charge you."
+            : "New live workspaces start with 0 credits. Choose an existing Overskill pack after signing in."}</span></div>}
           <a className={styles.integratorLink} href="/help"><Code2 size={15} /><span>Questions about your account or credits?<strong>Get help <ArrowUpRight size={13} /></strong></span></a>
         </div>
+      </section> : workspace.administratorOnly ? <section className={styles.loading} id="workspace-main">
+        <h1>Manage {brand.name}</h1>
+        <p>This account manages branding, templates and client access. Sign in with a creator account to build an app or buy credits.</p>
+        <a href="/admin" className={styles.primaryButton}>Open admin <ArrowRight size={16} /></a>
+        <button className={styles.secondaryButton} disabled={busy} onClick={() => void sessionAction("logout")}>Sign out</button>
+        {error && <ErrorNotice message={error} onRefresh={() => void load()} />}
       </section> : <>
         {demo && <div className={styles.demoBanner}><span className={styles.demoTag}>LOCAL DEMO</span><span>Fictional customers. Saved demo apps. No real generation, payments or publication.</span></div>}
         <div className={styles.layout}>
           <aside className={styles.sidebar}>
-            <div className={styles.customer}><span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span><div><strong>{workspace.user.name}</strong><span>{demo ? "Demo workspace" : "Personal workspace"}</span></div></div>
-            {!workspace.credential?.expired && <><button className={styles.newButton} onClick={dashboard} disabled={busy}><Plus size={17} /> New app</button>
+            <div className={styles.customer}><span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span><div><strong>{workspace.user.name}</strong>{workspace.provisioned && <span>{demo ? "Demo workspace" : "Personal workspace"}</span>}</div></div>
+            {showWorkspaceTools && <><button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
               <button aria-current={showCredits ? "page" : undefined} onClick={showAccount} disabled={busy}><Coins size={17} /> Credits & account</button>
             </nav></>}
             <div className={styles.sidebarBottom}>
-              {!workspace.credential?.expired && <div className={styles.balanceCard}><span>{demo ? "DEMO BALANCE" : "WORKSPACE BALANCE"}</span><strong>{creditLoading ? "Reading…" : account?.balance.credits == null || creditError ? "Unavailable" : account.balance.credits.toLocaleString()}<small>{!creditLoading && account?.balance.credits != null && !creditError ? " credits" : ""}</small></strong><button onClick={showAccount} disabled={busy}>View account <ArrowRight size={13} /></button></div>}
+              {showWorkspaceTools && <div id="workspace-balance" className={styles.balanceCard}>
+                <span>{demo ? "DEMO BALANCE" : splitBalance ? "AVAILABLE AFTER HOLDS" : "WORKSPACE BALANCE"}</span>
+                <strong>{balanceValue}</strong>
+                {breakdown && <p className={styles.creditSummaryNote}>{breakdown}</p>}
+                <button onClick={showAccount} disabled={busy}>View account <ArrowRight size={13} /></button>
+              </div>}
               <button className={styles.signOut} onClick={() => void sessionAction("logout")} disabled={busy}>{action === "logout" ? <Loader2 size={15} className={styles.spinner} /> : <LogOut size={15} />} Sign out</button>
             </div>
           </aside>
 
           <section className={styles.main} id="workspace-main">
-            {error && <ErrorNotice message={error} onRefresh={() => { if (activeApp) void openApp(activeApp); else void load(); }} />}
-            {firstApp && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" ? 3 : 2} demo={demo} /></div>}
+            {error && !campaign && <ErrorNotice message={error} onRefresh={() => { if (activeApp) void openApp(activeApp); else void load(); }} />}
+            {!demo && <div className={styles.previewNotice} role="note">
+              <CircleAlert size={17} aria-hidden="true" />
+              {restoredPilot ? <p><strong>Use fictional content only.</strong> Keep client data and secrets out of this pilot.</p> : privateDraft ?
+                <p><strong>Use fictional content only.</strong> Private previews require access to your workspace. Publishing creates a separate public link. Keep client data and secrets out of this pilot.</p> :
+                <p><strong>Use fictional content only.</strong> Anyone with a hosted preview link can view the draft. Other creators may be able to copy the app before or after publication. Keep client work, personal data and secrets out of this pilot.</p>}
+            </div>}
+            {!workspace.credential?.expired && confirmation}
+            {!workspace.credential?.expired && heldRequest}
+            <div role="status" aria-live="polite" aria-atomic="true">
+              {receiptMessage && <p id="receipt-result" ref={receiptStatus} tabIndex={-1} className={styles.receiptResult}><span>{receiptMessage}</span></p>}
+            </div>
+            {restriction}
+            {stoppedBuild && <section id="build-stopped" className={styles.restriction} role="status" aria-labelledby="build-stopped-heading">
+              <CircleAlert size={19} aria-hidden="true" />
+              <div className={styles.heldRequest}>
+                <h2 id="build-stopped-heading">{stoppedBuild.status?.status === "cancelled" ? "Build cancelled" : "Build failed"}</h2>
+                <p>This request used your approval. Don’t buy another pack or submit again. Review usage and holds in <strong>Credits &amp; account</strong>, then contact your agency with the app reference and approximate time.</p>
+                <p>App reference <code>{stoppedBuild.id}</code></p>
+                <div className={styles.limitActions}>
+                  <button type="button" className={styles.refreshLimits} disabled={busy} onClick={showAccount}>
+                    <Coins size={14} aria-hidden="true" /> Review credits
+                  </button>
+                  <a href="/help#build-stopped-help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+                  <button type="button" className={styles.refreshLimits} disabled={busy} onClick={() => void openApp(stoppedBuild)}>
+                    <RefreshCw size={14} aria-hidden="true" /> Check build status
+                  </button>
+                </div>
+              </div>
+            </section>}
+            {(!stoppedBuild || restoredPilot) && pilotNotice}
+            {firstApp && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
             {workspace.provisioned && workspace.credential?.expired ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><ShieldCheck size={24}/></span>
               <h1>Renew workspace access</h1>
               <p>Your access expired on {new Date(workspace.credential.expiresAt!).toLocaleDateString()}. Verify your original account to reconnect for up to 30 days. Your saved apps and credits stay here. Renewal is free.</p>
               <div className={styles.verifiedAccount}><ShieldCheck size={16}/><span>Original account<strong>{workspace.user.email}</strong></span></div>
-              {workspace.credential.verifiedForRenewal
+              {!actionsOnHold && (workspace.credential.verifiedForRenewal
                 ? <button className={styles.primaryButton} onClick={()=>void renew()} disabled={busy}>{action==="renew" ? "Renewing…" : "Confirm renewal"}</button>
-                : <a className={styles.primaryButton} href="/api/customer/login?return=renew">Verify your account <ArrowRight size={16}/></a>}
+                : <a className={styles.primaryButton} href={`/api/customer/login?return=renew${unverifiedReturn ? "&purchase_id=" + returnHint : ""}`}>Verify your account <ArrowRight size={16}/></a>)}
               <small>Need help? <a href="/help">Contact support</a> with account reference {workspace.user.id}.</small>
-            </div> : !workspace.provisioned ? <div className={styles.onboarding}>
+            </div> : !workspace.provisioned && unverifiedReturn ? <div className={styles.accountPage}>{returnWarning}</div>
+              : setupHeld ? <div className={styles.onboarding} role="region" aria-labelledby="setup-heading">
+              <span className={styles.cardIcon}><ShieldCheck size={24} /></span>
+              <h1 id="setup-heading">{workspace.setupStatus === "pending" ? "Checking workspace setup" : "Workspace setup needs review"}</h1>
+              <p>{workspace.setupStatus === "pending" ? "Your request may still be processing. Wait a moment, then check its status here." :
+                workspace.setupStatus === "failed" ? "We couldn’t finish setup. Ask your administrator to check your invitation and workspace access." :
+                "Ask your administrator to locate your original workspace. Send them the account reference below, then check here once they confirm access."}</p>
+              <div className={styles.verifiedAccount}><ShieldCheck size={16}/><span>Account reference<strong>{workspace.user.id}</strong></span></div>
+              <button className={styles.primaryButton} disabled={busy} onClick={()=>void load()}><RefreshCw size={16}/> Check workspace status</button>
+              <small>Keep using this account. Setup never purchases credits. <a href="/help">Contact support</a></small>
+            </div>
+              : !workspace.provisioned ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><Folder size={24} /></span><span className={styles.eyebrow}>YOUR ACCOUNT IS READY</span>
-              <h1>Create your app workspace.</h1><p>A private space for your apps, build conversations and credits. You’ll return here whenever you sign in.</p>
+              <h1>Create your app workspace.</h1>
+              <p id="workspace-setup-notice">{demo ? "Return here to manage your apps, build conversations and credits." :
+                "Creating a workspace sends Overskill your verified email, a workspace name based on your profile name and a stable creator ID."}</p>
               <div className={styles.verifiedAccount}><ShieldCheck size={16} /><span>{demo ? "Fictional demo account" : "Verified account"}<strong>{workspace.user.email}</strong></span></div>
-              <button className={styles.primaryButton} onClick={() => void provision()} disabled={busy}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
-              <small>{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
+              <button className={styles.primaryButton} onClick={() => void provision()} aria-describedby="workspace-setup-notice workspace-setup-credits" disabled={busy || actionsOnHold}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
+              <small id="workspace-setup-credits">{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
             </div> : showCredits && !activeApp ? <div className={styles.accountPage}>
               {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access expires {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help">How to renew</a></p>}
-              <span className={styles.eyebrow}>{firstApp ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span><h1>{firstApp ? funding === "ready" ? "You’re ready to build." : funding === "empty" ? purchasePending ? "Finish your credit purchase." : "Add credits. Bring your idea to life." : funding === "reserved" ? "Your credits are in use." : "Let’s check your credits." : "Credits & account"}</h1>
-              <p className={styles.pageDescription}>{firstApp ? funding === "ready" ? "Your existing workspace balance is available. You can continue without buying another pack." : funding === "empty" ? "Choose an existing Overskill pack for this workspace. Once payment is confirmed and credits are available, you can build your first app." : funding === "reserved" ? "Credits are reserved for work already in progress. Refresh after it finishes to see what remains available." : "Your balance is not available yet. We’ll keep your workspace here while you refresh its status." : "Credits for the apps you build here. Everything stays with your workspace."}</p>
-              {funding === "ready" && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
-              <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails}>
-                {firstApp ? <>
-                  <h2 className={styles.creditSummaryTitle}>{demo ? "Simulated demo balance" : "Your workspace balance"}</h2>
-                  <div className={styles.creditSummaryBalance} aria-live="polite">{creditLoading ? "Reading…" : funding === "unknown" ? "Unavailable" : <>{account?.balance.credits?.toLocaleString()} <small>credits</small></>}</div>
-                  <p className={styles.creditSummaryNote}>{demo ? "Demo credits have no cash value and cannot fund live builds." : funding === "reserved" ? "This balance is reserved for work in progress." : "Credits stay with this workspace and fund its builds and edits."}</p>
+              <span className={styles.eyebrow}>{onboarding ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span>
+              <h1>{accountHeading}</h1>
+              {unverifiedReturn ? returnWarning : <p className={styles.pageDescription}>{
+                needsPaymentCheck ? <>{purchaseHeading}. Don’t pay again. <a className={styles.billingHelp} href="#purchase-heading">Review purchase</a></>
+                : restoredPilot ? "Check your balance and any existing receipts here. Your credits stay with this workspace."
+                : supervised ? "Credits belong to this workspace. Your administrator approves each pilot step separately."
+                : onboarding ? funding === "ready"
+                ? demo ? "Your demo balance is simulated. No purchase is needed." : generationCostNotice
+                : funding === "negative" ? "Check your recent activity and payment history. Your workspace is saved."
+                : funding === "empty" && addQuizLink ? "You can save changes and try each answer with zero credits. Choose a pack when you’re ready to build the app."
+                : funding === "empty" ? "Choose an existing Overskill pack for this workspace. Wait for payment confirmation and an available balance before starting a build."
+                : funding === "reserved" ? "Credits are reserved for work already in progress. Refresh after it finishes to see what remains available."
+                : splitBalance ? "We couldn’t verify how many credits are available after holds. Refresh your balance before starting a build."
+                : "Your balance is not available yet. We’ll keep your workspace here while you refresh its status." : "Credits for the apps you build here. Everything stays with your workspace."}</p>}
+              {savedQuiz}
+              {!quiz && onboarding && (funding === "empty" || !pilotBuildAllowed) && !uncertainWrite && !reviewRequired &&
+                (templates.length && templateCheck !== "failed"
+                  ? <button className={styles.continueBuilding} ref={templateTarget} onClick={() => {
+                      dashboard();
+                      requestAnimationFrame(() => document.getElementById("campaign-library-heading")?.focus());
+                    }} disabled={busy}>{supervised ? "Try a template" : "Try a template before buying"} <ArrowRight size={15} /></button>
+                  : templateRefresh)}
+              {funding === "negative" && !unverifiedReturn && !demo && <div className={styles.balanceReview} role="status">
+                <strong>Your workspace balance is below zero.</strong>
+                <p>{supervised ? "Builds are paused. Contact support to review any unexpected charges." : "Builds and edits are paused. Check unexpected charges with support before buying another pack."}</p>
+                <a href="/help#negative-balance">Review billing help</a>
+              </div>}
+              {funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
+              <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails} aria-label="Workspace credits" ref={balancePanel} tabIndex={-1}>
+                {firstApp ? <div id="first-app-balance">
+                  <h2 className={styles.creditSummaryTitle}>{demo ? "Simulated demo balance" : splitBalance ? "Available after holds" : "Your workspace balance"}</h2>
+                  <div className={styles.creditSummaryBalance} aria-live="polite">{balanceValue}</div>
+                  {breakdown && <p className={styles.creditSummaryNote}>{breakdown}</p>}
+                  <p className={styles.creditSummaryNote}>{demo ? "Demo credits have no cash value and cannot fund live builds." : splitBalance ? "Open Usage and billing details to review pending holds and recent usage." : supervised ? "A balance alone doesn’t authorize a build." : "Credits stay with this workspace and fund its builds and edits."}</p>
                   <button className={styles.creditRefresh} onClick={() => void refreshCredits()} disabled={busy || creditLoading}><RefreshCw size={13} className={creditLoading ? styles.spinner : undefined} />{creditLoading ? "Reading credits…" : "Refresh balance"}</button>
                   <details className={styles.creditDetails}><summary>Usage and billing details</summary><CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} /></details>
-                </> : <CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} />}
+                </div> : <CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} />}
               </section><section className={styles.identityCard}><ShieldCheck size={22} /><h2>Your account</h2><dl><div><dt>Name</dt><dd>{workspace.user.name}</dd></div><div><dt>Email</dt><dd>{workspace.user.email}</dd></div><div><dt>Workspace</dt><dd>{demo ? "Isolated demo workspace" : "Your isolated app workspace"}</dd></div></dl><p>Apps and access are tied to this signed-in account.</p></section></div>
-              {!demo && (purchase || purchaseUncertain || purchaseError || !purchaseLoaded) && <section className={styles.purchaseCard} aria-labelledby="purchase-heading">
-                <div className={styles.purchaseHeading}><span className={styles.packIcon}><Coins size={21} /></span><div><span className={styles.eyebrow}>LATEST CREDIT-PACK PURCHASE</span><h2 id="purchase-heading">{action.startsWith("purchase:") ? "Preparing your checkout" : purchaseReadUnavailable ? "Purchase status unavailable" : purchaseLabel(purchase)}</h2></div>{purchaseLoading && <Loader2 size={17} className={styles.spinner} aria-label="Refreshing purchase" />}</div>
-                <div aria-live="polite" aria-atomic="true">
-                  {purchaseReadUnavailable && <p className={styles.purchaseStale}><CircleAlert size={15} />Showing the last confirmed status. Refresh purchase before starting another checkout.</p>}
-                  <p>{purchase?.message || (purchaseUncertain ? "We are checking whether your checkout was created. Refresh this purchase before starting another one." : "Checking for an existing purchase before creating a checkout.")}</p>
-                  {purchase && <dl className={styles.purchaseDetails}>
-                    {purchase.credits != null && <div><dt>Credit pack</dt><dd>{purchase.credits.toLocaleString()} credits</dd></div>}
-                    {purchase.priceCents != null && <div><dt>Pack price</dt><dd>{money({ priceCents: purchase.priceCents, currency: purchase.currency })}</dd></div>}
-                    <div><dt>{purchaseReadUnavailable ? "Last confirmed payment status" : "Payment status"}</dt><dd>{purchase.purchaseStatus || "Not reported"}</dd></div>
-                  </dl>}
-                  {purchase?.creditsGranted && <p className={purchaseReadUnavailable ? styles.purchaseFootnote : styles.purchaseCreditNote}>{!purchaseReadUnavailable && <Check size={14} />}{purchaseReadUnavailable ? "A credit grant was previously reported for this purchase. This is not a fresh confirmation." : "A credit grant is recorded for this purchase. Your current available balance is shown above."}</p>}
-                  {purchaseError && <p className={styles.purchaseError} role="alert"><CircleAlert size={15} />{purchaseError}</p>}
-                  {purchasePending && <p className={styles.purchaseFootnote}>{purchasePollPaused ? "Automatic status checks have paused. Refresh purchase to check again." : "Checking status for up to two minutes. A checkout return does not confirm payment or add credits."}</p>}
+              {!unverifiedReturn && <>
+              {!demo && (purchase || purchaseUncertain || purchaseError || !purchaseLoaded) && <div className={styles.purchaseCard}>
+              <section aria-labelledby="purchase-heading">
+                <div className={styles.purchaseHeading}>
+                  <span className={styles.packIcon} aria-hidden="true">
+                    {purchaseLoading ? <Loader2 size={20} className={styles.spinner}/> : purchaseReadUnavailable ? <CircleAlert size={21}/> :
+                      purchase?.creditsGranted ? <Check size={21} className={styles.confirmedIcon}/> : <Coins size={21}/>}
+                  </span>
+                  <div><span className={styles.eyebrow}>LATEST CREDIT-PACK PURCHASE</span>
+                    <h2 id="purchase-heading" tabIndex={-1} aria-live="polite">{purchaseHeading}</h2>
+                  </div>
                 </div>
-                <div className={styles.purchaseActions}>{checkoutUrl && <a className={styles.primaryButton} href={checkoutUrl} target="_blank" rel="noopener noreferrer">Continue on Whop <ArrowUpRight size={15} /></a>}<button className={styles.secondaryButton} onClick={() => void checkPurchase()} disabled={busy || purchaseLoading}><RefreshCw size={14} className={purchaseLoading ? styles.spinner : undefined} />Refresh purchase</button></div>
-                {purchase?.checkoutState === "open" && !purchase.creditsGranted && !checkoutUrl && <p className={styles.purchaseFootnote}>A valid Whop checkout link is not available yet. Refresh this purchase to check again.</p>}
-              </section>}
-              <div className={styles.sectionHeading} id="credit-packs"><div><h2>Credit packs</h2><p>{packs?.simulated ? "This demo uses a simulated balance. No purchase is needed." : "One-time packs from Overskill. Choose the amount that fits your next build."}</p></div><button className={styles.iconButton} aria-label="Refresh credit packs" onClick={() => void refreshPacks()} disabled={busy}><RefreshCw size={16} /></button></div>
+                {purchaseReadUnavailable ? <p className={styles.purchaseStale}>
+                  {purchase?.purchaseStatus && "Showing the last confirmed status. "}Don’t pay again. Choose <strong>Refresh purchase</strong> to check the original order. If you already paid, contact support.
+                </p> : checkoutHeld ? <p>You can still refresh this receipt. Don’t use an earlier payment link. Check with your administrator before paying.</p>
+                  : waitingForPayment ? <p>We haven’t received confirmation for this order yet. Don’t pay again. Choose <strong>Refresh purchase</strong> to check the same receipt. If you left checkout unfinished or you’re unsure, get billing help.</p>
+                  : supervised && purchase?.checkoutState === "rejected" ? <p>{offerNotice || "Checkout was declined. Contact support with your request reference."}</p>
+                  : <p>{purchase?.message || (purchaseUncertain ? supervised ? "Checking the original checkout. Don’t pay again." : "We are checking whether your checkout was created. Refresh this purchase before starting another one." : "Checking for an existing purchase before creating a checkout.")}</p>}
+                {purchase && <dl className={styles.purchaseDetails}>
+                  {purchase.credits != null && <div><dt>Original pack</dt><dd>{purchase.credits.toLocaleString()} credits</dd></div>}
+                  {purchase.priceCents != null && <div><dt>Original price</dt><dd>{money({ priceCents: purchase.priceCents, currency: purchase.currency })}</dd></div>}
+                  <div><dt>{purchaseReadUnavailable ? "Last confirmed payment status" : "Payment status"}</dt><dd>{paymentStatus(purchase.purchaseStatus)}</dd></div>
+                  <div><dt>Requested (UTC)</dt><dd><time dateTime={purchase.createdAt}>{purchase.createdAt.slice(0,19).replace("T"," ")}</time></dd></div>
+                  <div className={styles.receiptReference}><dt>{purchase.receiptId ? "Receipt reference" : "Request reference"}</dt><dd><code>{purchase.receiptId || purchase.id}</code></dd></div>
+                </dl>}
+                {purchaseError && <p className={styles.purchaseError} role="alert"><CircleAlert size={15}/>{purchaseError}</p>}
+                {purchasePending && <p className={styles.purchaseFootnote}>{purchasePollPaused ? "Automatic status checks have paused. Refresh purchase to check again." : "Checking status for up to two minutes. A checkout return does not confirm payment or add credits."}</p>}
+                <div className={styles.purchaseActions}>
+                  {checkoutUrl && supervised && <button className={styles.primaryButton} type="button" disabled={purchaseLoading} onClick={() => void continueSupervisedCheckout()}>Continue on Whop <ArrowUpRight size={15}/></button>}
+                  {checkoutUrl && !supervised && <a className={styles.primaryButton} href={purchaseLoading ? undefined : checkoutUrl} aria-disabled={purchaseLoading} target="_blank" rel="noopener noreferrer">Continue on Whop <ArrowUpRight size={15}/></a>}
+                  {purchase?.creditsGranted && !purchaseWriting && !purchaseReadUnavailable &&
+                    <button type="button" className={styles.secondaryButton} onClick={() => {
+                      balancePanel.current?.focus({preventScroll:true});
+                      balancePanel.current?.scrollIntoView({block:"start"});
+                    }}>View balance</button>}
+                  <button className={styles.secondaryButton} onClick={() => void checkPurchase()} disabled={busy || purchaseLoading} aria-busy={purchaseLoading}><RefreshCw size={14}/>Refresh purchase</button>
+                  <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"}>Get billing help <ArrowUpRight size={14}/></a>
+                </div>
+                {purchase && !purchaseWriting && <BillingSupport key={workspace.user.id + purchase.id + purchase.receiptId}
+                  accountId={workspace.user.id} order={purchase}/>}
+              </section>
+              {purchase && !purchaseWriting && <PreviousPurchases key={workspace.user.id + purchase.id}
+                accountId={workspace.user.id} read={readActivity} refreshBalance={refreshCredits} price={money}/>}
+              </div>}
+              </>}
+              <section id="workspace-limits" className={styles.limits} aria-labelledby="limits-heading">
+                <div className={styles.limitsHeader}><h2 id="limits-heading">Workspace limits</h2>{refreshButton}</div>
+                {limits && !limitsError ? <>
+                  <div className={styles.limitGrid} aria-live="polite" aria-busy={limitsLoading}>
+                    <LimitCount label="Saved apps" count={limits.apps} maximum={limits.appLimit} />
+                    <LimitCount label="Build requests today" count={limits.builds} maximum={limits.dailyLimit} />
+                  </div>
+                  {restoredPilot ? <p>These counts come from the backup. Remaining capacity cannot reopen builds here.</p> : supervised ? <p>The pilot permits one initial build. Any follow-up needs separate approval. A request limit does not cap the cost.</p>
+                    : <p>New builds and edits each count once. Your daily count resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>.</p>}
+                  <p>Unconfirmed requests still count. These limits are separate from your credits.</p>
+                  <BuildActivity key={workspace.user.id + limits.resetsAt + limits.builds} read={readActivity} />
+                </> : <p>Refresh to check your latest limits.</p>}
+              </section>
+              {!restoredPilot && !unverifiedReturn && showPackOffers && !actionsOnHold && !pilotOrderStarted && (!supervised || !!packsError || !!packs?.packs.length) && <>
+              <div className={styles.sectionHeading} id="credit-packs"><div><h2>Credit packs</h2><p>{supervised
+                ? supervised.checkout === "one" && packs?.checkoutAvailable ? "Review the approved pack and total before continuing to Whop." : "Review current prices here. Wait for approval before buying."
+                : packs?.simulated ? "This demo uses a simulated balance. No purchase is needed." : funding === "negative" ? "New credits apply to this workspace’s existing balance. Check your available credits before building." : "One-time packs from Overskill. Choose the amount that fits your next build."}</p></div><button className={styles.iconButton} aria-label="Refresh credit packs" onClick={() => void refreshPacks()} disabled={busy}><RefreshCw size={16} /></button></div>
+              {offerNotice && <p className={styles.reviewNote} role="status">{offerNotice}</p>}
               {packsError && <ErrorNotice message={packsError} onRefresh={() => void refreshPacks()} />}
-              {packs && <div className={styles.packGrid}>{packs.packs.map(pack => <article className={styles.packCard} key={pack.id}><span className={styles.packIcon}><Coins size={20} /></span><h3>{pack.name}</h3><strong>{pack.credits.toLocaleString()} <small>credits</small></strong><p>{pack.description || "Credits for building and editing apps."}</p>{!demo && !packs.simulated && <div className={styles.packPrice}>{money(pack)}</div>}<button className={canBuyPack ? styles.primaryButton : styles.secondaryButton} onClick={() => void buyPack(pack)} disabled={!canBuyPack}>{action === `purchase:${pack.id}` && <Loader2 size={14} className={styles.spinner} />}{demo || packs.simulated ? "Demo · no purchase" : action === `purchase:${pack.id}` ? "Preparing checkout…" : !packs.checkoutAvailable ? "Checkout not connected" : purchaseReadUnavailable ? "Refresh purchase first" : purchasePending ? "Check current purchase" : "Buy existing pack"}</button></article>)}</div>}
+              {packs && <div className={styles.packGrid}>{packs.packs.map(pack => <article className={styles.packCard} key={pack.id}><span className={styles.packIcon}><Coins size={20} /></span><h3>{pack.name}</h3>{supervised && <small style={{overflowWrap:"anywhere"}}>Pack ID {pack.id}</small>}<strong>{pack.credits.toLocaleString()} <small>credits</small></strong><p>{pack.description || "Credits for building and editing apps."}</p>{!demo && !packs.simulated && <div className={styles.packPrice}>{money(pack)}</div>}<button className={canBuyPack ? styles.primaryButton : styles.secondaryButton} onClick={() => void buyPack(pack)} disabled={!canBuyPack}>{demo || packs.simulated ? "Demo · no purchase" : supervised && (supervised.checkout !== "one" || !packs.checkoutAvailable) ? "Checkout closed" : !packs.checkoutAvailable ? "Checkout not connected" : "Buy existing pack"}</button></article>)}</div>}
               {packs?.packs.length === 0 && <div className={styles.emptyPacks}><Coins size={25} /><div><h3>{packs.simulated ? "Try the builder with demo credits." : "No packs are available to this workspace yet."}</h3><p>{packs.simulated ? "The live builder will display the existing Overskill catalog here. Demo credits have no cash value." : "Refresh later to check the catalog. Your existing balance is shown above."}</p></div></div>}
-              <div className={styles.billingNote}><CircleAlert size={17} /><p>{packs?.message || (packs?.checkoutAvailable && !demo && !packs.simulated ? "Review and pay on Whop. Credits become available when Overskill confirms the purchase and updates your workspace balance." : "Pack checkout is not connected in this reference installation. No purchase or automatic top-up can be started from this page.")}</p></div>
+              <div className={styles.billingNote}><CircleAlert size={17} /><p>{packs?.message || (supervised && !packs?.checkoutAvailable ? "Checkout requires your administrator’s approval." : packs?.checkoutAvailable && !demo && !packs.simulated ? "Review and pay on Whop. Credits become available when Overskill confirms the purchase and updates your workspace balance." : "Pack checkout is not connected in this reference installation. No purchase or automatic top-up can be started from this page.")}</p></div>
+              </>}
             </div> : activeApp ? <div className={styles.editor}>
-              <div className={styles.editorHeader}><button className={styles.backButton} onClick={dashboard} disabled={busy}><ArrowLeft size={16} /><span>Your apps</span></button><div className={styles.editorTitle}><h1>{activeApp.name}</h1><span className={styles.statusPill} data-working={isBuilding}>{isBuilding ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={8} fill="currentColor" />} {appStatus(activeApp)}</span></div><div className={styles.editorHeaderActions}><button className={styles.iconButton} aria-label="Refresh app" onClick={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} disabled={busy || appLoading}><RefreshCw size={16} className={appLoading ? styles.spinner : undefined} /></button><button className={styles.primaryButton} onClick={() => void publish()} disabled={busy || uncertainWrite || Boolean(reviewRequired) || appLoading || isBuilding || activeApp.status?.status !== "completed" || activeApp.deployState !== "idle"}>{action === "publish" ? <Loader2 size={16} className={styles.spinner} /> : <Rocket size={15} />}{action === "publish" ? "Requesting…" : activeApp.deployState === "demo" ? "Demo published" : activeApp.deployState === "published" ? "Published" : activeApp.deployIssue ? "Check publication" : awaitingPublish ? "Publishing…" : demo ? "Publish demo" : "Publish"}</button></div></div>
-              {activeAttention && <ErrorNotice message={activeApp.attention || "This app has an unconfirmed submission. It needs review before another build or publication can start."} onRefresh={() => void openApp(activeApp)} />}
-              {pollError && <ErrorNotice message={pollError} onRefresh={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} />}
-              {activeApp.deployIssue && <ErrorNotice message={activeApp.deployIssue} onRefresh={()=>void openApp(activeApp)}/>}
-              {(activeApp.deployState === "demo" || awaitingPublish || activeApp.deployState === "published") && <div className={styles.publishNotice}><Check size={16} /><span>{activeApp.deployState === "demo" ? "Demo publishing complete. This is a local preview, not a public website." : activeApp.deployState === "published" ? "Your app is published." : "Publishing was requested. Refresh to check its status."}</span>{publishedUrl && <a href={publishedUrl} target="_blank" rel="noreferrer">{demo ? "Open demo" : "Open app"}<ArrowUpRight size={14} /></a>}</div>}
+              <div className={styles.editorHeader}><button className={styles.backButton} onClick={dashboard} disabled={busy}><ArrowLeft size={16} /><span>Your apps</span></button><div className={styles.editorTitle}><h1>{activeApp.name}</h1><span className={styles.statusPill} data-working={isBuilding}>{isBuilding ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={8} fill="currentColor" />} {activeApp.deployState === "published" && !publicationChecked ? appLoading ? "Checking publication" : "Check publication" : appStatus(activeApp)}</span></div><div className={styles.editorHeaderActions}><button className={styles.iconButton} aria-label="Refresh app" onClick={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} disabled={busy || appLoading}><RefreshCw size={16} className={appLoading ? styles.spinner : undefined} /></button>{!supervised && <button className={styles.primaryButton} onClick={() => void publish()} disabled={busy || actionsOnHold || uncertainWrite || Boolean(reviewRequired) || appLoading || Boolean(pollError) || !activeApp.jobId || isBuilding || activeApp.status?.status !== "completed" || activeApp.deployState !== "idle"}>{action === "publish" ? <Loader2 size={16} className={styles.spinner} /> : <Rocket size={15} />}{action === "publish" ? "Requesting…" : activeApp.deployState === "demo" ? "Demo published" : activeApp.deployState === "published" ? publicationChecked ? "Published" : "Check publication" : activeApp.deployIssue ? "Check publication" : awaitingPublish ? "Publishing…" : demo ? "Publish demo" : "Publish"}</button>}</div></div>
+              {pollError && !activeApp.deployIssue && <ErrorNotice message={pollError} onRefresh={() => { setPollRevision(value => value + 1); void openApp(activeApp); }} />}
+              {activeApp.deployIssue && <div className={styles.publishNotice} data-public="true" data-held="true">
+                <CircleAlert size={17} aria-hidden/>
+                <span role="alert">{appLoading ? "Checking publication…" : pollError && trackedPublication
+                  ? `We couldn’t refresh the status. ${activeApp.deployIssue}` : pollError || activeApp.deployIssue}</span>
+                {trackedPublication && <a href={activeApp.publicationFailed ? "/help#publication-failed" : "/help#publication-unconfirmed"}>Publication help <ArrowUpRight size={14} aria-hidden="true"/></a>}
+                <button ref={linkAction} type="button" className={styles.copyPublic} disabled={busy || appLoading}
+                  onClick={() => { focusLinkFor.current = activeApp.id; void openApp(activeApp); }}>
+                  <RefreshCw size={15} aria-hidden/> {activeApp.publicationFailed ? "Check request again" : "Check link again"}
+                </button>
+              </div>}
+              {!supervised && publicationChecked && draftUpdate && <div className={styles.publishNotice} data-draft="true">
+                <Code2 size={16} aria-hidden="true" /><span role="status">{demo
+                  ? "Unpublished changes. The demo link still shows the previous version."
+                  : "Unpublished changes. Review this preview before publishing the update."}</span>
+                {demo && <a href={`/api/workspace/apps/${encodeURIComponent(activeApp.id)}/preview?published=1`} target="_blank" rel="noreferrer">Previous demo<ArrowUpRight size={14} /></a>}
+                {activeApp.jobId && <PreviousRelease key={JSON.stringify([workspace.user.id,activeApp.id,activeApp.jobId])}
+                  appId={activeApp.id} appName={activeApp.name} jobId={activeApp.jobId} demo={demo}
+                  customerId={workspace.user.id} disabled={busy || uncertainWrite || isBuilding} request={request} />}
+              </div>}
+              {showPublish && <div className={styles.publishNotice} data-approval="true" id="publication-review"
+                role="group" aria-label="Publication review" tabIndex={-1}>
+                <Globe2 size={16} aria-hidden="true" />
+                <span role="status">{!pilotPublish ? "Checking your publishing access…" : !review
+                  ? "Choose View private draft to check the approved version before publishing."
+                  : !review.cutoff ? "We can’t confirm the deadline. Reload the preview. If it’s still missing, contact your agency."
+                  : !canSubmit ? "The deadline to publish this version passed. Ask your agency for a new review. Your draft is saved."
+                  : <><strong>Request publication by <time dateTime={review.cutoff.submitBy}>
+                    {new Date(review.cutoff.submitBy).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit",timeZoneName:"short"})}
+                  </time></strong><br/><span>Check each result and link before you publish.</span></>}</span>
+                <button type="button" className={styles.primaryButton}
+                  onMouseDown={event => {
+                    // Returning from the preview refreshes access. Let the click reach
+                    // confirmation first. Keyboard focus stays on the button during rechecks.
+                    if (event.button === 0 && document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) {
+                      event.preventDefault();
+                    }
+                  }}
+                  aria-disabled={!pilotPublish || undefined}
+                  onClick={event => {
+                    if (!pilotPublish) return;
+                    void publish();
+                    if (document.activeElement instanceof HTMLIFrameElement) event.currentTarget.focus({ preventScroll: true });
+                  }}
+                  disabled={!canSubmit || busy || actionsOnHold || uncertainWrite || !!reviewRequired || !publicationChecked || isBuilding}>
+                  {action === "publish" ? "Requesting…" : "Publish publicly"}
+                </button>
+              </div>}
+              {publicationChecked && (publishedUrl || awaitingPublish) && <div className={styles.publishNotice} data-public={publicLink ? "true" : undefined} key={publishedUrl ? "confirmed" : "pending"}>
+                {publishedUrl ? <Check size={16} aria-hidden="true" /> : <Loader2 size={16} aria-hidden="true" className={styles.spinner} />}
+                <span role="status">{activeApp.deployState === "demo" ? "Demo publishing complete. This is a local preview, not a public website." : activeApp.deployState === "published" ? "Your app is published." : "Publishing was requested. Refresh to check its status."}</span>
+                {demo && publishedUrl && <a href={publishedUrl} target="_blank" rel="noreferrer">Open demo<ArrowUpRight size={14} /></a>}
+                {publicLink && activeApp.jobId && activeApp.publicationRef && <PublicLink key={activeApp.publicationRef}
+                  id={activeApp.id} jobId={activeApp.jobId} customerId={workspace.user.id} url={publicLink} release={activeApp.publicationRef}
+                  disabled={busy || uncertainWrite} onError={hidePublicLink} actionRef={linkAction} />}
+                {!supervised && publishedUrl && (activeApp.deployState === "demo" || activeApp.deployState === "published") && <AppDomains
+                  key={workspace.user.id + ":" + activeApp.id} appId={activeApp.id} appName={activeApp.name}
+                  customerId={workspace.user.id} disabled={busy || actionsOnHold || uncertainWrite || appLoading || isBuilding || activeAttention} request={request}
+                />}
+              </div>}
               <div className={styles.editorGrid}><section className={styles.conversation}>
+                {activeApp.campaign && <div className={styles.savedCampaign}>
+                  <div><span>Template v{activeApp.campaign.version} · {activeApp.campaign.title}</span><strong>{activeApp.campaign.business}</strong></div>
+                  {(!supervised || pilotEdit) && <>
+                    <button className={styles.secondaryButton} type="button" disabled={!canEdit}
+                      onClick={() => personalize(activeApp.campaign!)}>Edit campaign</button>
+                    <p>{demo ? "Use Edit campaign to update this preview. Chat edits are simulated." : pilotEdit ? "Use Edit campaign to change the saved quiz and links. You can use your one edit here or in chat." : "Check the generated app and destination before publishing."}</p>
+                  </>}
+                  {publicationChecked && activeApp.status?.status === "completed" &&
+                    <CampaignReview key={activeApp.jobId} copy={activeApp.campaign} demo={demo} />}
+                </div>}
                 <div className={styles.conversationHeading}><MessageSquare size={16} /><h2>Build conversation</h2><span>{demo ? "SIMULATED" : brand.assistant}</span></div>
                 <div className={styles.messages} aria-busy={isBuilding || action === "generate"}>
                   {activeApp.messages.length ? activeApp.messages.map(message => <Message assistant={brand.assistant} key={message.id} message={message} busy={isBuilding} />) : <div className={styles.userMessage}><span>YOU</span><p>{activeApp.prompt}</p></div>}
@@ -517,20 +1872,73 @@ export function Workspace({brand}: {brand: Brand}) {
                     setEditPrompt(suggestion.edit);
                     document.getElementById("edit-prompt")?.focus();
                   }}><Sparkles size={14}/> Try example edit · {suggestion.edit}</button>}
-                <form className={styles.editComposer} onSubmit={generate}><label htmlFor="edit-prompt">What would you like to change?</label><textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)} placeholder="Add a contact form and make the header green…" maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} /><div><span>{demo ? "Simulated edit" : "Uses workspace credits"}</span><button aria-label="Send app changes" type="submit" disabled={!editPrompt.trim() || busy || activeApp.deployState === "queued" || isBuilding || appLoading || !canGenerate}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button></div></form>
-                {!canGenerate && !creditLoading && <div className={styles.inlineNote}>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest app state before sending another request. <button onClick={() => void openApp(activeApp)} disabled={busy}>Refresh app</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
-              </section><div className={styles.preview}><PreviewPanel url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /></div></div>
+                {supervised && !pilotEdit ? <div className={styles.inlineNote}>{publishedUrl ? "Published" : activeApp.publicationFailed ? "Sharing on hold" : activeApp.deployIssue ? "Link unconfirmed" : awaitingPublish ? "Publishing" : stoppedBuild ? "Draft unavailable" : "Preview only"} · Powered by Overskill</div> : <form className={styles.editComposer} onSubmit={generate}>
+                  <label htmlFor="edit-prompt">What would you like to change?</label>
+                  {editDraft && !appLoading && editDraft.jobId !== activeApp.jobId &&
+                    <p role="status" className={styles.reviewNote}>This app changed since you started typing. Review the latest preview before sending your edit.</p>}
+                  <textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)}
+                    placeholder={activeApp.campaign ? demo ? "Try a simulated chat edit…" : "Make the quiz answers easier to read on a phone…" : "Make the heading larger and the header green…"}
+                    maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} />
+                  {!demo && <p id="edit-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
+                  <div><span>{demo ? "Simulated edit" : "Powered by Overskill"}</span>
+                    <button aria-label="Send app changes" aria-describedby={demo ? undefined : "edit-cost"} type="submit" disabled={!editPrompt.trim() || !canEdit}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button>
+                  </div>
+                </form>}
+                {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && !creditLoading && <div className={styles.inlineNote}><FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} /></div>}
+              </section>
+              <div className={styles.preview}>
+                {!privateDraft ? <PreviewPanel key={activeApp.jobId} url={previewUrl} busy={isBuilding || action === "generate"} demo={demo} /> :
+                  draftJob ? <PrivateDraft key={JSON.stringify([workspace.user.id, activeApp.id, draftJob])}
+                    publication={showPublish && review ? !review.cutoff ? "unknown" : canSubmit ? "open" : "closed" : undefined}
+                    appId={activeApp.id} jobId={draftJob} customerId={workspace.user.id} request={request} onReview={setServedReview}/> :
+                    <div className={styles.draftWaiting} role="status">
+                      <ShieldCheck size={23} aria-hidden="true"/>
+                      <p>{stoppedBuild ? "There’s no private preview available for this request." :
+                        activeApp.publicationFailed ? "There’s no confirmed link for this version. Checking the request won’t publish it again." :
+                        activeApp.deployIssue ? "You can check the link without publishing again." :
+                        reviewOnHold ? "Choose Refresh state above to check the saved version." :
+                        isBuilding || action === "generate" ? "Your private draft will be available when this build finishes." :
+                        awaitingPublish || action === "publish" ? "Checking publication…" :
+                        appLoading || busy ? "Checking the latest version…" : "Refresh the app to check whether your draft is ready."}</p>
+                    </div>}
+              </div></div>
             </div> : <div className={styles.dashboard}>
-              {firstApp && funding === "ready" && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. You can build without buying another pack."}</span></div>}
-              <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>
-              <form className={styles.newComposer} onSubmit={generate}><label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label><textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} /><div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span><button className={styles.primaryButton} type="submit" disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button></div></form>
-              {!canGenerate && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <>{reviewRequired ? <>An earlier request needs review before another build. <button onClick={() => void openApp(reviewRequired)} disabled={busy}>Review app</button></> : uncertainWrite ? <>Check the latest workspace state before sending another request. <button onClick={() => void load()} disabled={busy}>Refresh workspace</button></> : <FundingNextStep funding={funding} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</>}</div>}
-              <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>
-              <div className={styles.sectionHeading}><div><h2>Your apps <span>{workspace.apps.length}</span></h2><p>Come back to an idea and keep going.</p></div><button className={styles.iconButton} aria-label="Refresh saved apps" onClick={() => void load()} disabled={busy}><RefreshCw size={16} /></button></div>
-              {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span className={styles.statusPill}>{appStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>Build your first app above. It will be saved here so you can return, edit and publish.</p></div>}
+              {firstApp && canGenerate && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. Overskill checks the balance again when you submit."}</span></div>}
+              {pilotBuildUsed ? <><h1 className={styles.visuallyHidden}>Your workspace</h1>{savedApps}</> : <>
+              {restricted || restoredPilot ? <>
+                <h1 className={styles.visuallyHidden}>Your workspace</h1>
+                {!firstApp && savedApps}
+                <div className={styles.draftHeading}><h2>Draft a new idea</h2><p>Keep this tab open. Unsent prompts aren’t saved.</p></div>
+              </> : addQuizLink ? <div className={styles.welcome}>
+                <span className={styles.eyebrow}>YOUR WORKSPACE</span>
+                <h1>Continue your quiz</h1>
+                <p>You can also start a new app below.</p>
+              </div> : <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>}
+              {savedQuiz}
+              <form className={styles.newComposer} onSubmit={generate}>
+                <label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label>
+                <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} />
+                {!demo && <p id="build-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
+                <div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span>
+                  <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
+                </div>
+              </form>
+              {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
+              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
+              {!restricted && <CampaignLibrary demo={demo} templates={templates} refresh={templateRefresh} onSelect={personalize}
+                disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
+              {!restricted && savedApps}
+              </>}
               <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
           </section>
+          {campaign && !workspace.credential?.expired && <CampaignEditor privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
+            saved={campaign.saved?.campaign} saving={action === "save"}
+            onSave={!activeApp && !restricted && !reviewRequired && !unverifiedReturn && (!quiz || campaign.saved) ? details => void quizAction("save", details) : undefined}
+            busy={busy} canGenerate={canGenerate} onSubmit={generate} error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access." : restricted ? "Close this form to check your workspace limits before sending another request." : "")} stale={campaignStale || uncertainWrite}
+            funding={restricted || reviewRequired ? undefined : funding} onRefreshCredits={() => { setError(""); void refreshCredits(); }}
+            onDismiss={() => { setCampaign(null); if (!uncertainWrite) setError(""); }}
+            onRefresh={() => { setCampaign(null); if (activeApp) void openApp(activeApp); else void load(); }} />}
         </div>
       </>}
   </main>;
@@ -551,7 +1959,16 @@ function OnboardingProgress({ step, demo }: { step: number; demo: boolean }) {
   </ol>;
 }
 
-function FundingNextStep({ funding, disabled, onAccount, onRefresh }: { funding: WorkspaceFundingState; disabled: boolean; onAccount: () => void; onRefresh: () => void }) {
+function LimitCount({ label, count, maximum }: {label:string; count:number; maximum:number}) {
+  return <div className={styles.limitCount}>
+    <div><span>{label}</span><strong>{count} of {maximum}</strong></div>
+    <div className={styles.limitTrack} aria-hidden="true"><span style={{transform: "scaleX(" + Math.min(1, count / maximum) + ")"}} /></div>
+  </div>;
+}
+
+function FundingNextStep({ funding, showPackOffers, disabled, onAccount, onRefresh }: { funding: WorkspaceFundingState; showPackOffers: boolean; disabled: boolean; onAccount: () => void; onRefresh: () => void }) {
+  if (funding === "negative") return <>Your workspace balance is below zero. <button onClick={onAccount} disabled={disabled}>Review credits &amp; account</button></>;
+  if (funding === "empty" && !showPackOffers) return <>Check your current order before building. <button onClick={onAccount} disabled={disabled}>Review purchase</button></>;
   if (funding === "empty") return <>Your workspace needs credits before the next build. <button onClick={onAccount} disabled={disabled}>View existing credit packs</button></>;
   if (funding === "reserved") return <>Your credits are reserved for work in progress. <button onClick={onRefresh} disabled={disabled}>Refresh credits</button></>;
   return <>Builds are paused while your credit balance is unavailable. <button onClick={onRefresh} disabled={disabled}>Refresh credits</button></>;
