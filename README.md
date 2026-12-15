@@ -32,6 +32,8 @@ Open the extracted starter folder and [copy its setup prompt](SETUP_WITH_AN_AGEN
 
 Give your agent your public builder name, color and initials. It can preview a local brand with `npm run --silent agent:brand`, save it through Admin when requested, and prove that two fictional clients see separate quizzes. The [agent walkthrough](SETUP_WITH_AN_AGENT.md#save-a-local-brand-with-a-terminal) includes sample JSON and a recovery path. Local setup requires no model key, payment or invitation code.
 
+Already have a client quiz in mind? [Turn your wording into a quiz file](SETUP_WITH_AN_AGENT.md#prepare-a-quiz-from-your-own-wording) with `npm run --silent agent:quiz` or the MCP tool `prepare_agency_quiz`. Review the draft in Admin before you choose who should see it.
+
 ## Run the customer demo
 
 Use **Node 22.23 or newer**. Download or clone the starter revision that includes this README and open its root directory. Start without live service settings. Run the full [checks](#checks) in a clean checkout before setup if you want to verify the package.

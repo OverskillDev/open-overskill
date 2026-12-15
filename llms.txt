@@ -6,7 +6,7 @@ Use the files in the user's own checkout together. The links below track the lat
 
 ## Set up the builder
 
-- [Agent setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — Run a keyless demo, preview and save the agency brand, then check two separate sample clients.
+- [Agent setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — Run a keyless demo, preview and save the agency brand, then check two separate sample clients. For a quiz file alone, see “Prepare a quiz from your own wording”. Use npm run --silent agent:quiz or MCP prepare_agency_quiz without starting the builder.
 - [Agent Skill](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/skills/open-overskill/SKILL.md) — Repeat the onboarding task with explicit checks and stop conditions.
 - [Repository instructions](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/AGENTS.md) — Work on a fresh copy and protect existing settings.
 - [Local OpenAPI contract](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/openapi.json) — Check the running demo before opening Admin. No account or billing tools.

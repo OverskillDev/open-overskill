@@ -72,4 +72,7 @@ test("agent discovery points to bundled guides and actual commands", () => {
   const scripts = JSON.parse(text("package.json")).scripts;
   assert.equal(scripts.mcp,"node scripts/agency-mcp.mjs");
   assert.equal(scripts["agent:brand"],"node scripts/agent-brand.mjs");
+  assert.equal(scripts["agent:quiz"],"node scripts/agent-quiz.mjs");
+  assert.match(skill,/prepare_agency_quiz/);
+  assert.match(index,/agent:quiz/);
 });

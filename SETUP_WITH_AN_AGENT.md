@@ -1,6 +1,6 @@
 # Set up a branded builder with a coding agent
 
-Unzip the starter and open the `open-overskill` folder containing `package.json` and this guide. If you have no copy yet, open an empty folder instead. Give the following prompt to a coding agent with a terminal and browser.
+Open the unzipped starter’s folder with `package.json`, or an empty folder if you have no copy. Give this to a coding agent with a terminal and browser.
 
 > Set up the Open Overskill white label demo from my supplied starter. Only if the folder is empty and I supplied no copy, clone https://github.com/OverskillDev/open-overskill.git and enter the new folder. Check for the bundled SETUP_WITH_AN_AGENT.md, agency demo and quiz importer. If anything is missing, stop and report the gap. Never replace my copy or switch branches. Follow the bundled guide to run the checks, customize the builder in Admin and try a quiz with two isolated clients. Use sample data. Leave the demo open on loopback. Stop before any live connection, account change, enrollment, payment, message or public launch. Report what passed, what was simulated and what remains for launch.
 
@@ -10,21 +10,50 @@ You can add your builder name, initials, a public PNG or JPEG logo, hex color, a
 
 **Start with the free demo.** You can save a brand and assign the working quiz to sample clients. Sign-in, generation, billing and publication are simulated. The paid pilot is closed. The agency would host the builder on its own domain with Powered by Overskill attribution. Each client would fund its own workspace. Overskill would run generation and host published apps.
 
-Use the [agent index](llms.txt), [repository instructions](AGENTS.md) and [Open Overskill skill](skills/open-overskill/SKILL.md) from this checkout. The skill folder can also be loaded in an Agent Skills client. If you install it away from the source, start your agent in the matching starter folder. No invitation code is needed for this repository.
+Use the [index](llms.txt), [instructions](AGENTS.md) and [skill](skills/open-overskill/SKILL.md) from this checkout. Even with a separately installed skill, start in the matching starter folder. No invitation code needed.
+
+### Prepare a quiz from your own wording
+
+After `npm ci --include=dev`, either tool can prepare a quiz without starting the builder. Use public, single-line text and 2–5 distinct answers. Omit links, brands, identities, credentials and recipients.
+
+**MCP.** Pass the JSON below directly to `prepare_agency_quiz`. On success, save just `structuredContent` or its JSON text as a new `workout.quiz.json` file.
+
+**Terminal.** The command reads one object from stdin and prints the import file. This shell example saves it only on success and refuses to overwrite it.
+
+```sh
+quiz=$(npm run --silent agent:quiz <<'JSON'
+{
+  "title": "First workout",
+  "headline": "Find your first class",
+  "question": "What sounds fun?",
+  "choices": [
+    {"label":"Move to music","result":"Try a beginner dance class."},
+    {"label":"Lift weights","result":"Start with a guided strength session."}
+  ],
+  "cta": "See class times"
+}
+JSON
+) && (
+  set -C
+  printf '%s\n' "$quiz" > workout.quiz.json
+)
+```
+
+JSON carries wording. For a playable HTML file, use **Download offline quiz** in the sample walkthrough. In the demo, **Admin → Templates → Import quiz** opens an unsaved draft with no audience. Review each result. Share only after owner approval and matching each intended client’s full account reference under **Selected creators**.
 
 ### Check the running demo
 
-After **Prepare a private demo** below, read [the local API contract](openapi.json). Run this in another terminal against the same loopback port.
+After **Prepare a private demo**, read [the local API contract](openapi.json). Use the same port in another terminal.
 
 ```sh
 curl --fail --silent --show-error http://127.0.0.1:3577/api/agent/setup
 ```
 
-Expect version 1, mode `demo`, `liveActions: false`, and paths to the example, Admin, workspace and Help. Stop if the status, origin or mode differs. A 404 can mean the wrong origin or version. This check reads no accounts. It cannot establish who has access or what is saved. Use `/llms.txt` and `/openapi.json` on the same local origin for discovery. There is no public account-management API on the invitation site.
+Require HTTP 200 on loopback, version 1, mode `demo` and `liveActions: false`. Otherwise stop. The response lists demo pages without checking accounts or saved work. Discover `/llms.txt` and `/openapi.json` locally. The invitation site has no account-management API.
 
 ### Save a local brand with a terminal
 
-Use the normal setup steps first. With the demo running, preview a configuration. Replace the fictional details with public brand information only.
+With the demo running, preview public brand details.
 
 ```sh
 brand='{"name":"Summit Studio","mark":"SS","assistant":"Fern","customColor":"#341c72","support":"team@example.invalid","appLimit":5,"dailyLimit":10}'
@@ -53,7 +82,7 @@ If the host reports a failed plan check, ask only for `reason` and `nextAction`.
 
 ### Optional MCP server
 
-A client with local stdio support can start the installed server with `npm run --silent mcp` from the starter folder. Alternatively, replace the example absolute path in the following client configuration. No key, remote connection, shell plugin or paid subscription is needed.
+Run `npm run --silent mcp` from the starter folder for local stdio, or replace the absolute path below. No key, remote service or subscription needed.
 
 ```json
 {
@@ -71,8 +100,9 @@ A client with local stdio support can start the installed server with `npm run -
 | `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
 | `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. Pass only its `settings` object to the CLI. |
+| `prepare_agency_quiz` | [Workout example](#prepare-a-quiz-from-your-own-wording) | Version 1 quiz JSON for Admin review. |
 
-Use `read_agency_guide` to follow the handoff from the agency to its host. Ask for `agency_capabilities` first to see which guides your copy includes.
+Read these files directly, or use `agency_capabilities` to list guides and `read_agency_guide` to open a section.
 
 | Task | `guide` | `section` |
 | --- | --- | --- |
@@ -80,15 +110,15 @@ Use `read_agency_guide` to follow the handoff from the agency to its host. Ask f
 | Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
 | Give the host the public checklist for an approved installation | `HOSTED_PILOT.md` | `First installation only` |
 
-The MCP server cannot execute commands, open a customer account or save a brand. Stop it by disconnecting the client. If it fails to start, check the absolute script path, Node version and installation of development dependencies. Use the terminal or browser walkthrough if your agent has no MCP client.
+MCP cannot run commands, open accounts or save files. Disconnect to stop it. Check the path, Node version and dev dependencies if startup fails. Use the terminal if your agent has no MCP client.
 
 ## Instructions for the coding agent
 
 ### Prepare a private demo
 
-1. Work from the same revision as this guide. Confirm `components/AgencyExample.tsx`, `app/admin/TemplateEditor.tsx` and the `setup` and `dev` scripts in `package.json` are present. If anything is missing, report the gap and request the full starter. Never switch to `main` to fill gaps. For an existing installation, use a fresh extraction of the same release. Leave its edits, configuration and databases untouched.
+1. Check for `components/AgencyExample.tsx`, `app/admin/TemplateEditor.tsx` and the `setup` and `dev` scripts in `package.json`. If incomplete, stop and request the full starter. Never switch branches. Use a fresh copy of the same release to preserve existing work, settings and data.
 2. Use Node 22.23 or newer, npm and a shell without inherited service credentials or live overrides. Check that port 3577 is available. If another app owns it, leave that app running and choose a free loopback port.
-3. Use a clean checkout and a POSIX shell. Run the checks before setup creates `.env.local`. If you already configured a demo, run the checks in a separate clean copy. The browser suite requires Chromium, WebKit and OpenSSL with support for `-addext`.
+3. Use a POSIX shell and OpenSSL with `-addext`. Run all checks before setup creates `.env.local`. Offline with a prepared cache and matching browsers, use `npm ci --include=dev --offline` and skip only the Playwright download. Stop on any failure.
 
 ```sh
 npm ci --include=dev
