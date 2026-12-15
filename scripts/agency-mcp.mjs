@@ -7,7 +7,17 @@ import { z } from "zod";
 import { brandInput, brandSettings, planBrand } from "./agency-brand.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const guideNames = ["README.md", "SETUP_WITH_AN_AGENT.md", "WHITE_LABEL.md", "skills/open-overskill/SKILL.md", "llms.txt"];
+// Match the public export. The separate review package has no public hosting guide.
+const sourceGuides = new Map([
+  ["README.md", "release/README.md"],
+  ["HOSTED_PILOT.md", "release/public-hosting.md"],
+]);
+const source = lstatSync(join(root, "release"), { throwIfNoEntry: false });
+const guideNames = [
+  "README.md", "SETUP_WITH_AN_AGENT.md", "WHITE_LABEL.md", "skills/open-overskill/SKILL.md", "llms.txt",
+  "EXAMPLES.md", "CUSTOMER_AUTH.md",
+];
+if (!existsSync(join(root, "RELEASE_STATUS.md"))) guideNames.push("HOSTED_PILOT.md");
 const guideSchema = z.enum(guideNames);
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -16,14 +26,14 @@ function result(data) {
 }
 
 function readGuide({ guide, section }) {
-  // Use the same README as the public export, even when run from source.
-  const path = guide === "README.md" && existsSync(join(root, "release"))
-    ? join(root, "release", guide) : join(root, guide);
+  const path = join(root, source ? sourceGuides.get(guide) ?? guide : guide);
   let text;
   try {
     const info = lstatSync(path);
     if (!info.isFile() || info.size > 256 * 1024 || realpathSync(path) !== path) throw new Error();
     text = readFileSync(path, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+    // Refuse a mixed copy before returning even its outline.
+    if (guide === "HOSTED_PILOT.md" && !/^# Hosting and recovery for an agency builder\r?\n/.test(text)) throw new Error();
   } catch {
     throw new Error("Guide unavailable. Check that this starter copy includes the original guide.");
   }

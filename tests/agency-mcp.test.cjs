@@ -9,6 +9,17 @@ const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
 const root = resolve(__dirname, "..");
 const marker = "fixture-never-display";
 
+function serverCopy(t) {
+  const copy = fs.mkdtempSync(join(tmpdir(), "agency-mcp-"));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  fs.mkdirSync(join(copy, "scripts"));
+  for (const file of ["agency-brand.mjs", "agency-mcp.mjs"]) {
+    fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
+  }
+  fs.symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
+  return copy;
+}
+
 async function connect(t, mode, directory = root) {
   const client = new Client({ name: "starter-test", version: "1.0.0" }, { versionNegotiation: { mode } });
   const transport = new StdioClientTransport({
@@ -36,12 +47,15 @@ async function connect(t, mode, directory = root) {
   };
 }
 
-test("legacy stdio discovers local guides and reads one handbook section from another working directory", async t => {
+test("legacy stdio discovers local guides and reads setup sections from another working directory", async t => {
   const call = await connect(t, "legacy");
   const info = await call("agency_capabilities");
   assert.match(info.limits, /Hosted activation requires separate approval/);
   assert.ok(info.simulated.includes("Credit usage"));
-  assert.deepEqual(info.guides, ["README.md", "SETUP_WITH_AN_AGENT.md", "WHITE_LABEL.md", "skills/open-overskill/SKILL.md", "llms.txt"]);
+  const guides = ["README.md", "SETUP_WITH_AN_AGENT.md", "WHITE_LABEL.md", "skills/open-overskill/SKILL.md", "llms.txt",
+    "EXAMPLES.md", "CUSTOMER_AUTH.md"];
+  if (!fs.existsSync(join(root, "RELEASE_STATUS.md"))) guides.push("HOSTED_PILOT.md");
+  assert.deepEqual(info.guides, guides);
   for (const guide of info.guides) {
     const text = await call("read_agency_guide", { guide });
     assert.match(text, /overskill|builder|agency/i);
@@ -50,6 +64,15 @@ test("legacy stdio discovers local guides and reads one handbook section from an
   assert.match(section, /^### Brand your builder/);
   assert.match(section, /Upload logo/);
   assert.doesNotMatch(section, /### Who can see/);
+  const clients = await call("read_agency_guide", { guide: "EXAMPLES.md", section: "Run an agency with two clients" });
+  assert.match(clients, /Bob and Cara/);
+  const accounts = await call("read_agency_guide", { guide: "CUSTOMER_AUTH.md", section: "Invite the first agency clients" });
+  assert.match(accounts, /invitation list/);
+  if (guides.includes("HOSTED_PILOT.md")) {
+    const install = await call("read_agency_guide", { guide: "HOSTED_PILOT.md", section: "First installation only" });
+    assert.match(install, /explicit approval/);
+    assert.match(install, /npm run agency:verify/);
+  }
   await call("read_agency_guide", { guide: "WHITE_LABEL.md", section: "missing" }, true);
 });
 
@@ -77,14 +100,41 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
   assert.deepEqual(await call("plan_agency_setup"), plan);
 });
 
+test("source reads only the public hosting guide and refuses a missing or linked copy", async t => {
+  const copy = serverCopy(t);
+  fs.mkdirSync(join(copy, "release"));
+  const guide = "HOSTED_PILOT.md";
+  const path = join(copy, "release/public-hosting.md");
+  const title = "# Hosting and recovery for an agency builder\n";
+  fs.writeFileSync(join(copy, guide), title + marker);
+  const call = await connect(t, { pin: "2026-07-28" }, copy);
+  await call("read_agency_guide", { guide }, true);
+  fs.writeFileSync(path, title + "Public checklist");
+  assert.equal(await call("read_agency_guide", { guide }), title + "Public checklist");
+  await call("read_agency_guide", { guide: "release/public-hosting.md" }, true);
+  fs.unlinkSync(path);
+  fs.symlinkSync("../" + guide, path);
+  await call("read_agency_guide", { guide }, true);
+});
+
+test("the starter reads its public hosting checklist, while mixed and review copies refuse private content", async t => {
+  const copy = serverCopy(t);
+  const guide = "HOSTED_PILOT.md";
+  const title = "# Hosting and recovery for an agency builder\n";
+  const call = await connect(t, "legacy", copy);
+  fs.writeFileSync(join(copy, guide), title + "Public checklist");
+  assert.equal(await call("read_agency_guide", { guide }), title + "Public checklist");
+  fs.writeFileSync(join(copy, guide), "# Other guide\n### First installation only\n" + marker);
+  await call("read_agency_guide", { guide, section: "First installation only" }, true);
+  fs.writeFileSync(join(copy, "RELEASE_STATUS.md"), marker);
+  fs.writeFileSync(join(copy, guide), title + marker);
+  const review = await connect(t, "legacy", copy);
+  assert.ok(!(await review("agency_capabilities")).guides.includes(guide));
+  await review("read_agency_guide", { guide }, true);
+});
+
 test("guide reads reject unlisted files, missing files and symlinks without exposing paths or content", async t => {
-  const copy = fs.mkdtempSync(join(tmpdir(), "agency-mcp-"));
-  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
-  fs.mkdirSync(join(copy, "scripts"));
-  for (const file of ["agency-brand.mjs", "agency-mcp.mjs"]) {
-    fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
-  }
-  fs.symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
+  const copy = serverCopy(t);
   fs.writeFileSync(join(copy, ".env.local"), marker);
   fs.symlinkSync(".env.local", join(copy, "README.md"));
   fs.mkdirSync(join(copy, "other/open-overskill"), { recursive: true });

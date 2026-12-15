@@ -70,6 +70,14 @@ A client with local stdio support can start the installed server with `npm run -
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
 | `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. Pass only its `settings` object to the CLI. |
 
+Use `read_agency_guide` to follow the handoff from the agency to its host. Ask for `agency_capabilities` first to see which guides your copy includes.
+
+| Task | `guide` | `section` |
+| --- | --- | --- |
+| Test the quiz with two sample clients | `EXAMPLES.md` | `Run an agency with two clients` |
+| Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
+| Give the host the public checklist for an approved installation | `HOSTED_PILOT.md` | `First installation only` |
+
 The MCP server cannot execute commands, open a customer account or save a brand. Stop it by disconnecting the client. If it fails to start, check the absolute script path, Node version and installation of development dependencies. Use the terminal or browser walkthrough if your agent has no MCP client.
 
 ## Instructions for the coding agent
