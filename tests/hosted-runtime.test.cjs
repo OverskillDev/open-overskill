@@ -293,6 +293,68 @@ const reviewedStage = stage => ({...pilotQuote,receiptId:randomUUID(),stage,appI
   expectedJobId:stage==="edit" ? "first-job" : "second-job",previewReviewed:true,
   ...(stage==="publish" ? {expectedPreviewVerificationId:81,expectedSourceDigest:"ab".repeat(32)} : {})});
 
+test("offline offer check reads the designated buyer without writing, contacting a provider or revealing the offer", t => {
+  const {dir, home, file, run, query, sensitive} = recoveryFixture(t,true,false,agencyPilot);
+  const transport = join(home,"offline.mjs"), log = join(home,"calls");
+  fs.writeFileSync(transport,`
+    import fs from "node:fs";
+    globalThis.fetch = () => { fs.appendFileSync(process.env.LOG_PATH, "call"); throw new Error(); };
+  `);
+  const next = reviewedStage("edit");
+  const paid = {...pilotQuote,receiptId:next.receiptId};
+  sensitive.push(pilotQuote.packId,paid.receiptId,next.appId,next.expectedJobId,pilotQuote.expiresAt);
+  const inspect = (offer, stage, reason) => {
+    const before = fingerprint(dir);
+    const report = run("check",!!stage,{
+      NODE_OPTIONS:"--import=" + pathToFileURL(transport).href,LOG_PATH:log,
+      ...(offer && agencyApproval(offer)),
+    },"--offer");
+    assert.deepEqual(report,stage ? {ok:true,command:"check",offer:{stage,localMatch:true,remoteChecked:false}} : {ok:false,reason});
+    assert.equal(fs.existsSync(log),false);
+    assert.deepEqual(fingerprint(dir),before);
+  };
+  const closed = (offer, reason) => inspect(offer,null,reason);
+  closed(undefined,"offer_missing");
+  closed({...pilotQuote,expiresAt:"2000-01-01T00:00:00.000Z"},"offer_expired");
+  // The recovery fixture starts with a paused buyer.
+  closed(pilotQuote,"offer_buyer_unavailable");
+  query(db => db.exec("DELETE FROM paused_creators"));
+  closed({...pilotQuote,teamId:22},"offer_workspace_mismatch");
+  // The ordinary volume check still succeeds before the first purchase.
+  assert.deepEqual(run("check",true,agencyApproval(paid)),{ok:true,command:"check"});
+  closed(paid,"offer_receipt_mismatch");
+  inspect(pilotQuote,"checkout");
+  inspect(pilotQuote,"checkout");
+  const userId = query(db => db.prepare("SELECT id FROM customers WHERE subject='fixture-first'").get().id);
+  const now = new Date().toISOString();
+  const order = {userId,id:randomUUID(),idempotencyKey:randomUUID(),coreId:paid.receiptId,packId:paid.packId,
+    credits:paid.credits,priceCents:paid.priceCents,currency:"USD",checkoutUrl:null,createdAt:now,updatedAt:now,
+    checkoutState:"resolved",purchaseStatus:"completed",readAvailable:true,creditsGranted:true};
+  sensitive.push(order.id,order.idempotencyKey);
+  const save = change => query(db => db.prepare("INSERT OR REPLACE INTO customer_purchases VALUES(?,?,?,?,?)")
+    .run(userId,order.id,0,JSON.stringify({...order,...change}),now));
+  for (const change of [{readAvailable:false},{creditsGranted:false},{purchaseStatus:"refunded"},
+      {purchaseStatus:"pending",checkoutState:"open"}]) {
+    save(change);
+    closed(paid,"offer_receipt_unconfirmed");
+  }
+  save({});
+  closed(pilotQuote,"offer_stage_used");
+  closed({...paid,receiptId:randomUUID()},"offer_receipt_mismatch");
+  closed({...paid,priceCents:paid.priceCents+1},"offer_receipt_mismatch");
+  closed(next,"offer_revision_mismatch");
+  inspect(paid,"build");
+  // A live WAL with a more recent decision must never yield the older answer.
+  const writer = new DatabaseSync(file);
+  try {
+    writer.prepare("INSERT INTO customer_operations VALUES(?,?,?,?)").run(userId,"supervised-build-v1",randomUUID(),now);
+    closed(paid,"offer_check_unavailable");
+  } finally { writer.close(); }
+  closed(paid,"offer_stage_used");
+  query(db => db.exec("UPDATE client_invitations SET grant_id=NULL"));
+  closed(paid,"offer_buyer_unavailable");
+});
+
 test("agency continuation needs a complete reviewed revision and cannot widen the older supervised profile", async t => {
   const {config, run, dir} = fixture(t);
   const {loadCustomerRules} = await import("../scripts/load-pilot-rules.mjs");
@@ -457,6 +519,7 @@ function checkRestrictedVolume(t, agency) {
   const next = join(home,"next-archive"), copy = join(home,"next-volume");
   const volume = {OPEN_OVERSKILL_DATA_DIR:destination};
   run("check",true,volume);
+  assert.equal(run("check",false,{...volume,...approve()},"--offer").reason,"offer_restored");
   run("check",false,{...volume,[buyer]:undefined});
   backup(true,volume,next);
   assert.equal(restore(true,{OPEN_OVERSKILL_DATA_DIR:copy},next).counts.writeLocks,1);
@@ -498,6 +561,7 @@ test("agency pilot volumes pin their mode, clients, buyer and draft zone across 
 test("a full agency volume and its archive cannot be converted into a bounded agency pilot", t => {
   const { run, backup, restore, destination } = recoveryFixture(t,true,false,privateDeployment);
   run("check",true);
+  assert.equal(run("check",false,{},"--offer").reason,"offer_not_supervised");
   run("check",false,agencyPilot);
   backup(true);
   restore(false,agencyPilot);

@@ -9,7 +9,7 @@ import type { Settings, Member, CampaignCopy, ManagedCampaign, WorkspaceLimits }
 import type { Personalization, TemplateChange } from "./campaigns";
 import { payloadHash, reviewedDeployment, type ReceiptIntent, type SavedIntent } from "./operation-receipt";
 import type { SupervisedPilot, SupervisedOffer } from "./customer-configuration";
-import { PilotError } from "./pilot-security";
+import { creatorCredentialExpiry, PilotError } from "./pilot-security";
 import type { ChatMessage, StatusResponse } from "./types";
 import { decryptCustomerRecord, hostedConfiguration, hostedRoster, hostedVolumeSignature, operationReceiptScope, parseCustomerEncryptionKey, requiredCustomerTables } from "./customer-configuration";
 
@@ -68,6 +68,12 @@ type PilotStage = "build" | "edit" | "publish";
 function matchesQuote(offer: SupervisedOffer, order: Pick<CustomerPurchase,"packId"|"priceCents"|"credits"|"currency">) {
   return order.packId === offer.packId && order.credits === offer.credits && order.priceCents === offer.priceCents && order.currency === "USD";
 }
+function receiptIssue(id: string, offer: SupervisedOffer, order?: CustomerPurchase) {
+  if (!offer.receiptId || !order || order.userId !== id || order.coreId !== offer.receiptId || !matchesQuote(offer,order))
+    return "offer_receipt_mismatch";
+  if (order.checkoutState !== "resolved" || order.purchaseStatus !== "completed" ||
+      order.readAvailable !== true || order.creditsGranted !== true) return "offer_receipt_unconfirmed";
+}
 function requireHostedSupervision() {
   if (process.env.OPEN_OVERSKILL_HOSTED !== "1" && process.env.OPEN_OVERSKILL_DRAFT_ZONE !== undefined)
     throw new PilotError(503,"hosted_live_required","Private drafts require a dedicated hosted installation.");
@@ -119,20 +125,28 @@ function databaseIdentity(file: string) {
   return [stat.dev, stat.ino].join(":");
 }
 
+// The offline offer check must never create a journal or ignore a committed
+// WAL. Require a stopped, settled database before and after reading it.
+function settledVersion(file: string) {
+  const stat = lstatSync(file, { bigint:true });
+  if (["-wal","-shm","-journal"].some(s => lstatSync(file + s, {throwIfNoEntry:false}))) hostedStorageError();
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
 export class CustomerStore {
   private db: DatabaseSync;
   private host?: { lease: DatabaseSync; file: string; identity: string };
   private key: Buffer;
-  private volume?: { file: string; identity: string; signature: string };
+  private volume?: { file: string; identity: string; signature: string; settled?: string };
   private readonly pilot?: SupervisedPilot;
-  constructor(public readonly directory: string, public readonly mode: "demo" | "live", initializeHosted = false) {
+  constructor(public readonly directory: string, public readonly mode: "demo" | "live", initializeHosted = false, inspectOffer = false) {
     if (typeof window !== "undefined") throw new Error("Customer storage is server-only.");
     if (!isAbsolute(directory)) throw new Error("Customer storage directory must be absolute.");
     const file = join(directory, `customers-${mode}.sqlite`);
     requireHostedSupervision();
     const hosted = process.env.OPEN_OVERSKILL_HOSTED === "1" ? hostedConfiguration() : undefined;
     this.pilot = hosted?.supervised;
-    if (initializeHosted && !hosted) hostedStorageError();
+    if ((initializeHosted && !hosted) || (inspectOffer && (!hosted || initializeHosted))) hostedStorageError();
     if (hosted) {
       if (mode !== "live" || directory !== process.env.OPEN_OVERSKILL_DATA_DIR) hostedStorageError();
       privateVolume(directory);
@@ -150,7 +164,10 @@ export class CustomerStore {
       this.volume = { file, signature, identity: databaseIdentity(file) };
       // No automatic replacement on restart. Ordinary opens must see the
       // original marker and tables, including committed WAL transactions.
-      this.db = new DatabaseSync(pathToFileURL(file).href + "?mode=rw");
+      if (inspectOffer) {
+        this.volume.settled = settledVersion(file);
+        this.db = new DatabaseSync(pathToFileURL(file).href + "?mode=ro&immutable=1", {readOnly:true});
+      } else this.db = new DatabaseSync(pathToFileURL(file).href + "?mode=rw");
       if (!initializeHosted) {
         try {
           this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");
@@ -166,7 +183,7 @@ export class CustomerStore {
           if (!this.db.prepare("SELECT 1 FROM operator_settings WHERE singleton=1").get() ||
               this.db.prepare("SELECT 1 FROM customers WHERE mode!='live' OR issuer!=? LIMIT 1").get(hosted.issuerValue))
             hostedStorageError();
-          this.db.exec("PRAGMA journal_mode=WAL");
+          if (!inspectOffer) this.db.exec("PRAGMA journal_mode=WAL");
           return;
         } catch { this.db.close(); hostedStorageError(); }
       }
@@ -289,6 +306,7 @@ export class CustomerStore {
         !this.db.prepare("SELECT 1 FROM operator_installation WHERE singleton=1").get()) hostedStorageError();
     if (full && (this.db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok" ||
         this.db.prepare("PRAGMA foreign_key_check").get())) hostedStorageError();
+    if (volume.settled && settledVersion(volume.file) !== volume.settled) hostedStorageError();
   }
   // Only the hosted launcher may decide that a write outlived its process.
   // A separate empty SQLite file holds a process-lifetime writer lock, so
@@ -591,9 +609,7 @@ export class CustomerStore {
     const offer = this.approvedOffer(id);
     const order = this.latestPurchase(id);
     const attempted = this.pilotToken(id,"build") !== undefined;
-    const funded = offer?.receiptId && order && order.userId === id && order.coreId === offer.receiptId &&
-      matchesQuote(offer,order) && order.checkoutState === "resolved" && order.purchaseStatus === "completed" &&
-      order.readAvailable === true && order.creditsGranted === true;
+    const funded = offer && !receiptIssue(id,offer,order);
     const continuation = attempted && funded && offer && this.continuation(id,offer);
     return {
       ...(this.restoredPilot && {restored:true as const}),
@@ -601,6 +617,34 @@ export class CustomerStore {
       build: attempted ? "used" : funded && !offer.stage ? "one" : "closed",
       ...(continuation && {continuation}),
     };
+  }
+  // Host CLI only. Report the local match for the configured step, never a
+  // grant to spend. The normal request path still has to verify remote state.
+  checkHostedOffer() {
+    if (!this.volume?.settled) hostedStorageError();
+    if (!this.pilot) return {reason:"offer_not_supervised"};
+    if (this.restoredPilot) return {reason:"offer_restored"};
+    const {buyer,offer} = this.pilot;
+    if (!offer) return {reason:"offer_missing"};
+    if (Date.now() >= Date.parse(offer.expiresAt)) return {reason:"offer_expired"};
+    const id = this.invitationRoster({subject:buyer,members:true})?.[0]?.memberId;
+    if (!id || !this.canReviewCatalog(id)) return {reason:"offer_buyer_unavailable"};
+    const creator = this.getCreator(id);
+    if (creator.state !== "ready" || !creator.key || !creator.provisioned || !creator.binding ||
+        creatorCredentialExpiry(creator.provisioned).expired) return {reason:"offer_buyer_unavailable"};
+    if (creator.binding.teamId !== offer.teamId) return {reason:"offer_workspace_mismatch"};
+    if (!this.approvedOffer(id)) return {reason:"offer_buyer_unavailable"};
+    const stage = offer.stage ?? (offer.receiptId ? "build" : "checkout");
+    if (stage === "checkout") {
+      if (this.db.prepare("SELECT 1 FROM customer_purchases LIMIT 1").get()) return {reason:"offer_stage_used"};
+    } else {
+      if (this.pilotToken(id,stage) !== undefined) return {reason:"offer_stage_used"};
+      const reason = receiptIssue(id,offer,this.latestPurchase(id));
+      if (reason) return {reason};
+      if (offer.stage && this.pilotLimits(id)?.continuation?.state !== "one") return {reason:"offer_revision_mismatch"};
+    }
+    if (Date.now() >= Date.parse(offer.expiresAt)) return {reason:"offer_expired"};
+    return {stage,localMatch:true,remoteChecked:false};
   }
   // These are local permissions, not credit balances. No grant is inferred
   // from a browser return, a link or an unrelated positive balance.

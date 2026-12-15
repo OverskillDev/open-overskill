@@ -6,9 +6,9 @@ import { request } from "node:http";
 import { createServer as https, request as tlsRequest } from "node:https";
 import { createServer as tcp } from "node:net";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1250,6 +1250,22 @@ async function verifyWaitingForPayment(page,state) {
   assert.equal(await page.locator("#credit-packs").count(),0);
 }
 
+// Run the operator's actual command against the same stopped, signed volume
+// the browser used. Even a successful local match must not consume a slot.
+function checkPilotOffer(command,env,expected) {
+  const dir=env.OPEN_OVERSKILL_DATA_DIR;
+  const files=()=>readdirSync(dir).sort().map(name=>[name,
+    createHash("sha256").update(readFileSync(join(dir,name))).digest("hex")]);
+  const before=files();
+  const result=spawnSync(process.execPath,[...command,"check","--offer"],{env,encoding:"utf8",timeout:15000});
+  assert.ifError(result.error);
+  assert.deepEqual(files(),before,"Checking a proposed step must leave the client volume intact");
+  const rejected=expected.startsWith("offer_");
+  assert.deepEqual(JSON.parse(result.stdout),rejected ? {ok:false,reason:expected} :
+    {ok:true,command:"check",offer:{stage:expected,localMatch:true,remoteChecked:false}});
+  assert.equal(result.status,rejected?1:0);
+}
+
 async function verifyPilotPayment(page,state,restart) {
   const home=await browserRead(page,"/api/workspace");
   const limits=async()=> (await browserRead(page,"/api/workspace?view=limits")).limits.supervised;
@@ -1368,6 +1384,7 @@ async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,
   assert.equal(restored.counts.activeSessions,0);
   assert.equal(restored.counts.writeLocks,saved.counts.writeLocks+1);
   assert.equal(cli("check").ok,true);
+  checkPilotOffer(command,env,"offer_restored");
   await start();
 
   await Promise.all([owner.goto(origin+"/admin"),page.goto(origin+"/workspace")]);
@@ -1861,8 +1878,8 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   const attemptEdit=job=>pilotRefusal(page,user,"generate",
     {appId:app.id,expectedJobId:job,requestId:randomUUID(),prompt:"Add a calendar"},"build");
   const attemptPublish=job=>pilotRefusal(page,user,"apps/"+app.id+"/deploy",{expectedJobId:job},"publish");
-  async function reopen(stage,job) {
-    await restart(order.receiptId,approval(stage,job));
+  async function reopen(stage,job,expected=stage) {
+    await restart(order.receiptId,approval(stage,job),expected);
     const home=await readHome();
     assert.equal(home.user.id,user);
     assert.deepEqual(home.apps.map(a=>a.id),[app.id]);
@@ -1876,7 +1893,7 @@ async function verifyPilotContinuation(page,state,origin,restart) {
     return home.limits.supervised.continuation;
   }
   // A publication setting alone cannot turn the first approval into two.
-  assert.equal(await reopen("publish",app.jobId),undefined);
+  assert.equal(await reopen("publish",app.jobId,"offer_revision_mismatch"),undefined);
   assert.equal(await publish.count(),0);
   await attemptPublish(app.jobId);
   assert.equal(state.publishes,0);
@@ -2423,7 +2440,7 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   await page.waitForLoadState("networkidle");
   assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
   await page.evaluate(()=>{delete navigator.clipboard;delete window.copiedLink;delete window.canCopyLink;});
-  await reopen("publish",updated.jobId);
+  await reopen("publish",updated.jobId,"offer_stage_used");
   await live.waitFor();
   assert.equal(await page.getByText("Public link copied.",{exact:true}).count(),0);
   await attemptPublish(updated.jobId);
@@ -4605,9 +4622,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
     if(agencyPilot) {
       assert.ok(hosted && privateDraft && operationReceipts);
       Object.assign(env,{OPEN_OVERSKILL_APP_DOMAINS:"0",OPEN_OVERSKILL_LITE_PILOT:"1",
-        OPEN_OVERSKILL_AGENCY_PILOT_BUYER:"creator",
-        OPEN_OVERSKILL_AGENCY_PILOT_OFFER:JSON.stringify({teamId:78,packId:"fixture",credits:1000,priceCents:1000,
-          expiresAt:new Date(Date.now()+3600000).toISOString()})});
+        OPEN_OVERSKILL_AGENCY_PILOT_BUYER:"creator"});
     }
   }
   assert.ok(existsSync(".next/BUILD_ID"),"Run npm run build first");
@@ -5144,6 +5159,31 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.equal(state.calls.filter(p=>p==="partner/teams").length,0);
       }
       await button(page,"Create workspace").click();
+      if(agencyPilot) {
+        // Start without an approval. A client can see the quote before the
+        // operator knows their exact workspace number.
+        const closed=button(page,"Checkout closed");
+        await closed.waitFor();
+        assert.ok(await closed.isDisabled());
+        await page.getByText("Pack ID fixture",{exact:true}).waitFor();
+        const buyer=await browserRead(page,"/api/workspace");
+        assert.deepEqual(buyer.limits.supervised,{checkout:"closed",build:"closed"});
+        await snapshot(page,"agency-quote-before-approval");
+        await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
+        await stop();
+        execFileSync(process.execPath,[...command,"check"],{env});
+        checkPilotOffer(command,env,"offer_missing");
+        const offer={teamId:78,packId:"fixture",credits:1000,priceCents:1000,
+          expiresAt:new Date(Date.now()+3600000).toISOString()};
+        checkPilotOffer(command,{...env,OPEN_OVERSKILL_AGENCY_PILOT_OFFER:JSON.stringify({...offer,teamId:79})},
+          "offer_workspace_mismatch");
+        env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER=JSON.stringify(offer);
+        checkPilotOffer(command,env,"checkout");
+        await start();
+        await page.goto(origin+"/workspace");
+        assert.equal((await browserRead(page,"/api/workspace")).user.id,buyer.user.id);
+        assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,0);
+      }
       await button(page,"Buy existing pack").waitFor();
       assert.equal(await button(page,"Credits & account").getAttribute("aria-current"),"page");
       assert.equal(await page.locator("#workspace-balance").count(),1);
@@ -5236,10 +5276,19 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         // Each approval starts from the original quote. A publication's
         // reviewed revision must never carry over to an edit approval.
         const offer=JSON.parse(env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER);
-        const restart=async(receiptId,stage)=>{
+        const restart=async(receiptId,stage,expected=stage?.stage ?? "build")=>{
           await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
           await stop();
+          execFileSync(process.execPath,[...command,"check"],{env});
+          if(!stage) {
+            checkPilotOffer(command,env,"offer_stage_used");
+            checkPilotOffer(command,{...env,OPEN_OVERSKILL_AGENCY_PILOT_OFFER:JSON.stringify({...offer,receiptId:randomUUID()})},
+              "offer_receipt_mismatch");
+          }
           env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER=JSON.stringify({...offer,receiptId,...stage});
+          // Restart even for mismatched or spent approvals to verify that
+          // the buyer can still read the workspace without repeating work.
+          checkPilotOffer(command,env,expected);
           await start();
           await page.goto(origin+"/workspace");
           // The balance sidebar is hidden on phones. The pilot notice confirms

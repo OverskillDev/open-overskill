@@ -144,7 +144,8 @@ async function listen(store, config, port, bind) {
 try {
   const snapshot = ["backup", "restore", "upgrade-attribution", "trace-purchase", "trace-operation"].includes(command);
   const checkedInit = command === "init" && process.argv.length === 4 && process.argv[3] === "--verify";
-  check(snapshot ? process.argv.length === 4 : checkedInit ||
+  const inspectOffer = command === "check" && process.argv.length === 4 && process.argv[3] === "--offer";
+  check(snapshot ? process.argv.length === 4 : checkedInit || inspectOffer ||
     process.argv.length === 3 && ["verify", "init", "check", "start"].includes(command), reason);
   const [major, minor] = process.versions.node.split(".").map(Number);
   check((major > 22 || (major === 22 && minor >= 23)) && process.getuid, "unsupported_runtime");
@@ -184,15 +185,23 @@ try {
     const result = await hostedSnapshot(command, process.argv[3], directory, root, config, CustomerStore, customer);
     console.log(JSON.stringify({ ok:true, command, ...result }));
   } else {
-    reason = command === "init" ? "empty_private_volume_required" : "original_volume_required";
+    reason = inspectOffer ? "offer_check_unavailable" : command === "init" ? "empty_private_volume_required" : "original_volume_required";
     const CustomerStore = loadHostedStore(pilot, customer);
-    const store = new CustomerStore(directory, "live", command === "init");
-    store.verifyHostedVolume(true);
-    if (command === "start") await listen(store, config, Number(port), bind);
-    else {
-      store.close();
-      console.log(JSON.stringify({ ok:true, command, ...(checkedInit && {operatorVerified:true}) }));
+    const store = new CustomerStore(directory, "live", command === "init", inspectOffer);
+    let offer;
+    try {
+      store.verifyHostedVolume(true);
+      if (inspectOffer) {
+        offer = store.checkHostedOffer();
+        store.verifyHostedVolume();
+        if (offer.reason) check(false, offer.reason);
+      }
+      if (command === "start") await listen(store, config, Number(port), bind);
+    } finally {
+      if (command !== "start") store.close();
     }
+    if (command !== "start") console.log(JSON.stringify({ ok:true, command,
+      ...(checkedInit && {operatorVerified:true}), ...(offer && {offer}) }));
   }
 } catch {
   console.log(JSON.stringify({ ok:false, reason }));
