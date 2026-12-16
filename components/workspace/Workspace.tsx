@@ -1820,7 +1820,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         {demo && <div className={styles.demoBanner}><span className={styles.demoTag}>LOCAL DEMO</span><span>Fictional customers. Saved demo apps. No real generation, payments or publication.</span></div>}
         <div className={styles.layout}>
           <aside className={styles.sidebar}>
-            <div className={styles.customer}><span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span><div><strong>{workspace.user.name}</strong>{workspace.provisioned && <span>{demo ? "Demo workspace" : "Personal workspace"}</span>}</div></div>
+            <div className={styles.customer}>
+              <span className={styles.customerAvatar}>{customerName[0]?.toUpperCase()}</span>
+              <div>
+                <strong>{workspace.user.name}</strong>
+                {workspace.provisioned && (hosted && !demo
+                  ? <AccountCheck key={workspace.user.id} user={workspace.user}/>
+                  : <span>{demo ? "Demo workspace" : "Personal workspace"}</span>)}
+              </div>
+            </div>
             {showWorkspaceTools && <>{!quizOnly && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
@@ -2206,6 +2214,42 @@ function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () =>
 function Message({ message, busy, assistant }: { assistant: string; message: ChatMessage; busy: boolean }) {
   const user = message.role === "user";
   return <article className={user ? styles.userMessage : styles.assistantMessage}><span>{user ? "YOU" : assistant}</span>{message.content && <p>{message.content}</p>}{message.flow?.map((block, index) => block.type === "message" ? block.content !== message.content && <p key={index}>{block.content}</p> : <div key={index} className={styles.tools}>{block.tools?.map((tool, toolIndex) => <span key={toolIndex}>{["completed", "complete"].includes(tool.status || "") ? <Check size={12} /> : tool.status === "running" && busy ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={10} />}{tool.name?.replaceAll("_", " ") || "Build step"}</span>)}</div>)}</article>;
+}
+
+// The common invitation address can reopen an existing session. Let a client
+// check it without leaving an app, looking up purchases or switching accounts.
+function AccountCheck({user}: {user: Customer}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!open || !panel) return;
+    panel.showModal();
+    const hide = () => { if (document.hidden) panel.close(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [open]);
+
+  return <>
+    <button ref={trigger} type="button" aria-haspopup="dialog" className={styles.checkAccount} onClick={() => setOpen(true)}>
+      Check account <ChevronRight size={13} aria-hidden/>
+    </button>
+    {open && <dialog ref={dialog} className={styles.accountDialog} aria-labelledby="account-check-heading"
+      onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+      onClose={() => {
+        setOpen(false);
+        trigger.current?.focus({preventScroll:true});
+      }}>
+      <div>
+        <h2 id="account-check-heading">Your signed-in account</h2>
+        <p>Compare this email with the account your agency invited. Share the reference only in private.</p>
+        <SetupAccount id={user.id} email={user.email}/>
+        <p>Wrong account? Save your work, sign out, then open the workspace link in a private window with the invited account.</p>
+        <button className={styles.secondaryButton} type="button" onClick={() => dialog.current?.close()}>Close</button>
+      </div>
+    </dialog>}
+  </>;
 }
 
 function SetupAccount({id, email}: {id:string; email?:string}) {

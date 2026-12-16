@@ -92,6 +92,7 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
       : returning
         ? "Choose Continue securely and use the same verified account as before. Open Your apps to find saved work or finish setup if prompted."
         : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
+    "Already signed in? Check the email on the setup screen or choose Check account before continuing.",
     pilotStep ? quizStep+" "+pilotStep : guidance,
     "Need help? Contact "+brand.support,
   ]).join("\n\n");

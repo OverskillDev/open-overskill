@@ -56,6 +56,8 @@ In the hosted pilot, the provider verifies identity and the builder checks a sep
 6. **Send the invitation privately.** On that client’s active row, choose **Preview invitation → Copy message**. If the browser blocks copying, copy the selected text manually. For just the address, choose **Copy workspace link**. Send it yourself to the approved client. Everyone uses the same `/workspace` address. Forwarding it grants no access.
 7. **Verify the client.** Ask the client to start a fresh sign-in with **Continue securely** and their verified account. A sign-in begun before the invitation will fail. Choose **Refresh creators**. **Awaiting first sign-in** changes to **Access granted** once the account is linked. Have the client choose **Copy reference** on the setup screen and match it privately with the full reference in Creators. The client separately chooses **Create workspace** and starts with zero credits. Invite the second client only when ready.
 
+**Returning clients.** The same workspace link may take someone directly to an open session. Have them choose **Check account** under their name to verify the email without leaving the editor. If two people share a display name, compare their full references privately. If the account is wrong, stop before any changes or payment. Sign out and open the link in a private window with the invited account. Signing out can discard unsent text.
+
 #### When access changes
 
 - **Temporary hold.** Pause an existing creator to block new purchases, builds and publishing while keeping sign-in and review available. **Resume** lifts a pause. It cannot restore a removed invitation.
