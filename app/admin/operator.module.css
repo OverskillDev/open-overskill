@@ -212,6 +212,9 @@
 .tabs button:focus-visible,.shell .quiz button:focus-visible,.audience input:focus-visible,.quizRow textarea:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .libraryEntry { border-top:1px solid var(--border); margin-top:22px; padding-top:20px; }
 .libraryEntry .buttons { margin-top:12px; }
+.quizLink:empty { display:none; }
+.quizLink { flex-basis:100%; grid-column:1 / -1; min-width:0; overflow-wrap:anywhere; }
+.quizLink small { margin-top:0; }
 .libraryEntry .secondary { padding:8px 14px; }
 .libraryEntry button[aria-pressed=true] { color:var(--accent-strong); text-decoration:underline; text-underline-offset:5px; }
 .quiz { margin:16px 0; border:1px solid var(--border); padding:clamp(15px,2.5vw,26px); border-radius:16px; background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 15%,transparent),transparent 56%),var(--background); }
@@ -282,7 +285,7 @@
 .card input.filePicker { display:none; }
 .libraryHeading { font-size:14px; font-weight:600; letter-spacing:-.01em; margin:26px 0 12px; }
 .libraryHeading + .libraryEntry { margin-top:0; }
-.libraryEntry button { min-height:40px; }
+.libraryEntry button { min-height:44px; }
 .shell .fileAction { display:inline-flex; align-items:center; gap:6px; }
 .shell .fileAction:hover { color:var(--accent-strong); }
 .shell .starter {
@@ -311,4 +314,5 @@
   .shell .fileButtons,.libraryEntry .buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .shell .fileButtons button,.libraryEntry .buttons button { width:100%; justify-content:center; padding:10px 4px; gap:5px; min-height:44px; }
   .libraryEntry .buttons button { border-radius:10px; background:var(--background); }
+  .libraryEntry .buttons button:last-of-type { grid-column:1 / -1; }
 }

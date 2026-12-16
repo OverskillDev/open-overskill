@@ -24,6 +24,10 @@ export type CampaignContent = {
   choices: { label: string; result: string }[]; cta: string;
 };
 export type CampaignTemplate = CampaignContent & { id: string; version: number };
+// A navigation hint, never an invitation or an authority to fetch a template.
+export function quizFragment(template: Pick<CampaignTemplate, "id" | "version">) {
+  return `#quiz=${template.id}.${template.version}`;
+}
 export type ManagedCampaign = CampaignTemplate & { recipients: string[] | null };
 export type CampaignCopy = CampaignTemplate & {
   business: string; color: Brand["color"]; destination: string;
