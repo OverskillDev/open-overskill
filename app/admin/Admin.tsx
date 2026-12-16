@@ -20,7 +20,7 @@ const presets = {
 type Identity = { user?: {id: string; name: string}; demoAvailable: boolean; loginAvailable: boolean };
 const credentialLabels: Record<string,string> = {
   unprovisioned: "Awaiting setup", provisioning: "Setting up", ready: "Ready",
-  expired: "Expired", failed: "Setup failed", recovery_required: "Recovery required",
+  expired: "Expired", failed: "Setup needs support", recovery_required: "Recovery required",
 };
 const utc = new Intl.DateTimeFormat("en-US", {
   month:"short", day:"numeric", year:"numeric", hour:"2-digit", minute:"2-digit", hourCycle:"h23", timeZone:"UTC",
@@ -63,8 +63,8 @@ function WorkspaceLink({onNotice}: {onNotice?:(message:string)=>void}) {
 
 type InvitationBrand = Pick<Settings,"name" | "support">;
 
-function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot}: {
-  brand: InvitationBrand; returning: boolean; disabled: boolean;
+function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot, setupHeld}: {
+  brand: InvitationBrand; returning: boolean; disabled: boolean; setupHeld?: boolean;
   pilotRole?: ClientInvitation["pilotRole"]; restoredPilot?: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -79,7 +79,12 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
   const quizStep = returning
     ? "Try a shared quiz for free."
     : "Setup is free. You start with 0 credits. Open Your apps to try a shared quiz for free." + (pilotRole === "pack_review" ? " AI builds use paid credits." : "");
-  const message = [
+  const message = (setupHeld ? [
+    "Let’s check your workspace setup with "+brand.name+".",
+    workspaceAddress(),
+    "Choose Continue securely and use the same verified account. Choose Check workspace status. If you still need help, share your account reference privately with us.",
+    "Contact "+brand.support,
+  ] : [
     returning ? "Welcome back to "+brand.name+"." : pilotStep ? "You’re invited to try "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
     workspaceAddress(),
     returning
@@ -87,7 +92,7 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
       : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
     pilotStep ? quizStep+" "+pilotStep : guidance,
     "Need help? Contact "+brand.support,
-  ].join("\n\n");
+  ]).join("\n\n");
   async function copy() {
     try {
       await navigator.clipboard.writeText(message);
@@ -99,7 +104,7 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
     }
   }
   return <details className={s.invitationMessage} onToggle={()=>setFeedback("")}>
-    <summary>{returning ? "Preview return message" : "Preview invitation"}</summary>
+    <summary>{setupHeld ? "Preview support message" : returning ? "Preview return message" : "Preview invitation"}</summary>
     <div>
       <textarea ref={field} aria-label="Message to client" readOnly rows={9} value={message} />
       <div className={s.buttons}>
@@ -124,10 +129,18 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
     <h3 id="invitation-heading"><UserPlus size={17} aria-hidden="true"/>Client invitations</h3>
     {removalOnly
       ? <p>You can still remove access. New invitations and other changes require an active plan.</p>
-      : <p>Invite a client to grant access. Preview their message and send it privately. Only their approved account can sign in. No email is sent automatically.</p>}
-    {invitations.map(({ref,label,active,memberId,previouslyInvited,pilotRole})=>{
+      : <>
+        {brand && <section className={s.invitationCheck} aria-label="Check client sign-in">
+          <p>Open this link in a private window to check sign-in for <strong><bdi>{brand.name}</bdi></strong>.</p>
+          <WorkspaceLink onNotice={onNotice}/>
+          <p>Invitations and <a href="/help#setup-support" className={s.inviteLink} target="_blank" rel="noopener noreferrer">Client help<ArrowUpRight size={14} aria-hidden/></a> use <strong><bdi>{brand.support}</bdi></strong>.</p>
+          {brand.support.toLowerCase() === "support@overskill.com" && <p>That’s the default inbox. To use your own, save your support email in Builder before inviting clients.</p>}
+        </section>}
+        <p>Invite a client to grant access. Preview their message and send it privately. Only their approved account can sign in. No email is sent automatically.</p>
+      </>}
+    {invitations.map(({ref,label,active,memberId,previouslyInvited,pilotRole,setupHeld})=>{
       const account = removalOnly ? undefined : memberId;
-      const role = removalOnly || restoredPilot ? undefined : pilotRole;
+      const role = removalOnly || restoredPilot || setupHeld ? undefined : pilotRole;
       const returning = previouslyInvited || !!account;
       const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
       const status = active ? (removalOnly || memberId ? "Access granted" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
@@ -148,11 +161,10 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
               ? "Removed builder access for "+label+"."
               : label+" can sign in. Preview the message below and send it privately.");
           }}>{action}</button>
-        {active && !removalOnly && brand && <InvitationMessage key={account ?? "new"}
-          brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot}/>}
+        {active && !removalOnly && brand && <InvitationMessage key={setupHeld ? "held" : account ?? "new"}
+          brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot} setupHeld={setupHeld}/>}
       </article>;
     })}
-    {!removalOnly && <WorkspaceLink onNotice={onNotice}/>}
   </section>;
 }
 
@@ -660,6 +672,9 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
                     member.paused ? "Resumed access for "+name+"." : "Paused new actions for "+name+".")}>
                   {member.paused ? "Resume" : "Pause"}
                 </button>}
+                {!removed && member.state === "failed" && <div className={s.recoveryActions}>
+                  <span>Confirm the account reference privately with this client. Ask your host to review setup. Keep the original account and invitation in place.</span>
+                </div>}
                 {!removed && member.recovery && <div className={s.recoveryActions}>
                   <span>{member.recovery === "lookup"
                     ? "Match the full account reference with the client. This check only looks for their existing workspace."

@@ -126,7 +126,11 @@ The check opens the original volume, checks the binding, required tables, foreig
 
 If it fails or names another step, keep new work closed. Give the reason code privately to the host for review. Don’t retry a payment, delete database files or replace a workspace. The ordinary check remains available without a proposed step.
 
-### Recover interrupted setup
+### When a new client needs support
+
+**Workspace setup needs support** is a separate case from an interrupted request. Have the client choose **Copy reference → Contact support**. Match the full reference privately against **Creators → Setup needs support**, confirm the original invitation and ask the service owner to review the request. Retain the original account and hold. Do not retry setup or try to replace a key. See [client setup messages](WHITE_LABEL.md#help-a-client-finish-workspace-setup).
+
+## Recover interrupted setup
 
 Use one service process on a private local volume that supports SQLite locking. On start the launcher holds a writer lock on a separate empty file, `hosted-run.sqlite`. The operating system releases the lock when the process exits. A second launcher on the same disk stops with `hosted_session_unavailable`. Verify that the old process stopped and that the service owns the volume and files. Never delete the lock file to force a start. The customer database is the source of saved state. The empty lock file is unnecessary for restoring a backup.
 

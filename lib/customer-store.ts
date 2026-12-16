@@ -383,10 +383,12 @@ export class CustomerStore {
         .update(JSON.stringify(["client-slot/v1", rosterScope, subject, label])).digest("base64url");
       const row = this.db.prepare("SELECT grant_id FROM client_invitations WHERE ref=?").get(ref);
       const member = options.members
-        ? this.db.prepare("SELECT id FROM customers WHERE issuer=? AND subject=?").get(config.issuerValue,subject)
+        ? this.db.prepare(`SELECT c.id, w.state FROM customers c LEFT JOIN customer_creators w ON w.user_id=c.id
+            WHERE c.issuer=? AND c.subject=?`).get(config.issuerValue,subject)
         : undefined;
       return {ref, label, subject, grant:row?.grant_id as string | null | undefined,
-        memberId:member ? String(member.id) : undefined};
+        memberId:member ? String(member.id) : undefined,
+        setupHeld:!!member?.state && member.state !== "ready"};
     });
   }
   // A removed or renamed roster slot cannot inherit an old grant or keep
@@ -411,8 +413,9 @@ export class CustomerStore {
       .update(JSON.stringify(["pending-quiz/v1",ref,grant])).digest("base64url");
   }
   invitationReport() {
-    return this.invitationRoster({members:true})?.map(({ref,label,grant,memberId,subject}) => ({
+    return this.invitationRoster({members:true})?.map(({ref,label,grant,memberId,subject,setupHeld}) => ({
       ref, label, active:!!grant, previouslyInvited:grant !== undefined, ...(memberId ? {memberId} : {}),
+      ...(grant && setupHeld ? {setupHeld:true as const} : {}),
       ...this.pilotGuidance(subject),
       ...(!memberId && grant ? {pendingRecipient:this.pendingRecipient(ref,grant)} : {}),
     }));

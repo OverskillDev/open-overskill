@@ -1581,7 +1581,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       <p>Check saved work and receipts with your agency. Recent changes may be missing.</p>
       <a href="/help#restored-pilot">Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
     </div>
-  </section> : supervised && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
+  </section> : supervised && !setupHeld && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
     <section id="supervised-pilot" className={styles.restriction} role="status">
       <ShieldCheck size={19} aria-hidden="true" />
       <div>
@@ -1863,7 +1863,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </div>
             </section>}
             {(!stoppedBuild || restoredPilot) && pilotNotice}
-            {firstApp && !quizOnly && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
+            {firstApp && !setupHeld && !quizOnly && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
             {workspace.provisioned && workspace.credential?.expired ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><ShieldCheck size={24}/></span>
               <h1>Renew workspace access</h1>
@@ -1874,22 +1874,27 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 : <a className={styles.primaryButton} href={`/api/customer/login?return=renew${unverifiedReturn ? "&purchase_id=" + returnHint : ""}`}>Verify your account <ArrowRight size={16}/></a>)}
               <small>Need help? <a href="/help">Contact support</a> with account reference {workspace.user.id}.</small>
             </div> : !workspace.provisioned && unverifiedReturn ? <div className={styles.accountPage}>{returnWarning}</div>
-              : setupHeld ? <div className={styles.onboarding} role="region" aria-labelledby="setup-heading">
+              : setupHeld ? <div className={styles.onboarding} data-setup="held" role="region" aria-labelledby="setup-heading">
               <span className={styles.cardIcon}><ShieldCheck size={24} /></span>
-              <h1 id="setup-heading">{workspace.setupStatus === "pending" ? "Checking workspace setup" : "Workspace setup needs review"}</h1>
+              <h1 id="setup-heading">{workspace.setupStatus === "pending" ? "Checking workspace setup" :
+                workspace.setupStatus === "failed" ? "Workspace setup needs support" : "Workspace setup needs review"}</h1>
               <p>{workspace.setupStatus === "pending" ? "Your request may still be processing. Wait a moment, then check its status here." :
-                workspace.setupStatus === "failed" ? "We couldn’t finish setup. Ask your administrator to check your invitation and workspace access." :
+                workspace.setupStatus === "failed" ? "We couldn’t finish setup. Send your account reference privately to your agency through Help. Keep this account and check back after they reply." :
                 "Ask your administrator to locate your original workspace. Send them the account reference below, then check here once they confirm access."}</p>
-              <div className={styles.verifiedAccount}><ShieldCheck size={16}/><span>Account reference<strong>{workspace.user.id}</strong></span></div>
-              <button className={styles.primaryButton} disabled={busy} onClick={()=>void load()}><RefreshCw size={16}/> Check workspace status</button>
-              <small>Keep using this account. Setup never purchases credits. <a href="/help">Contact support</a></small>
+              <SetupAccount key={workspace.user.id} id={workspace.user.id}/>
+              <div className={styles.setupActions}>
+                {workspace.setupStatus === "failed" && <a className={styles.primaryButton} href="/help#setup-support">Contact support <ArrowRight size={16} aria-hidden/></a>}
+                <button className={workspace.setupStatus === "failed" ? styles.secondaryButton : styles.primaryButton} disabled={busy} onClick={()=>void load()}><RefreshCw size={16}/> Check workspace status</button>
+              </div>
+              <small>{workspace.setupStatus === "failed" ? "Checking status won’t restart setup or buy credits." : <>Keep using this account. Setup never purchases credits. <a href="/help">Contact support</a></>}</small>
             </div>
-              : !workspace.provisioned ? <div className={styles.onboarding}>
+              : !workspace.provisioned ? <div className={styles.onboarding} data-setup={demo ? undefined : "new"}>
               <span className={styles.cardIcon}><Folder size={24} /></span><span className={styles.eyebrow}>YOUR ACCOUNT IS READY</span>
               <h1>Create your app workspace.</h1>
               <p id="workspace-setup-notice">{demo ? "Return here to manage your apps, build conversations and credits." :
                 "Creating a workspace sends Overskill your verified email, a workspace name based on your profile name and a stable creator ID."}</p>
-              <div className={styles.verifiedAccount}><ShieldCheck size={16} /><span>{demo ? "Fictional demo account" : "Verified account"}<strong>{workspace.user.email}</strong></span></div>
+              {demo ? <div className={styles.verifiedAccount}><ShieldCheck size={16} /><span>Fictional demo account<strong>{workspace.user.email}</strong></span></div>
+                : <SetupAccount key={workspace.user.id} id={workspace.user.id} email={workspace.user.email}/>}
               <button className={styles.primaryButton} onClick={() => void provision()} aria-describedby="workspace-setup-notice workspace-setup-credits" disabled={busy || actionsOnHold}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
               <small id="workspace-setup-credits">{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
             </div> : showCredits && !activeApp ? <div className={styles.accountPage}>
@@ -2190,6 +2195,24 @@ function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () =>
 function Message({ message, busy, assistant }: { assistant: string; message: ChatMessage; busy: boolean }) {
   const user = message.role === "user";
   return <article className={user ? styles.userMessage : styles.assistantMessage}><span>{user ? "YOU" : assistant}</span>{message.content && <p>{message.content}</p>}{message.flow?.map((block, index) => block.type === "message" ? block.content !== message.content && <p key={index}>{block.content}</p> : <div key={index} className={styles.tools}>{block.tools?.map((tool, toolIndex) => <span key={toolIndex}>{["completed", "complete"].includes(tool.status || "") ? <Check size={12} /> : tool.status === "running" && busy ? <Loader2 size={12} className={styles.spinner} /> : <Circle size={10} />}{tool.name?.replaceAll("_", " ") || "Build step"}</span>)}</div>)}</article>;
+}
+
+function SetupAccount({id, email}: {id:string; email?:string}) {
+  const [feedback, setFeedback] = useState("");
+  async function copyReference() {
+    try {
+      await navigator.clipboard.writeText(id);
+      setFeedback("Reference copied. Share it privately with your agency.");
+    } catch {
+      setFeedback("Select the reference above and copy it manually.");
+    }
+  }
+  return <div className={styles.setupAccount}>
+    {email && <span>Verified account<strong>{email}</strong></span>}
+    <span>Account reference<strong>{id}</strong></span>
+    <button type="button" onClick={copyReference}><Copy size={14} aria-hidden/>Copy reference</button>
+    <span role="status">{feedback}</span>
+  </div>;
 }
 
 function OnboardingProgress({ step, demo }: { step: number; demo: boolean }) {

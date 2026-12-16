@@ -214,18 +214,23 @@ export async function renewWorkspace(req:Request, user:CustomerRecord, body:Reco
   } finally { db.releaseOperation(user.id,"credential-recovery",lock); }
 }
 
-// Core checks capacity under the partner lock, after looking up the stable
-// identity and before creating anything. Only these two refusal envelopes
-// allow a new attempt. Never infer that from a generic 403 or 429.
-function setupRefusal(status: number, body: unknown): PilotError | undefined {
+// Disregard the upstream message. Extra fields could describe an existing
+// binding or a write, so keep ambiguous conflicts on the lookup path.
+function setupErrorCode(body: unknown): string | undefined {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some(key => key !== "error" && key !== "message") ||
-      ("message" in body && typeof body.message !== "string") || !("error" in body)) return;
-  if (status === 403 && body.error === "creator_limit_reached") {
-    return new PilotError(status, body.error, "This agency has reached its workspace limit. Ask your administrator to confirm space is available, then choose Create workspace again.");
+      ("message" in body && typeof body.message !== "string") || !("error" in body) ||
+      !Object.hasOwn(body, "error") || typeof body.error !== "string") return;
+  return body.error;
+}
+
+// Only these two capacity refusals permit a new attempt.
+function retryableSetupRefusal(status: number, code?: string): PilotError | undefined {
+  if (status === 403 && code === "creator_limit_reached") {
+    return new PilotError(status, code, "This agency has reached its workspace limit. Ask your administrator to confirm space is available, then choose Create workspace again.");
   }
-  if (status === 429 && body.error === "creator_rate_limited") {
-    return new PilotError(status, body.error, "Too many workspaces were requested at once. Wait one minute, then choose Create workspace again.");
+  if (status === 429 && code === "creator_rate_limited") {
+    return new PilotError(status, code, "Too many workspaces were requested at once. Wait one minute, then choose Create workspace again.");
   }
 }
 
@@ -261,12 +266,16 @@ export async function provisionWorkspace(req: Request, user: CustomerRecord) {
       });
       // A response is persisted for this immutable identity even if the browser logs out while waiting.
       if (!result.ok) {
-        const refusal = setupRefusal(result.status, result.json);
+        const code = setupErrorCode(result.json);
+        const refusal = retryableSetupRefusal(result.status, code);
         if (refusal) {
           db.releaseProvisioning(user.id);
           throw refusal;
         }
-        const uncertain = result.status >= 500 || result.status === 408 || result.status === 409;
+        // Core declined to create a binding. Keep a non-retryable support
+        // hold without recording or exposing anyone's account history.
+        const uncertain = result.status >= 500 || result.status === 408 ||
+          (result.status === 409 && code !== "creator_account_link_required");
         db.markCreatorState(user.id, uncertain ? "recovery_required" : "failed");
         throw new PilotError(result.status >= 500 ? 502 : result.status, "workspace_setup_failed", "Workspace setup was not confirmed. No automatic retry was made.");
       }

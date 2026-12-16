@@ -1499,6 +1499,136 @@ async function verifyPilotSpent(page,state,home,app,restored=false) {
   assert.equal(state.operations.get("build").receipt.schema,"creator_operation_v1");
 }
 
+test("hosted agency keeps a refused first setup with support across status checks and reloads",t=>
+  run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifySetupSupport}));
+async function verifySetupSupport(owner,client,origin,_open,state) {
+  state.status="active";
+  state.refuseAccountLink=true;
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  await button(owner,"Creators").click();
+  const check=owner.getByRole("region",{name:"Check client sign-in"});
+  await check.getByText(/default inbox/).waitFor();
+  assert.equal(await check.locator("code").innerText(),origin+"/workspace");
+  assert.match(await check.innerText(),/support@overskill\.com/);
+  await button(owner,"Invite Northwind").click();
+  await button(owner,"Remove access for Northwind").waitFor();
+
+  state.subject="creator";
+  const requests=[];
+  const setup=req=>req.method()==="POST" && req.url()===origin+"/api/workspace/provision";
+  client.on("request",req=>{if(setup(req)) requests.push(req);});
+  await client.goto(origin+"/workspace");
+  await client.getByRole("link",{name:"Continue securely"}).click();
+  await checkSetupNotice(client,false);
+  const initial=await browserRead(client,"/api/workspace");
+  assert.equal(initial.setupStatus,"new");
+  assert.equal(initial.user.email,"creator@example.invalid");
+  assert.ok(initial.user.id && !initial.operator && !initial.provisioned);
+  async function checkReference() {
+    const id=client.locator("strong").and(client.getByText(initial.user.id,{exact:true}));
+    await id.waitFor();
+    assert.equal(await id.evaluate(el=>el.previousSibling?.textContent.trim()),"Account reference");
+  }
+  await checkReference();
+  await client.evaluate(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+      writeText:async text=>{window.copiedReference=text;}
+    }});
+  });
+  await button(client,"Copy reference").press("Enter");
+  await client.getByText(/Reference copied/).waitFor();
+  assert.equal(await client.evaluate(()=>window.copiedReference),initial.user.id);
+  await client.evaluate(()=>{delete window.copiedReference;delete navigator.clipboard;});
+  assert.equal(requests.length,0);
+  await snapshot(client,"agency-account-before-setup");
+  const [reply]=await Promise.all([
+    client.waitForResponse(r=>setup(r.request())),
+    button(client,"Create workspace").click(),
+  ]);
+  assert.equal(reply.request().headers()["x-open-overskill-customer"],initial.user.id);
+  assert.deepEqual(reply.request().postDataJSON(),{});
+  assert.equal(reply.status(),409);
+  const refusal=await reply.json();
+  assert.equal(refusal.code,"workspace_setup_failed");
+  const privateDetails=/creator_account_link_required|creator@example\.invalid|already has|existing account|account linking/i;
+  assert.doesNotMatch(JSON.stringify(refusal),privateDetails);
+
+  async function checkHold() {
+    await client.getByRole("heading",{name:"Workspace setup needs support",exact:true}).waitFor();
+    await checkReference();
+    await checkSetupSidebar(client);
+    assert.equal(await button(client,"Create workspace").count(),0);
+    assert.equal(await button(client,"Buy existing pack").count(),0);
+    assert.equal(await client.locator("#supervised-pilot").count(),0);
+    assert.equal(await client.getByRole("link",{name:"Contact support",exact:true}).getAttribute("href"),"/help#setup-support");
+    assert.doesNotMatch(await client.locator("body").innerText(),privateDetails);
+    const home=await browserRead(client,"/api/workspace");
+    assert.equal(home.user.id,initial.user.id);
+    assert.equal(home.provisioned,false);
+    assert.equal(home.setupStatus,"failed");
+    assert.deepEqual(home.apps,[]);
+    assert.equal(requests.length,1);
+    assert.equal(state.created,0);
+    assert.equal(state.calls.filter(path=>path==="partner/teams").length,1);
+  }
+  await checkHold();
+  await snapshot(client,"agency-setup-support");
+  await client.setViewportSize({width:320,height:812});
+  await client.evaluate(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async()=>{throw Error();}}});
+  });
+  await button(client,"Copy reference").click();
+  await client.getByText(/copy it manually/).waitFor();
+  await checkReference();
+  await snapshot(client,"agency-setup-support-manual");
+  await client.evaluate(()=>{delete navigator.clipboard;});
+  const [status]=await Promise.all([
+    client.waitForResponse(r=>r.url()===origin+"/api/workspace" && r.request().method()==="GET"),
+    button(client,"Check workspace status").click(),
+  ]);
+  assert.equal((await status.json()).setupStatus,"failed");
+  await checkHold();
+  await client.reload();
+  await checkHold();
+  await client.getByRole("link",{name:"Contact support",exact:true}).click();
+  await client.waitForURL(origin+"/help#setup-support");
+  const contact=client.locator("#setup-support");
+  await contact.getByRole("heading",{name:"Still stuck?"}).waitFor();
+  assert.equal(await contact.getByRole("link").getAttribute("href"),"mailto:support@overskill.com");
+  assert.ok(!(await client.locator("body").innerText()).includes(initial.user.id));
+  await snapshot(client,"agency-setup-help");
+  assert.equal(requests.length,1);
+
+  await owner.reload();
+  await button(owner,"Creators").click();
+  const invitation=owner.getByTestId("invitation-row").filter({hasText:initial.user.id});
+  await invitation.getByText("Preview support message",{exact:true}).click();
+  const reminder=await invitation.getByLabel("Message to client").inputValue();
+  assert.match(reminder,/same verified account.*Check workspace status/);
+  assert.doesNotMatch(reminder,/Create workspace|buy|pack|credit|Your apps|Northwind|Cedar/i);
+  assert.ok(!reminder.includes(initial.user.id));
+  assert.match(reminder,/Contact support@overskill\.com/);
+  assert.deepEqual(reminder.match(/https?:\/\/\S+/g),[origin+"/workspace"]);
+  assert.doesNotMatch(reminder,privateDetails);
+  assert.doesNotMatch(await invitation.innerText(),/Pack review|Quiz only|Preview return message/);
+  await invitation.scrollIntoViewIfNeeded();
+  await snapshot(owner,"agency-support-message");
+  const row=owner.getByTestId("creator-row").filter({hasText:initial.user.id});
+  await row.getByText("Workspace · Setup needs support",{exact:true}).waitFor();
+  assert.equal(await row.getByRole("button",{name:/Locate|Recover|Refresh workspace binding/}).count(),0);
+  assert.doesNotMatch(await owner.locator("body").innerText(),privateDetails);
+  const report=await browserRead(owner,"/api/operator");
+  assert.equal(report.invitations.find(item=>item.memberId===initial.user.id).setupHeld,true);
+  const member=report.members.find(m=>m.id===initial.user.id);
+  assert.equal(member.state,"failed");
+  assert.equal(member.recovery,undefined);
+  assert.doesNotMatch(JSON.stringify(report),privateDetails);
+  assert.equal(state.calls.some(path=>path==="partner/creators/lookup" || path.endsWith("/recover_api_key")),false);
+  await row.scrollIntoViewIfNeeded();
+  await snapshot(owner,"agency-client-setup-support");
+}
+
 async function verifyCapacityRetry(second,first,state,origin,home) {
   const create=button(second,"Create workspace");
   await create.waitFor();
@@ -4730,6 +4860,18 @@ async function inviteFromPrivateQuiz(owner,origin) {
   assert.equal(creators.url(),origin+"/admin#creators");
   assert.equal(await creators.evaluate(()=>window.opener),null);
   assert.equal(await button(creators,"Creators").getAttribute("aria-pressed"),"true");
+  const signIn=creators.getByRole("region",{name:"Check client sign-in"});
+  assert.equal(await signIn.locator("code").innerText(),origin+"/workspace");
+  assert.match(await signIn.innerText(),/Juniper Studio/);
+  assert.match(await signIn.innerText(),/team@example\.invalid/);
+  assert.doesNotMatch(await signIn.innerText(),/default inbox/);
+  const helpLink=signIn.getByRole("link",{name:"Client help"});
+  const [help]=await Promise.all([creators.waitForEvent("popup"),helpLink.press("Enter")]);
+  await help.waitForURL(origin+"/help#setup-support");
+  await help.locator('#setup-support a[href="mailto:team@example.invalid"]').waitFor();
+  assert.equal(await help.evaluate(()=>window.opener),null);
+  await help.close();
+  assert.ok(await helpLink.evaluate(link=>document.activeElement===link));
   assert.deepEqual(writes,[]);
   await snapshot(creators,"first-invitation-creators");
   return {creators,async finish(){
@@ -4880,6 +5022,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
             return send({},502);
           }
           assert.equal(body.user_email,campaign || privateDraft?"creator@example.invalid":"owner@example.invalid");
+          if(state.refuseAccountLink) return send({error:"creator_account_link_required",
+            message:"This email already has an Overskill account. Verified account linking is required."},409);
           assert.equal(++state.created,1);
           state.expires=Date.now()+((operationReceipts || creatorUsage)?300000:20000);
           state.external=body.external_creator_id;
@@ -5326,8 +5470,10 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       if(privateDraft) {
         const firstQuiz=agencyPilot ? undefined : await inviteFromPrivateQuiz(owner,origin);
         const invitations=firstQuiz?.creators ?? owner;
-        if(!firstQuiz) await button(invitations,"Go to Creators").click();
-        await invitations.waitForFunction(()=>document.activeElement?.id==="creator-heading");
+        if(!firstQuiz) {
+          await button(invitations,"Go to Creators").click();
+          await invitations.waitForFunction(()=>document.activeElement?.id==="creator-heading");
+        }
         const rows=invitations.getByTestId("invitation-row");
         assert.equal(await rows.locator("details").count(),0);
         let workspaceLink;
