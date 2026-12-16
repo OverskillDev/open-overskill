@@ -26,7 +26,7 @@ function load(filename, dependencies) {
   return exports;
 }
 
-function loadCodec() {
+export function loadCodec() {
   shared ??= load("../lib/white-label.ts", {});
   return codec ??= load("../lib/quiz-template.ts", { "./white-label": shared });
 }
