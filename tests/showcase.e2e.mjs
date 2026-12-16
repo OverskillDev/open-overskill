@@ -200,8 +200,11 @@ for (const sample of cases) test("showcase to isolated creator and saved app · 
   assert.deepEqual(errors, []);
 });
 
-test("an owner imports both agent handoff files and checks each answer with no audience", async t => {
-  const brand = { name: "Harbor Studio" };
+for (const filesOnly of [true, false]) test(filesOnly
+  ? "an owner imports both agent handoff files and checks each answer with no audience"
+  : "an owner opens the working demo in a fresh browser with their saved brand and reimports the unsaved quiz", async t => {
+  const brand = { name: "Harbor Studio", mark: "HS", assistant: "Scout",
+    welcome: "Which campaign would you like to launch this week?", customColor: "#106b56" };
   const quiz = {
     title: "First class", headline: "Find your workout", question: "What would you like to try?",
     choices: [
@@ -211,15 +214,22 @@ test("an owner imports both agent handoff files and checks each answer with no a
     cta: "See class times",
   };
   const report = JSON.parse(execFileSync(process.execPath, ["scripts/agent-handoff.mjs"], {
-    input: JSON.stringify({ workflow: "files-only", brand, quiz }), env: {}, timeout: 15000,
+    input: JSON.stringify(filesOnly ? { workflow: "files-only", brand, quiz } : { brand, quiz }), env: {}, timeout: 15000,
   }));
-  assert.equal(report.stop, "before_setup");
+  assert.equal(report.stop, filesOnly ? "before_setup" : "at_unassigned_draft");
 
-  // The agent's work ends with the two files. The owner chooses when to open
-  // the separate demo, review both files and save just the appearance.
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const origin = await startStarter(t);
+  if (!filesOnly) {
+    const plan = apply => JSON.parse(execFileSync(process.execPath, ["scripts/agent-brand.mjs",
+      "--workflow", "website", "--port", new URL(origin).port, ...(apply ? ["--apply"] : [])], {
+      input: JSON.stringify(brand), env: { PATH: process.env.PATH, HOME: process.env.HOME,
+        PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, timeout: 45000,
+    }));
+    assert.equal(plan(false).status, "planned");
+    assert.equal(plan(true).status, "saved");
+  }
   const owner = await browser.newPage();
   await owner.goto(origin + "/admin");
   await button(owner, "Explore as Alice").click();
@@ -228,15 +238,29 @@ test("an owner imports both agent handoff files and checks each answer with no a
   owner.on("request", req => {
     if (req.method() === "POST" && new URL(req.url()).pathname === "/api/operator") changes.push(req.postDataJSON().action);
   });
-  const [picker] = await Promise.all([owner.waitForEvent("filechooser"), button(owner, "Import both files").click()]);
   const file = (name, data) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });
-  await picker.setFiles([file("builder-brand.json", report.files.brand), file("campaign.quiz.json", report.files.quiz)]);
-  const preview = owner.getByRole("region", { name: "Review brand", exact: true });
-  await button(preview, "Use in preview").click();
-  assert.equal(await owner.getByLabel("Builder name", { exact: true }).inputValue(), brand.name);
+  const quizFile = file("campaign.quiz.json", report.files.quiz);
+  if (filesOnly) {
+    const [picker] = await Promise.all([owner.waitForEvent("filechooser"), button(owner, "Import both files").click()]);
+    await picker.setFiles([file("builder-brand.json", report.files.brand), quizFile]);
+    const preview = owner.getByRole("region", { name: "Review brand", exact: true });
+    await button(preview, "Use in preview").click();
+  }
+  for(const [key,label] of Object.entries({name:"Builder name",mark:"Initials",assistant:"Assistant name",
+      welcome:"Sign-in headline",customColor:"Brand hex color"})) {
+    assert.equal(await owner.getByLabel(label, { exact:true }).inputValue(),brand[key]);
+  }
   assert.deepEqual(changes, []);
-  await button(owner, "Save changes").click();
-  await button(owner, "Review quiz").click();
+  if (filesOnly) {
+    await button(owner, "Save changes").click();
+    await button(owner, "Review quiz").click();
+  } else {
+    const [download] = await Promise.all([owner.waitForEvent("download"), button(owner,"Download brand").click()]);
+    assert.deepEqual(JSON.parse(readFileSync(await download.path())),report.files.brand);
+    await button(owner,"Templates").click();
+    const [picker] = await Promise.all([owner.waitForEvent("filechooser"), button(owner,"Import quiz").click()]);
+    await picker.setFiles(quizFile);
+  }
   await owner.getByRole("heading", { name: "Review imported quiz" }).waitFor();
   assert.equal(await owner.getByLabel("Question", { exact: true }).inputValue(), quiz.question);
   const visitor = owner.getByRole("complementary", { name: "Visitor preview" });
@@ -248,7 +272,7 @@ test("an owner imports both agent handoff files and checks each answer with no a
   for (const name of ["All active creators", "Selected creators"]) {
     assert.equal(await owner.getByLabel(name, { exact: true }).isChecked(), false);
   }
-  assert.deepEqual(changes, ["settings"]);
+  assert.deepEqual(changes, filesOnly ? ["settings"] : []);
 });
 
 test("agency shares a qualifier with two creators, updates access, withdraws and preserves independent copies", async t => {

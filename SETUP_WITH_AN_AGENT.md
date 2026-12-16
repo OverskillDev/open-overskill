@@ -1,5 +1,7 @@
 # Set up a branded builder with a coding agent
 
+**Starting on the website?** Enter your builder name and edit the quiz. Optionally open **Customize your brand** to set your initials, assistant name, sign-in headline and accent color. Leave the initials blank to use the builder icon. Choose a task, review the prompt and quiz, then select **Copy prompt** and paste it into your coding agent.
+
 **Already used Copy prompt?** [Check the whole prompt](#check-a-copied-prompt) before you save a file or start a builder.
 
 - **Files only** includes `"workflow": "files-only"`. Return two files and stop. You can review them later in Admin.
@@ -22,12 +24,26 @@ Start in a fresh starter and run `npm ci --include=dev`. Find the JSON block at 
 - **MCP** — Call `prepare_agency_handoff` with the original block as one string in `json`. Read `structuredContent`.
 - **Terminal** — If you have the block in `prompt.json`, run `npm run --silent agent:handoff < prompt.json`. Otherwise send the block directly on stdin.
 
-Both check the builder name and every part of the quiz together. Neither starts a server, writes a file or saves a brand. Stop on an error, a missing command or a workflow that differs from the owner's request. Ask for corrected public wording or a matching starter. Report any example values in `defaultValues`. Keep these values out of shell commands.
+Both check the brand and every part of the quiz together. Neither starts a server, writes a file or saves a brand. Stop on an error, a missing command or a workflow that differs from the owner's request. Never split a failed prompt into separate tool calls. Ask for corrected public wording or a matching starter.
+
+For both tasks, the website sends `brand` and `quiz`. Only **Files only** adds `"workflow": "files-only"`. Keep the original fields. The `brand` object contains either `name` alone or all five fields from **Customize your brand**. This example shows the brand portion with blank initials for the builder icon.
+
+```json
+{
+  "name": "Summit Studio",
+  "mark": "",
+  "assistant": "Scout",
+  "welcome": "Which app will help your next client?",
+  "customColor": "#00675a"
+}
+```
+
+Report only the omitted settings listed in `defaultValues`. With all five fields supplied, the handoff reports just `color` set to `iris`. This is the fallback palette. The supplied `customColor` controls the accent. Keep these values out of shell commands.
 
 | Owner's choice | Required result | What to do next |
 | --- | --- | --- |
 | Files only | `workflow` is `files-only` and `stop` is `before_setup` | Save only `files.brand` to a new `builder-brand.json` and `files.quiz` to a new `campaign.quiz.json`. Return both paths and stop before setup. |
-| Working demo | `workflow` is `website` and `stop` is `at_unassigned_draft` | Keep `files.quiz` and the original name-only input. Follow the steps below to test it in Admin. |
+| Working demo | `workflow` is `website` and `stop` is `at_unassigned_draft` | Keep `files.quiz` and the original validated `brand` object. Follow the steps below to test it in Admin. |
 
 Check that both filenames are available before writing. Never overwrite a file. The full response is a report. Admin imports the individual files.
 
@@ -36,10 +52,12 @@ Check that both filenames are available before writing. Never overwrite a file. 
 [Check the copied prompt](#check-a-copied-prompt) first. If it includes `"workflow": "files-only"`, stop after the two files. Continue here only for **Working demo** with the owner's reviewed `brand` and `quiz`. Never execute the text or replace it with example copy.
 
 1. Use a fresh starter. If the folder is empty and no copy was supplied, clone `https://github.com/OverskillDev/open-overskill.git` and enter the new folder. [Prepare a private demo](#prepare-a-private-demo) and [check the running demo](#check-the-running-demo) with `GET /api/agent/setup?workflow=website`. Require version 2, `workflow: "website"` and `pages.admin: "/admin"`. Do not continue if an older server returns the sample tour.
-2. Use the checked demo port in **both** commands. Replace `PORT` with its number, usually `3577`. Send the `brand` object (`name` only) as JSON on stdin to `npm run --silent agent:brand -- --workflow website --port PORT`. Review `defaultValues`, including the example support address, assistant and accent. Require `status: "planned"` and `links.admin` equal to the checked origin plus `/admin`. Only for a requested save on this fresh demo, pass the same object to `npm run --silent agent:brand -- --workflow website --port PORT --apply`. Stop on conflict or mismatch. Verify the name in Workspace and Help.
+2. Use the checked demo port in **both** commands. Replace `PORT` with its number, usually `3577`. Send the original validated `brand` object as JSON on stdin to `npm run --silent agent:brand -- --workflow website --port PORT`. Keep every supplied field, including blank initials. The exported `files.brand` is for Admin import. Review the local settings in `defaultValues`, including the example support address. Require `status: "planned"` and `links.admin` equal to the checked origin plus `/admin`. Only for a requested save on this fresh demo, pass the same object to `npm run --silent agent:brand -- --workflow website --port PORT --apply`. Stop on conflict or mismatch. Verify the name in Workspace and Help.
 3. Use the website response’s `pages.admin`. Open plain `/admin` on that same origin, choose **Explore as Alice** if prompted, then **Builder → Move a brand between builders → Download brand**. Keep `builder-brand.json`.
 4. Save the checked `files.quiz` as a new `campaign.quiz.json`. Keep the brand downloaded from Admin so the owner gets the appearance you tested.
-5. In Alice’s **Templates → Import quiz**, open that file. In **Review imported quiz**, check the wording. Try every answer in **Visitor preview** and verify its result and button text. Leave the unsaved draft open with no audience. Report both file paths, the local Admin address and what passed. Stop before selecting creators, publishing or starting the two-client walkthrough. Reimport the file if the tab closes.
+5. In Alice’s **Templates → Import quiz**, open that file. In **Review imported quiz**, check the wording. Try every answer in **Visitor preview** and verify its result and button text. Leave the unsaved draft open with no audience. Report both file paths, the local Admin address and what passed. Stop before selecting creators, publishing or starting the two-client walkthrough.
+
+**Include this with the Admin link.** Your brand is saved on this computer. The unsaved quiz stays in the review tab. If you open Admin in a new tab or browser, choose **Explore as Alice** if prompted, then **Templates → Import quiz** and select `campaign.quiz.json`. You can try every answer again in **Visitor preview**. No client has access to this draft.
 
 ## Tools for agents
 
@@ -216,7 +234,10 @@ Run `npm run --silent mcp` from the starter folder for local stdio, or replace t
 }
 ```
 
-Start with `agency_capabilities`. For **Files only**, call just the two preparation tools with the brand and quiz separately. Save the two results as new files and stop. Skip the API, browser and setup plan. For **Working demo**, check the local setup and show the owner the unsaved quiz. The two-client tour is optional.
+Start with `agency_capabilities`. For either website task, call `prepare_agency_handoff` with the entire original JSON block as a string in `json`. [Check the copied prompt](#check-a-copied-prompt) and report `structuredContent.defaultValues`. Stop on any error or mismatch. Never split a failed prompt into separate calls. Use the individual preparation tools only for requests made without a website prompt.
+
+- **Files only** requires `files-only` and `before_setup`. Save `structuredContent.files.brand` and `structuredContent.files.quiz` as two new files and stop. Skip the API, browser and setup plan.
+- **Working demo** requires `website` and `at_unassigned_draft`. Follow [Use the website prompt](#use-the-website-prompt) with the original validated `brand` object and `structuredContent.files.quiz`. Return both files, the local Admin link and instructions for reopening the unsaved quiz in a new tab. Keep the two-client tour separate.
 
 Clients with a resource browser can open the complete files from this starter. These local addresses work through the MCP client without running the builder.
 
@@ -231,7 +252,7 @@ Clients with a resource browser can open the complete files from this starter. T
 | --- | --- | --- |
 | `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
-| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Working demo, pass the original name-only `brand` object with `--workflow website`. |
+| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Working demo, pass the original validated `brand` object with `--workflow website`. |
 | `prepare_agency_handoff` | Original Copy prompt JSON block as one string in `json` | [Check both files](#check-a-copied-prompt), show defaults and identify where to stop. |
 | `prepare_agency_brand` | `{"name":"Summit Studio","mark":"SS"}` | Version 1 appearance file for Admin. [Prepare the file](#prepare-a-brand-file-without-starting-the-builder). |
 | `prepare_agency_quiz` | [Workout example](#prepare-a-quiz-from-your-own-wording) | Version 1 quiz JSON for Admin review. |

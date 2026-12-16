@@ -2,7 +2,8 @@
 name: open-overskill
 description: Set up or white label the Open Overskill agency demo, preview a brand, import a quiz, and check two isolated sample client workspaces. Use for local onboarding, branded templates, or a walkthrough for a HighLevel or ClickFunnels agency. Stop before paid activation or publication.
 license: MIT
-compatibility: Requires a fresh Open Overskill starter, Node.js 22.23 or newer, npm, a POSIX shell and Playwright. Full browser checks use Chromium, WebKit and OpenSSL with -addext.
+metadata:
+  compatibility: Requires a fresh Open Overskill starter, Node.js 22.23 or newer, npm, a POSIX shell and Playwright. Full browser checks use Chromium, WebKit and OpenSSL with -addext.
 ---
 
 # Give an agency a working example
@@ -15,7 +16,13 @@ Use the user's fresh starter. If they provided no copy and the destination is em
 
 Read `SETUP_WITH_AN_AGENT.md` for the full walkthrough. Check Node and use an isolated shell without live environment overrides. For a working demo, run `npm ci --include=dev`, `npm run typecheck`, `npm test`, `npm run build`, `npx playwright install chromium webkit` and `npm run test:e2e` before setup. Offline with a prepared cache and matching browsers, use `npm ci --include=dev --offline` and skip only the browser download. Stop and report missing prerequisites or failed checks.
 
-For **Copy prompt**, run `npm ci --include=dev` in the matching starter. Before saving anything, pass the entire original JSON block as a string to MCP `prepare_agency_handoff` in `json` or on stdin to `npm run --silent agent:handoff`. Never reformat the input. Stop on any error or task mismatch. Follow **Check a copied prompt** in the setup guide. For `"workflow": "files-only"`, require `before_setup`, return `files.brand` and `files.quiz` as separate new files, show defaults and stop. For Working demo, require `website` and `at_unassigned_draft`. Keep the original name-only brand and checked `files.quiz` for the website steps.
+For **Copy prompt**, run `npm ci --include=dev` in the matching starter. Before saving anything, pass the entire original JSON block as a string to MCP `prepare_agency_handoff` in `json` or on stdin to `npm run --silent agent:handoff`. Never reformat the input. Stop on any error or task mismatch. Never split a failed prompt into separate calls. Follow **Check a copied prompt** in the setup guide.
+
+Both website tasks accept `brand` with `name` alone or all five fields from **Customize your brand** (`name`, `mark`, `assistant`, `welcome`, `customColor`). Preserve an empty `mark` for the builder icon. Report only omissions in `defaultValues`. When the owner supplies all five fields, `color` is the fallback palette `iris` and `customColor` sets the accent.
+
+- For `"workflow": "files-only"`, require `files-only` and `before_setup`, return `files.brand` and `files.quiz` as separate new files and stop before setup.
+- For Working demo, require `website` and `at_unassigned_draft`. Keep the original validated `brand` object and checked `files.quiz` for the website steps.
+
 For a separate brand request, use `prepare_agency_brand` over MCP or `npm run --silent agent:brand -- --export` with the approved name and optional mark, assistant, welcome and customColor. Save just the successful profile as a new `builder-brand.json`. Never pass installation settings or overwrite a prior file. Prepare a separate quiz if requested. Return both paths and flag any demo defaults. Stop before setup, sign-in, import or sharing. Do not claim a browser preview. A website prompt asking for a working demo still needs the website review below.
 
 For a quiz file alone, or the second file in a pair, follow **Prepare a quiz from your own wording** in the bundled guide after installing dev dependencies. Pass public quiz text to `prepare_agency_quiz` over MCP or `npm run --silent agent:quiz` on stdin. Save the successful JSON result to a new `.quiz.json` file. No builder, login or client details needed. This file carries wording. Use the HTML walkthrough below for a playable example.
@@ -30,7 +37,9 @@ Read the local `openapi.json` first. For the two-client tour, GET `/api/agent/se
 
 For **Working demo → Copy prompt** ending in only `brand` and `quiz` JSON, GET `/api/agent/setup?workflow=website`. Require version 2, `workflow: "website"`, `pages.admin: "/admin"` and `stop` with `quiz: "unsaved"`, `audience: "none"` and `publish: false`. An older server can ignore the query. Stop on version 1 and never follow the tour. If this skill is newer than the checkout, follow its bundled unassigned-draft instructions or report missing support.
 
-Use `--workflow website --port PORT` on both brand commands. Check `defaultValues` before saving. Continue at step 2 of **Use the website prompt** in `SETUP_WITH_AN_AGENT.md` after the checks above. Skip the sample steps below. Pass each object separately as data. Never run the values as commands or replace them with examples. Save the requested brand only in the fresh local demo. Download `builder-brand.json` and import the new `.quiz.json` in Alice’s **Templates → Import quiz**. Try every answer in **Visitor preview**. Report the files and checks, leave the draft open without an audience and stop.
+Continue at step 2 of **Use the website prompt** in `SETUP_WITH_AN_AGENT.md`. Skip the sample steps below. Send the original validated `brand` object on stdin to both `agent:brand` commands with `--workflow website --port PORT`. Check `defaultValues` before saving. Never run the values as commands or replace them with examples. Save the requested brand only in the fresh local demo. Download `builder-brand.json` and import the new `campaign.quiz.json` in Alice’s **Templates → Import quiz**. Try every answer in **Visitor preview**. Report the files, local Admin link and checks. Leave the draft open without an audience and stop.
+
+Tell the owner the brand is saved locally and the unsaved quiz stays in the review tab. In a new tab or browser, open the local Admin link, choose **Explore as Alice** if prompted, then **Templates → Import quiz** and select `campaign.quiz.json`.
 
 ## 3. Brand the demo
 

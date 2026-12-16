@@ -134,11 +134,53 @@ test("agent discovery points to bundled guides and actual commands", () => {
   assert.match(index,/agent:quiz/);
 });
 
+const publicGuide = name => existsSync(join(root, "release", name)) ? "release/"+name : name;
+
 test("entry guides distinguish a files-only prompt from permission to start a demo", () => {
-  const instructions=existsSync(join(root,"AGENTS.md")) ? "AGENTS.md" : "release/AGENTS.md";
+  const instructions=publicGuide("AGENTS.md");
   for (const name of [instructions,"llms.txt","skills/open-overskill/SKILL.md","SETUP_WITH_AN_AGENT.md"]) {
     const guide=text(name);
     assert.ok(guide.includes('"workflow": "files-only"'),name);
     assert.match(guide,/files-only[^\n]*stop/i,name);
+    for (const term of ["prepare_agency_handoff", "agent:handoff", "defaultValues", "before_setup", "at_unassigned_draft"]) {
+      assert.ok(guide.includes(term), name+" missing "+term);
+    }
+    assert.match(guide, /original validated `brand` object/i, name);
+  }
+});
+
+test("the MCP section checks both website tasks together even when read in isolation", () => {
+  const section = text("SETUP_WITH_AN_AGENT.md").split("### Optional MCP server\n")[1].split("\n## ")[0];
+  assert.match(section, /prepare_agency_handoff.*original JSON block.*string.*`json`/);
+  assert.match(section, /Files only.*before_setup.*files\.brand.*files\.quiz.*stop/);
+  assert.match(section, /Working demo.*at_unassigned_draft.*original validated.*brand.*files\.quiz/);
+  assert.doesNotMatch(section, /call just the two preparation tools|brand and quiz separately/i);
+});
+
+test("the published brand and quiz examples work together for both website tasks", async () => {
+  const { prepareHandoff } = await import("../scripts/agent-handoff.mjs");
+  const guide = text("SETUP_WITH_AN_AGENT.md");
+  const custom = JSON.parse(guide.split("## Check a copied prompt\n")[1].split("```json\n")[1].split("\n```")[0]);
+  const quiz = JSON.parse(guide.split("### Prepare a quiz from your own wording\n")[1].split("<<'JSON'\n")[1].split("\nJSON\n")[0]);
+  assert.equal(custom.mark, "");
+  for (const brand of [{ name: custom.name }, custom]) {
+    for (const filesOnly of [false, true]) {
+      const input = filesOnly ? { workflow: "files-only", brand, quiz } : { brand, quiz };
+      const report = prepareHandoff(JSON.stringify(input));
+      assert.equal(report.stop, filesOnly ? "before_setup" : "at_unassigned_draft");
+      assert.deepEqual(report.files.quiz.content, quiz);
+      assert.deepEqual(report.files.brand, {
+        format: "open-overskill-brand", version: 1, ...brand, ...report.defaultValues,
+      });
+      if (brand === custom) assert.deepEqual(report.defaultValues, { color: "iris" });
+    }
+  }
+});
+
+test("owner guides explain how to reopen a private quiz outside the agent's tab", () => {
+  for (const name of [publicGuide("AGENTS.md"), publicGuide("README.md"), "llms.txt", "skills/open-overskill/SKILL.md", "SETUP_WITH_AN_AGENT.md"]) {
+    const guide = text(name);
+    assert.ok(guide.includes("Customize your brand"), name);
+    assert.match(guide, /unsaved quiz.*new tab.*Explore as Alice.*Templates → Import quiz.*campaign\.quiz\.json/i, name);
   }
 });

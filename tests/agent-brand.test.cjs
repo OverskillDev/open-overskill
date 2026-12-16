@@ -8,6 +8,9 @@ const { join } = require("node:path");
 
 const script = join(__dirname, "../scripts/agent-brand.mjs");
 const canary = "do-not-print-this-value";
+const websiteBrand = {
+  name: "Studio Nord", mark: "", assistant: "Mira", welcome: "Hello: " + canary, customColor: "#CBa123",
+};
 const setup = "/api/agent/setup";
 const website = setup + "?workflow=website";
 const websiteBody = {
@@ -132,7 +135,11 @@ test("website plan requests only its own workflow, confirms plain Admin and show
   assert.equal(report.defaultValues.mark, "");
   assert.equal(report.defaultValues.customColor, "#341c72");
   assert.equal(report.defaultValues.support, "team@example.invalid");
-  assert.deepEqual(probe.calls, [["GET", website]]);
+  const branded = await run(args, JSON.stringify(websiteBrand), 0);
+  assert.equal(branded.status, "planned");
+  assert.deepEqual(branded.supplied, Object.keys(websiteBrand));
+  assert.deepEqual(Object.keys(branded.defaultValues), ["support", "instructions", "appLimit", "dailyLimit"]);
+  assert.deepEqual(probe.calls, [["GET", website], ["GET", website]]);
 });
 
 test("brand export errors identify the field before planning or applying against a demo", async t => {
@@ -206,6 +213,10 @@ test("invalid inputs, extra flags and credential-like fields stop before connect
     [[...port, "--workflow", "website"], "{}"],
     [[...port, "--workflow", "website", "--apply"], '{"name":"Old","n\\u0061me":"New"}'],
     [[...port, "--workflow", "website"], JSON.stringify({ name: canary, support: "hello@example.invalid" })],
+    [[...port, "--workflow", "website", "--apply"], JSON.stringify({ name: canary, mark: "" })],
+    [[...port, "--workflow", "website"], JSON.stringify({ ...websiteBrand, appLimit: 5 })],
+    [[...port, "--workflow", "website"], JSON.stringify({ ...websiteBrand, welcome: "Visit example.invalid" })],
+    [[...port, "--workflow", "website", "--apply"], JSON.stringify(websiteBrand).replace('"mark":', '"mark":"XX","mark":')],
     [[...port, "--apply", "--apply"], "{}"],
     [[...port, "--host", canary], "{}"],
     [["--port", "3577/path"], "{}"],

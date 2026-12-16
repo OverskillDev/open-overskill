@@ -222,6 +222,28 @@
 .agent .promptReview summary {padding:15px 20px;cursor:pointer;font-size:14px;font-weight:550}
 .agent .promptReview blockquote {margin:0;padding:0 20px 20px;white-space:pre-wrap;font:13px/1.6 var(--mono);overflow-wrap:anywhere}
 .agent .copy textarea {height:148px}
+.agent .customize {margin-top:16px;border-top:1px solid var(--line)}
+.customize summary {padding:13px 0;cursor:pointer;font-size:15px;font-weight:600;color:var(--green)}
+.agent .customize p,.agent .lookError,.agent .lookPreview p {font-size:14px}
+.lookFields {display:grid;grid-template-columns:minmax(0,1fr) minmax(136px,36%);gap:12px;margin:16px 0 0}
+.lookFields label {font-size:14px;font-weight:550}
+.lookFields label:last-child {grid-column:1/-1}
+.lookFields input {box-sizing:border-box;display:block;width:100%;min-height:44px;padding:9px 10px;margin-top:5px;background:var(--lift);border:1px solid var(--line);border-radius:8px;font-size:16px;font-weight:400;color:var(--ink)}
+.lookFields input[aria-invalid=true] {border:2px solid currentColor}
+.customize :focus-visible {outline:2px solid var(--green);outline-offset:3px}
+.customize button:disabled {color:var(--faint);text-decoration:none;cursor:default}
+.lookPreview {display:flex;gap:14px;align-items:flex-start}
+.lookPreview>span {display:grid;place-items:center;flex:0 0 50px;min-height:50px;font-size:15px;font-weight:650;letter-spacing:-.04em;background:var(--accent);color:var(--on-accent);border:1px solid var(--line);border-radius:12px}
+.lookPreview small {font-size:13px;color:var(--faint)}
+.agent .lookError {color:var(--ink);font-weight:550}
+@media(max-width:420px) {
+  .lookFields {grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .customize[open] .lookFields {animation:revealLook 250ms cubic-bezier(.22,1,.36,1)}
+  .lookFields input,.customize summary {transition:border-color 150ms ease-out,color 150ms ease-out}
+  @keyframes revealLook {from {opacity:0;transform:translateY(-4px)} to {opacity:1;transform:translateY(0)}}
+}
 @media(prefers-reduced-motion:no-preference) and (hover:hover) {
   .agent .promptReview summary {transition:color var(--duration-quick) var(--ease-smooth-out)}
   .agent .promptReview summary:hover {color:var(--green)}
