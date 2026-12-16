@@ -376,6 +376,14 @@ export function Showcase({local, installed=local, initial, operatorLink, afterEx
             <article className={s.brief}>
               <small>{builder} · {quiz.template.choices.length} answers</small>
               <h3>{quiz.template.headline}</h3>
+              <p><strong>{quiz.template.question}</strong></p>
+              <button type="button" className={s.editWording} onClick={()=>{
+                const editor=document.getElementById("quiz-editor");
+                if (!(editor instanceof HTMLDetailsElement)) return;
+                editor.open=true;
+                editor.querySelector("summary")?.focus({preventScroll:true});
+                editor.scrollIntoView({block:"start"});
+              }}>Edit quiz wording <Pencil size={14} aria-hidden/></button>
               <p>{filesOnly ? "Your agent creates two files. You decide when to import them. Leave out private details." : "Your agent gets the builder name and quiz wording. Leave out private details."}</p>
             </article>
             <details className={s.promptReview}>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowDownToLine, ArrowLeft, ArrowRight, ChevronDown, Globe, Layers3, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { appointmentQuiz, downloadQuiz, downloadSampleQuiz, funnelQuiz, sampleChecklist, sampleTimes } from "@/lib/quiz-starters";
 import { QuizValidationError, validateQuizContent } from "@/lib/quiz-template";
+import type { CampaignContent } from "@/lib/white-label";
 import { quizAdmin, sourceUrl } from "@/lib/showcase";
 import s from "./agency-example.module.css";
 
@@ -21,10 +22,10 @@ export const initialBrand = "Forma Studio";
 export function useAgencyQuiz(client:number) {
   const [presets, setPresets] = useState<Record<number,number>>({});
   const preset = presets[client] ?? 0;
-  const [copies, setCopies] = useState<Record<string,{headline:string;cta:string}>>({});
+  const [copies, setCopies] = useState<Record<string,CampaignContent>>({});
   const key = client+"-"+preset;
   const base = library[preset];
-  const template = {...base, ...(preset === 0 && client === 1 ? {
+  const template = copies[key] ?? {...base, ...(preset === 0 && client === 1 ? {
     headline: "Which training session should you try?",
     question: "What brings you to the gym?",
     choices: [
@@ -32,17 +33,17 @@ export function useAgencyQuiz(client:number) {
       {label:"I want a workout plan",result:"Try a one-on-one session. Bring your goals and we’ll plan your first week."},
       {label:"I’m already a client",result:"Book a check-in to review your progress and adjust your plan."},
     ],
-  } : {}), ...copies[key]};
+  } : {})};
   let issue = "";
   try { validateQuizContent(template); }
   catch (e) { issue = e instanceof QuizValidationError ? e.message : "Check the quiz wording."; }
 
-  function edit(field:"headline"|"cta", value:string) {
-    setCopies({...copies, [key]:{headline:template.headline, cta:template.cta, [field]:value}});
+  function edit(change:Partial<Omit<CampaignContent,"title">>) {
+    setCopies({...copies, [key]:{...template, ...change}});
   }
   function select(next:number) { setPresets({...presets, [client]:next}); }
   function reset() { setCopies({}); setPresets({}); }
-  return {key, template, preset, issue, edit, select, reset};
+  return {key, template, preset, issue, edit, select, reset, edited:!!copies[key]};
 }
 
 export function AgencyExample({mode, brand, setBrand, client, setClient, onReset, quiz}: {
@@ -66,8 +67,8 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
   const result = useRef<HTMLHeadingElement>(null);
   const start = useRef<HTMLHeadingElement>(null);
   const account = sampleClients[client];
-  const audience = preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
-  const example = preset === 1
+  const audience = quiz.edited ? "Visitor" : preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
+  const example = quiz.edited ? "You’re editing this sample client’s copy. Switch clients to compare their quizzes." : preset === 1
     ? "The team could ask AI, “Build a quiz that gives us a checklist to fix our funnel.”"
     : client === 1
       ? "The gym could ask AI, “Make a quiz that helps new members pick their first workout.”"
@@ -84,9 +85,12 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
     setShowDestination(false);
     setSampleTime(undefined);
   }
-  function update(field: "headline" | "cta", value: string) {
-    quiz.edit(field,value);
+  function update(change:Parameters<typeof quiz.edit>[0]) {
+    quiz.edit(change);
     setNotice(""); setDataNotice(""); hideSample();
+  }
+  function updateAnswer(index:number, field:"label"|"result", value:string) {
+    update({choices:template.choices.map((item,i)=>i===index ? {...item,[field]:value} : item)});
   }
   function download() {
     if (issue) return;
@@ -176,12 +180,25 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
           <div className={s.groupTitle}>Editing {account.name}</div>
           <div className={s.field}><label htmlFor="agency-headline">Quiz headline</label><textarea id="agency-headline" rows={2} value={template.headline} maxLength={92}
             aria-describedby={issue?"agency-error":undefined} autoComplete="off" spellCheck={false}
-            onChange={e=>update("headline",e.currentTarget.value)}/></div>
+            onChange={e=>update({headline:e.currentTarget.value})}/></div>
+          <div className={s.field}><label htmlFor="agency-question">Quiz question</label><textarea id="agency-question" rows={2} value={template.question} maxLength={130} autoComplete="off"
+            aria-describedby={issue?"agency-error":undefined} onChange={e=>update({question:e.currentTarget.value})}/></div>
+          <details className={s.answers}>
+            <summary>Edit answers and results <ChevronDown size={16} aria-hidden/></summary>
+            <p className={s.hint}>Each answer shows its own result. Use public wording only. Leave out links and contact details.</p>
+            {template.choices.map((item,i)=><div key={i} className={s.pair}>
+              <label>Answer {i+1}<input value={item.label} maxLength={50} autoComplete="off"
+                aria-describedby={issue?"agency-error":undefined} onChange={e=>updateAnswer(i,"label",e.currentTarget.value)}/></label>
+              <label htmlFor={"agency-result-"+i}>Result {i+1}</label><textarea id={"agency-result-"+i} rows={3} value={item.result} maxLength={200} autoComplete="off"
+                aria-describedby={issue?"agency-error":undefined} onChange={e=>updateAnswer(i,"result",e.currentTarget.value)}/>
+            </div>)}
+          </details>
           <label>Button text<input value={template.cta} maxLength={42} autoComplete="off" spellCheck={false}
-            aria-describedby={issue?"agency-error":undefined} onChange={e=>update("cta",e.target.value)}/></label>
+            aria-describedby={issue?"agency-error":undefined} onChange={e=>update({cta:e.target.value})}/></label>
 
+          <p className={s.hint}>All results use this button. It opens {preset === 0 ? "sample times" : "a sample checklist"} in the demo.</p>
           <div className={s.actions}>
-            <button type="button" className={s.download} onClick={()=>jump(visitor.current)}>
+            <button type="button" className={s.download} disabled={!!issue} onClick={()=>{restart(); jump(visitor.current);}}>
               Try quiz <ArrowDown size={16} aria-hidden/>
             </button>
             <button type="button" aria-label="Reset agency demo" onClick={()=>{
@@ -223,9 +240,9 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
             <div className={s.logo}><span aria-hidden>{account.initial}</span>{account.name}</div>
             {choice === undefined ? <>
               <h3 ref={start} tabIndex={-1}>{template.headline.trim() || "Your quiz headline"}</h3>
-              <p>{template.question}</p>
+              <p>{template.question.trim() || "Your quiz question"}</p>
               <div className={s.options}>{template.choices.map(({label},i)=>
-                <button key={label} type="button" onClick={()=>pick(i)}>{label}<ArrowRight size={16} aria-hidden/></button>
+                <button key={i} type="button" disabled={!!issue} onClick={()=>pick(i)}>{label.trim() || "Answer "+(i+1)}<ArrowRight size={16} aria-hidden/></button>
               )}</div>
             </> : <div key={choice} className={s.result}>
               <h3 ref={result} tabIndex={-1}>{template.choices[choice].label}</h3>

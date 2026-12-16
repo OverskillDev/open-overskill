@@ -216,6 +216,7 @@
 .agent .brief small {font:550 13px/1.5 var(--mono);color:var(--green)}
 .agent .brief h3 {font-size:clamp(20px,2vw,26px);line-height:1.18;letter-spacing:-.035em;margin:9px 0 12px;text-wrap:pretty}
 .agent .brief p {font-size:14px}
+.agent .editWording {display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--green);font-size:14px;font-weight:570;text-decoration:underline;text-underline-offset:4px}
 .agent .brief a {display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:550}
 .agent .promptReview {border-top:1px solid var(--line)}
 .agent .promptReview summary {padding:15px 20px;cursor:pointer;font-size:14px;font-weight:550}

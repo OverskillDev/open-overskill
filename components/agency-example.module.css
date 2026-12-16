@@ -151,6 +151,20 @@
 .editor summary {font-size:14px;cursor:pointer;list-style:none}
 .editor summary::-webkit-details-marker {display:none}
 .editor[open]>summary svg:last-child,.jsonExport[open]>summary svg:last-child {transform:rotate(180deg)}
+@media (min-width:981px) and (min-height:700px) {
+ .grid:has(.editor[open]) .window {position:sticky;top:12px}
+}
+.answers {margin-top:16px;border-block:1px solid var(--line)}
+.answers summary {justify-content:space-between;min-height:46px;color:var(--green)}
+.answers[open]>summary svg {transform:rotate(180deg)}
+.pair {padding:0 0 16px}
+.pair + .pair {border-top:1px solid var(--line)}
+.preview {overflow-wrap:anywhere}
+.options button,.cta {min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:no-preference) {
+ .editor summary svg:last-child {transition:transform var(--duration-quick) var(--ease-smooth-out)}
+ .editor[open]>summary svg:last-child,.answers[open]>summary svg {transition-duration:var(--duration-fast)}
+}
 .jsonExport {margin-top:9px;color:var(--faint);font-size:13px;line-height:1.45}
 .jsonExport summary {justify-content:start;padding-inline:0;font-weight:500}
 .editor[open]{padding:6px 18px 16px;background:var(--lift);border-radius:15px}
