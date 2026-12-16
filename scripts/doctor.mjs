@@ -219,7 +219,7 @@ try {
     ? "First installation only. No dotenv files were loaded. No network, provisioning or file writes were performed."
     : "Next environment precedence is applied, including shell overrides. No network, provisioning or file writes were performed.");
   const ready = guardReady && missing.length === 0 && invalid.length === 0;
-  if (agencySetup && ready) hints.push("Have the host compare the service settings with the approved plan before agency:verify. Obtain separate approval and repeat the comparison before agency:init.");
+  if (agencySetup && ready) hints.push("Have the host compare the service settings with the approved plan before agency:verify. Obtain separate approval and repeat the comparison before agency:init. Both commands read the approved sign-in provider’s public metadata. Test a real sign-in separately.");
   console.log(JSON.stringify({ ready, demo, environment: process.env.NODE_ENV, ...(customerCheck ? { target: "customer" } : {}), ...(ready && setup), missing, invalid, hints }, null, 2));
   if (!ready) process.exitCode = 1;
 } catch {

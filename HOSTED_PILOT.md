@@ -77,13 +77,23 @@ The SQLite backup includes the resized logo, accent and support address. Keep or
 Either client can pass the basic checks. The host must compare the service settings with the independently approved buyer and installation plan **before `agency:verify` and again before `agency:init`**. Stop if either comparison is missing or fails. Initialization records the buyer on the volume.
 
 1. The host runs `npm run agency:doctor` to check the service environment and empty volume locally. Expect `ready` to be true. This check never loads dotenv files.
-2. Run `npm run agency:verify` to check the workspace and active operator access with Overskill. Expect `operatorVerified` to be true.
-3. Only on the approved empty volume, run `npm run agency:init` once. It repeats the remote verification before creating storage. Expect `operatorVerified` to be true again.
+2. Run `npm run agency:verify` to check operator access for the workspace, creator capabilities and the sign-in provider’s metadata. Expect `operatorVerified` to be true.
+3. Only on the approved empty volume, run `npm run agency:init` once. It repeats all three reads before creating storage. Expect `operatorVerified` to be true again.
 4. Run `npm run agency:check` to check the original volume locally, then continue with [startup](#each-start-and-restart).
 
 If the first check reports `clean_environment_required` or `production_environment_required`, ask the host to confirm a clean hosted package, production settings and no build directory override. For `first_install_needs_empty_volume`, preserve the contents and have the host check whether initialization already ran. Never empty or replace the volume to retry. After confirmed initialization with no offer, use `agency:check` on the original volume.
 
 Expect exit code zero, `agencyPilot` true and `offerConfigured` false at every step. For `agency_pilot_required` ask the host to verify the private pilot settings. For `agency_pilot_offer_must_be_unset` ask the billing owner to reconcile prior activity. Stop on any error. Preserve existing storage. Never fall back to the generic setup commands to get past a failed check. The first installation does not authorize spending or verify a previous payment.
+
+**Can my clients sign in yet?** Before saving the agency’s sign-in settings to disk, both `agency:verify` and `agency:init` read the approved provider’s public OpenID Connect metadata after the Overskill checks pass. No login, client credentials or customer details are sent. The host still needs to test a real sign-in and callback with an approved account before inviting clients. Local checks and restarts skip this read.
+
+| Sign-in `reason` | What the host checks privately |
+| --- | --- |
+| `agency_signin_unavailable` | Can the service read the provider’s discovery document directly over HTTPS? Expect a 200 JSON response within five seconds, at most 64 KiB, with no redirect. |
+| `agency_signin_mismatch` | Compare the approved issuer with the document’s issuer exactly, including the path and trailing slash. Configure the issuer itself, never the discovery document URL. |
+| `agency_signin_incomplete` | Check the issuer and HTTPS addresses for authorization, token exchange and signing keys (`jwks_uri`) with the identity provider. |
+
+Share only the reason code with your agent. Stop setup and keep the original volume. Once the host confirms it is still empty and resolves the issue, repeat verification and obtain fresh approval before initialization. Never use the ordinary installer to skip this check.
 
 **If the plan check stops before Admin opens**, ask the host for just the `reason` and `nextAction` from `npm run --silent agency:verify` or `npm run --silent agency:init`. Both commands exit with a failure if access is inactive or pending. Keep the volume unchanged. A suggested action proves neither payment nor permission.
 

@@ -76,23 +76,37 @@ function fixture(t) {
 }
 
 function verificationFixture(t) {
-  const { home, run, dir, file } = fixture(t);
+  const { home, run, dir, file, config } = fixture(t);
   const transport = join(home, "transport.mjs");
   const log = join(home, "reads");
   fs.writeFileSync(transport, `
     import { appendFileSync } from "node:fs";
     import { Socket } from "node:net";
     Socket.prototype.connect = () => { throw Error("network disabled"); };
-    globalThis.fetch = async (url, init) => {
+    globalThis.fetch = async (url, init = {}) => {
       const headers = new Headers(init.headers);
       const valid = init.method === "GET" && init.redirect === "error" && init.cache === "no-store" &&
         init.credentials === "omit" && !init.body && init.signal instanceof AbortSignal &&
-        headers.get("X-API-Key") === process.env.OVERSKILL_PARTNER_API_KEY &&
-        headers.get("accept") === "application/json" && [...headers].length === 2;
+        headers.get("accept") === "application/json";
+      const { access, identity, fault, metadata, discovery } = JSON.parse(process.env.REPLIES);
+      const issuer = process.env.OPEN_OVERSKILL_OIDC_ISSUER;
+      if (String(url) === issuer + (issuer.endsWith("/") ? "" : "/") + ".well-known/openid-configuration") {
+        // D follows the two Core reads. Only Accept may travel to the provider.
+        appendFileSync(process.env.LOG_PATH, valid && [...headers].length === 1 ? "D" : "X");
+        if (discovery === "network") throw Error("fixture-private");
+        if (discovery === "redirect") return Response.redirect("https://other.example.invalid");
+        const data = JSON.stringify(metadata);
+        const body = typeof discovery === "number" ? data + " ".repeat(discovery - Buffer.byteLength(data)) : data;
+        return new Response(discovery === "malformed" ? "{fixture-private" : body, {
+          status: discovery === "status" ? 201 : discovery === "deny" ? 403 : 200,
+          headers: {"content-type":discovery === "html" ? "text/html" : "application/json; charset=utf-8"},
+        });
+      }
+      const core = valid && [...headers].length === 2 &&
+        headers.get("X-API-Key") === process.env.OVERSKILL_PARTNER_API_KEY;
       const which = String(url) === "https://www.overskill.com/api/v1/partner/white_label" ? "A" :
         String(url) === "https://www.overskill.com/api/v1/partner/creators/capabilities" ? "C" : "X";
-      appendFileSync(process.env.LOG_PATH, valid ? which : "X");
-      const { access, identity, fault } = JSON.parse(process.env.REPLIES);
+      appendFileSync(process.env.LOG_PATH, core ? which : "X");
       if (fault === "timeout") throw Error(process.env.OVERSKILL_PARTNER_API_KEY);
       if (fault === "redirect") return Response.redirect("https://example.invalid");
       if (fault === "html") return new Response("fixture-private");
@@ -100,7 +114,7 @@ function verificationFixture(t) {
       return Response.json(which === "A" ? access : {creator_identity:identity});
     };
   `);
-  function request(action, expected, reads, { access, identity, fault, env, args } = {}) {
+  function request(action, expected, reads, { access, identity, fault, env, args, metadata, discovery } = {}) {
     fs.writeFileSync(log, "");
     const report = run(action, expected === true, {
       NODE_OPTIONS: "--import=" + pathToFileURL(transport).href, LOG_PATH: log,
@@ -109,7 +123,10 @@ function verificationFixture(t) {
           provisioning_enabled:true, private:"fixture-private", ...access},
         identity: {version:1, key_recovery:"compare_and_swap", onboarding_profile:"api_creator_paid_v1",
           key_renewal:"expired_only", ...identity},
-        fault,
+        fault, discovery,
+        metadata: {issuer:env?.OPEN_OVERSKILL_OIDC_ISSUER ?? config.OPEN_OVERSKILL_OIDC_ISSUER,
+          authorization_endpoint:"https://login.example.invalid/authorize", token_endpoint:"https://login.example.invalid/token",
+          jwks_uri:"https://keys.example.invalid/jwks", label:"fixture-café", ...metadata},
       }), ...env,
     }, ...(args || []));
     assert.equal(fs.readFileSync(log, "utf8"), reads);
@@ -363,25 +380,51 @@ test("explicit agency pilot setup explains a stopped plan check without printing
   }
 });
 
-test("explicit agency pilot setup verifies the operator twice and checks the original closed volume locally", t => {
-  const { request, dir, file } = verificationFixture(t);
+test("explicit agency pilot setup requires complete provider metadata after both Core checks", t => {
+  const {request,dir} = verificationFixture(t);
   const env = {...agencyPilot,OPEN_OVERSKILL_CREATOR_SUBJECTS:JSON.stringify(pilotRoster)};
+  const args = ["--agency-pilot"];
+  request("verify","agency_signin_mismatch","AC",{args,env:{
+    ...env,OPEN_OVERSKILL_OIDC_ISSUER:"https://identity.example.invalid/.well-known/openid-configuration",
+  }});
+  for (const discovery of ["network","redirect","status","deny","html","malformed",65_537]) {
+    request("verify","agency_signin_unavailable","ACD",{env,args,discovery});
+  }
+  for (const metadata of [
+    {issuer:undefined}, {authorization_endpoint:undefined}, {token_endpoint:undefined}, {jwks_uri:undefined},
+    {authorization_endpoint:"http://login.example.invalid"}, {token_endpoint:"https://user@login.example.invalid"},
+    {jwks_uri:"https://keys.example.invalid/jwks#fixture-private"},
+  ]) request("verify","agency_signin_incomplete","ACD",{env,args,metadata});
+  // Even this configuration uses the ordinary two-read contract without the explicit flag.
+  request("verify",true,"AC",{env,discovery:"network"});
+  assert.deepEqual(fs.readdirSync(dir),[]);
+});
+
+test("explicit agency pilot setup verifies the operator and provider twice and checks the original closed volume locally", t => {
+  const { request, dir, file } = verificationFixture(t);
+  const issuer = "https://identity.example.invalid/agency/";
+  const env = {...agencyPilot,OPEN_OVERSKILL_CREATOR_SUBJECTS:JSON.stringify(pilotRoster),OPEN_OVERSKILL_OIDC_ISSUER:issuer};
   const args = ["--agency-pilot"];
   const init = {env,args:["--verify",...args]};
   const flags = {agencyPilot:true,offerConfigured:false};
   request("check","original_volume_required","",{env,args});
-  assert.deepEqual(request("verify",true,"AC",{env,args}),{ok:true,command:"verify",operatorVerified:true,...flags});
+  assert.deepEqual(request("verify",true,"ACD",{env,args,discovery:65_536}),{ok:true,command:"verify",operatorVerified:true,...flags});
+  // A previously checked provider can change before init. The issuer's final slash is significant.
+  request("init","agency_signin_mismatch","ACD",{...init,metadata:{issuer:issuer.slice(0,-1)}});
+  assert.deepEqual(fs.readdirSync(dir),[]);
   request("init","operator_workspace_mismatch","A",{...init,access:{team_id:712345679}});
   request("init","creator_onboarding_unavailable","AC",{...init,identity:{onboarding_profile:"default"}});
   assert.deepEqual(fs.readdirSync(dir),[]);
-  assert.deepEqual(request("init",true,"AC",init),{ok:true,command:"init",operatorVerified:true,...flags});
+  assert.deepEqual(request("init",true,"ACD",init),{ok:true,command:"init",operatorVerified:true,...flags});
   const before = fs.readFileSync(file);
-  request("init","empty_private_volume_required","AC",init);
+  request("init","empty_private_volume_required","ACD",init);
   request("check","agency_pilot_offer_must_be_unset","",{env:{...env,...agencyApproval(reviewedStage("edit"))},args});
   request("check","agency_pilot_required","",{env:{...env,OPEN_OVERSKILL_AGENCY_PILOT_BUYER:undefined},args});
   assert.deepEqual(fs.readFileSync(file),before);
   assert.deepEqual(request("check",true,"",{env,args}),{ok:true,command:"check",...flags});
   assert.deepEqual(request("check",true,"",{env}),{ok:true,command:"check"});
+  // No build is present in this fixture. Restart reaches the local build check offline.
+  request("start","production_build_required","",{env,discovery:"network"});
 });
 
 test("offline offer check reads the designated buyer without writing, contacting a provider or revealing the offer", t => {

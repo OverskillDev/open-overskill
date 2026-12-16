@@ -147,6 +147,8 @@ The owner can [preview that brand in another builder](WHITE_LABEL.md#move-a-bran
 
 For an approved private agency pilot, give the owner the [host’s first installation checklist](HOSTED_PILOT.md#first-installation-only). The service operator runs the four agency checks. Ask them to confirm that the two named clients and supervised buyer are configured with no offer. A managed invitation alone does not confirm a spending limit. Leave the runtime settings, customer identifiers and credentials with the host.
 
+If the host reports `agency_signin_unavailable`, `agency_signin_mismatch` or `agency_signin_incomplete`, use only the reason code. Read **First installation only** in `HOSTED_PILOT.md`. Tell the owner setup stopped before saving sign-in settings. Ask the host to check the provider privately and keep the original volume. Never ask for the issuer, provider response, credentials or account details. Passing this check still requires a real sign-in test.
+
 If the host reports a failed plan check, ask only for `reason` and `nextAction`. Use the [first installation table](HOSTED_PILOT.md#first-installation-only) to explain who can resolve it. Stop there. Never retry a purchase or assume an agency plan funds a client. For approved pilots, prepare separate instructions for **Pack review** and **Quiz only**. Both can save a quiz for free. Only the named buyer can review prices. Leave invitations, verification and paid actions to people.
 
 ### Optional MCP server
