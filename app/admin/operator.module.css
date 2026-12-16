@@ -316,3 +316,27 @@
   .libraryEntry .buttons button { border-radius:10px; background:var(--background); }
   .libraryEntry .buttons button:last-of-type { grid-column:1 / -1; }
 }
+
+/* Keep the comparison readable inside the narrower editor column. */
+.changeReview { container-type:inline-size; min-width:0; margin:22px 0 14px; padding:16px; border:1px solid var(--border); border-radius:14px; background:var(--background); font-size:14px; }
+.changeReview h3 { font-size:17px; letter-spacing:-.02em; font-weight:600; }
+.changeReview h4 { margin:16px 0 6px; font-weight:600; }
+.changeReview dl,.changeReview dd { margin:0; }
+.changeReview dt { font-weight:550; }
+.changeReview small { margin:0 0 3px; }
+.wordingChanges > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; padding:12px 0; border-bottom:1px solid var(--border); }
+.wordingChanges dt { grid-column:1/-1; }
+.wordingChanges dd { min-width:0; white-space:pre-wrap; }
+.wordingChanges dd:last-child small { color:var(--accent-strong); }
+.wordingChanges em,.audienceScope { font-style:normal; color:var(--muted-foreground); }
+.audienceScope strong { color:var(--foreground); }
+.audienceChanges > div { display:grid; grid-template-columns:7rem minmax(0,1fr); gap:8px; padding:8px 0; }
+.audienceChanges > div + div { border-top:1px solid var(--border); }
+.audienceChanges dd { display:grid; gap:4px; min-width:0; }
+@container (max-width:350px) {
+  .wordingChanges > div,.audienceChanges > div { grid-template-columns:minmax(0,1fr); }
+  .audienceChanges dd:empty { display:none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .changeReview { animation:resultIn var(--duration-quick) var(--ease-smooth-out) both; }
+}

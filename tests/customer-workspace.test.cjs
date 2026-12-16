@@ -5367,7 +5367,7 @@ const publishApproval = {expectedPreviewVerificationId:reviewedPreview.previewVe
 const reviewedDeployBody = {expected_job_id:'second-job',expected_preview_verification_id:'731',
   expected_source_digest:reviewedPreview.sourceDigest,track_deployment:true};
 const deploymentDigest = body => require(path.join(out,'operation-receipt.js')).payloadHash('deploy','first-app',body);
-async function reviewedAgency(t,lifetime=10_000) {
+async function reviewedAgency(t,lifetime=10_000,firstBuild=pilot=>pilot.build()) {
   const pilot = supervisedAgency(t,true);
   const {buyer,allowBuild,authorize,receipt,build,limits} = pilot;
   const order = await allowBuild();
@@ -5397,7 +5397,7 @@ async function reviewedAgency(t,lifetime=10_000) {
     if(!valid()) throw new PilotError(409,'draft_unavailable','Preview unavailable');
     return {status:200};
   });
-  const first=await build();
+  const first=await firstBuild(pilot);
   assert.equal(first.status,202);
   const {id}=(await first.json()).app;
   const read=()=>workspace.readWorkspaceApp(buyer.user,id);
@@ -5430,6 +5430,70 @@ async function reviewedAgency(t,lifetime=10_000) {
   };
   return {...pilot,order,writes,previews,url,id,read,approve,edit,publish,reconcile,continuation,restart,prepare,timing};
 }
+
+test('supervised agency keeps each one-time approval after refusing practice links',async t=>{
+  let original;
+  const trial=await reviewedAgency(t,10_000,async({db,owner,buyer,build,limits,calls})=>{
+    db.updateOperator(owner.id,db.operatorSettings().revision,publishQuiz(0,[buyer.user.id]));
+    original=quizPersonalization(db.templates()[0]);
+    const requestId=crypto.randomUUID();
+    const submit=campaign=>build(buyer,{prompt:undefined,requestId,campaign});
+    const before=await limits(), reads=calls.reads.length;
+    assert.equal(before.supervised.build,'one');
+    await refusedDemoDestination(await submit({...original,destination:'https://sample.example/calendar'}));
+    assert.equal(calls.reads.length,reads);
+    assert.deepEqual(await limits(),before);
+    assert.deepEqual(db.listApps(buyer.user.id),[]);
+    return submit(original);
+  });
+  const {buyer,peer,read,approve,edit,publish,continuation,limits,calls,writes,previews,restart,id,url}=trial;
+  assert.equal((await read()).status.status,'completed');
+  approve('edit');
+  const edited={...original,routes:[null,{cta:'Review the offer',destination:'https://funnel.example.com/spring'}]};
+  const sampleRoute={cta:'Review the offer',destination:'https://go.sample.example/offer'};
+  const requestId=crypto.randomUUID();
+  const revise=campaign=>edit(buyer,{prompt:undefined,requestId,campaign});
+  const refuse=async(stage,submit)=>{
+    const before=await continuation(), reads=calls.reads.length, checks=previews.length;
+    assert.deepEqual(before,{stage,appId:id,expectedJobId:stageJob(stage),state:'one'});
+    await refusedDemoDestination(await submit());
+    assert.equal(calls.reads.length,reads);
+    assert.equal(previews.length,checks);
+    assert.deepEqual(await continuation(),before);
+  };
+  await refuse('edit',()=>revise({...edited,routes:[null,sampleRoute]}));
+  assert.equal((await revise(edited)).status,202);
+  assert.equal((await read()).jobId,'second-job');
+  approve('publish');
+  const db=restart();
+  const saved=db.getApp(buyer.user.id,id);
+  assert.deepEqual(saved.campaign.routes,edited.routes);
+  // Simulate reading a legacy copy on the publication route. Keep the
+  // actual reviewed edit and its approval unchanged on disk.
+  const getApp=db.getApp.bind(db);
+  const legacy=t.mock.method(db,'getApp',(userId,appId)=>userId===buyer.user.id && appId===id
+    ? {...saved,campaign:{...saved.campaign,routes:[null,sampleRoute]}} : getApp(userId,appId));
+  try { await refuse('publish',()=>publish()); }
+  finally { legacy.mock.restore(); }
+  assert.equal((await publish()).status,202);
+  restart();
+  const published=await read();
+  assert.equal(published.deployState,'published');
+  assert.equal(published.publishedUrl,url);
+  assert.deepEqual(published.campaign.routes,edited.routes);
+  await supervisedRefusal(publish(),'publish');
+  assert.equal(calls.orders.length,1);
+  assert.deepEqual(writes.map(w=>w.kind),['build','edit','deploy']);
+  assert.ok(writes.every(w=>w.user===buyer.user.id));
+  for(const [i,expected] of [original,edited].entries()){
+    const brief=JSON.parse(writes[i].input.prompt.split('\n').at(-1));
+    assert.equal(brief.destination,expected.destination);
+    assert.deepEqual(brief.routes,expected.routes);
+  }
+  assert.deepEqual(writes[2].body,reviewedDeployBody);
+  assert.equal((await limits()).builds,2);
+  assert.equal((await limits(peer)).builds,0);
+});
 
 test('agency continuation never upgrades a checkout, a receipt alone or a legacy attempt into an edit',async t=>{
   const {buyer,receipt,allowBuild,authorize,build,calls,limits}=supervisedAgency(t,true);

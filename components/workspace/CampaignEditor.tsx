@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, PanelsTopLeft, RefreshCw } from "lucide-react";
 import type { WorkspaceFundingState } from "@/lib/credit-account";
 import { validButtonText, validCampaignLink } from "@/lib/quiz-template";
+import { appointmentQuiz } from "@/lib/quiz-starters";
 import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
@@ -13,7 +14,28 @@ export type QuizComparison = { original: CampaignInput; attempted: CampaignInput
 
 export const generationCostNotice = "Builds and edits use workspace credits. The final cost can exceed the estimated hold and leave a negative balance.";
 
-export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, quizOnly }: {
+// This example has no template ID, audience, destination or save action.
+function WaitingQuizExample() {
+  const [answer, setAnswer] = useState<number>();
+  return <section className={styles.waitingQuiz} aria-labelledby="waiting-quiz-heading">
+    <h3 id="waiting-quiz-heading">Sample quiz</h3>
+    <p>Try this read-only example for a first appointment. Your answer isn’t saved or sent.</p>
+    <fieldset>
+      <legend>{appointmentQuiz.question}</legend>
+      {appointmentQuiz.choices.map(({label}, index) => <label key={label}>
+        <input type="radio" name="waiting-quiz-answer" checked={answer === index} onChange={() => setAnswer(index)} />
+        {label}
+      </label>)}
+    </fieldset>
+    <div role="status" aria-atomic="true">
+      {answer === undefined ? "Choose an answer to see a recommendation." : appointmentQuiz.choices[answer].result}
+    </div>
+    <p>When your agency shares your quiz, choose <strong>Refresh templates</strong> above.</p>
+  </section>;
+}
+
+export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, quizOnly, showWaitingExample }: {
+  showWaitingExample?: boolean;
   quizOnly?: boolean;
   demo: boolean;
   templates: CampaignTemplate[]; disabled: boolean; onSelect: (template: CampaignTemplate) => void; refresh: React.ReactNode;
@@ -26,6 +48,7 @@ export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, 
       </div>
       {refresh}
     </div>
+    {showWaitingExample && quizOnly && !disabled && !templates.length && <WaitingQuizExample />}
     <div className={styles.templateList}>
       {templates.map(item => <button key={item.id} type="button" aria-label={`Use ${item.title}`}
         aria-haspopup="dialog" disabled={disabled} onClick={() => onSelect(item)}>
