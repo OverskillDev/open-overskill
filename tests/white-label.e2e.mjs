@@ -1518,6 +1518,82 @@ async function verifyPilotSpent(page,state,home,app,restored=false) {
   assert.equal(state.operations.get("build").receipt.schema,"creator_operation_v1");
 }
 
+test("hosted agency matches two first sign-ins by reference before either workspace is created",t=>
+  run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifyFirstInvitations}));
+async function verifyFirstInvitations(owner,first,origin,open,state) {
+  state.status="active";
+  state.clientName="Alex Lee";
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  await button(owner,"Creators").click();
+  const clients=[
+    {label:"Northwind",subject:"creator",page:first,role:"Pack review"},
+    {label:"Cedar",subject:"second",page:await open(320),role:"Quiz only"},
+  ];
+  const references=new Map(), requests=[];
+  for(const {label,subject,page,role} of clients) {
+    await button(owner,"Invite "+label).click();
+    const row=owner.getByRole("article",{name:label,exact:true});
+    await row.getByText("Preview invitation",{exact:true}).click();
+    assert.ok((await row.innerText()).includes(role));
+    const invitation=await row.getByLabel("Message to client").inputValue();
+    assert.match(invitation,/Continue securely.*Copy reference.*privately.*confirm.*Create workspace/);
+    assert.doesNotMatch(invitation,/Alex Lee|Northwind|Cedar|creator@example|second@example/);
+    assert.match(invitation,subject==="creator" ? /Review pack prices/ : /quiz-only account/);
+    await row.getByText("Preview invitation",{exact:true}).click();
+    state.subject=subject;
+    page.on("request",req=>{if(req.method()==="POST" && req.url().startsWith(origin+"/api/workspace/")) requests.push(req.url());});
+    await page.goto(invitation.split("\n\n")[1]);
+    await page.getByRole("link",{name:"Continue securely"}).click();
+    await checkSetupNotice(page,false);
+    assert.match(await page.locator("#workspace-setup-notice").innerText(),/Copy reference.*privately.*matches/);
+    const client=await browserRead(page,"/api/workspace");
+    assert.equal(client.setupStatus,"new");
+    assert.equal(client.user.name,state.clientName);
+    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+      value:{writeText:async text=>{window.copiedReference=text;}}}));
+    await button(page,"Copy reference").press("Enter");
+    await page.getByText(/Reference copied/).waitFor();
+    const reference=await page.evaluate(()=>window.copiedReference);
+    assert.equal(reference,client.user.id);
+    references.set(label,reference);
+    await snapshot(page,"agency-first-reference-"+subject);
+  }
+  assert.equal(new Set(references.values()).size,2);
+  await button(owner,"Refresh creators").click();
+  await owner.getByText("Creator accounts refreshed.",{exact:true}).waitFor();
+  await owner.setViewportSize({width:320,height:844});
+  for(const {label} of clients) {
+    const row=owner.getByRole("article",{name:label,exact:true}).and(owner.getByTestId("invitation-row"));
+    await row.getByText(references.get(label),{exact:true}).waitFor();
+    assert.match(await row.innerText(),/Match.*full reference.*privately/);
+    await row.getByText("Preview return message",{exact:true}).click();
+    const message=await row.getByLabel("Message to client").inputValue();
+    assert.match(message,/Copy reference.*privately.*Create workspace/);
+    for(const id of references.values()) assert.ok(!message.includes(id));
+    await row.getByText("Preview return message",{exact:true}).click();
+  }
+  await owner.getByTestId("invitation-row").first().evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+  await snapshot(owner,"agency-first-reference-owner");
+  assert.deepEqual(requests,[]);
+  assert.equal(state.created,0);
+  assert.equal(state.calls.includes("partner/teams"),false);
+
+  // Only the first client proceeds. The other client's reminder stays in place.
+  await button(first,"Create workspace").click();
+  await button(first,"Checkout closed").waitFor();
+  assert.equal(state.created,1);
+  assert.deepEqual(requests,[origin+"/api/workspace/provision"]);
+  await button(owner,"Refresh creators").click();
+  const ready=owner.getByTestId("invitation-row").filter({hasText:"Northwind"});
+  await owner.getByTestId("creator-row").filter({hasText:"Northwind"}).getByText("Workspace · Ready").waitFor();
+  await ready.getByText("Preview return message",{exact:true}).click();
+  assert.doesNotMatch(await ready.getByLabel("Message to client").inputValue(),/Copy reference|Create workspace/);
+  assert.doesNotMatch(await ready.innerText(),/Match this full reference/);
+  assert.match(await owner.getByTestId("invitation-row").filter({hasText:"Cedar"}).innerText(),/Match this full reference/);
+  assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
+}
+
 test("hosted agency keeps a refused first setup with support across status checks and reloads",t=>
   run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifySetupSupport}));
 async function verifySetupSupport(owner,client,origin,_open,state) {
@@ -4658,6 +4734,32 @@ async function verifyAgencyRepublish(owner,page,origin,open) {
   await preview(editor,first);
   await button(editor,"Publish demo").click();
   assert.equal(await link(editor).getAttribute("href"),path+"/preview?published=1");
+  const usingWebKit=page.context().browser().browserType()===webkit;
+  async function checkDemoRefresh(tab,expected,shot) {
+    const response=await tab.reload();
+    assert.equal(tab.url(),url);
+    if (!usingWebKit) {
+      assert.equal(response.status(),200);
+      await tab.getByText(expected,{exact:true}).waitFor();
+      return;
+    }
+    assert.equal(response.status(),403);
+    assert.match(response.headers()["content-type"],/^text\/html/);
+    assert.equal(response.headers()["cache-control"],"no-store");
+    await tab.getByRole("heading",{name:"Reopen the demo from your workspace"}).waitFor();
+    const guide=await tab.locator("main").innerText();
+    assert.match(guide,/Your apps.*Open demo/);
+    assert.match(guide,/Previous demo/);
+    assert.match(guide,/don’t need to publish again/);
+    for (const text of [first,next,name,booking,funnel]) assert.ok(!guide.includes(text));
+    assert.equal(await tab.locator("script,a,form,meta[http-equiv=refresh]").count(),0);
+    await snapshot(tab,shot);
+  }
+  const [sample]=await Promise.all([editor.waitForEvent("popup"),link(editor).click()]);
+  await sample.setViewportSize({width:1360,height:920});
+  await sample.getByText(first,{exact:true}).waitFor();
+  await checkDemoRefresh(sample,first,"agency-demo-refresh");
+  await sample.close();
   await button(editor,"Custom domains").click();
   const domainEditor=editor.getByRole("dialog",{name:"Custom domains",exact:true});
   await domainEditor.getByLabel("Domain name").fill("quiz.northwind.test");
@@ -4750,16 +4852,12 @@ async function verifyAgencyRepublish(owner,page,origin,open) {
   const replacement=await published();
   assert.ok(replacement.includes(next) && replacement.includes(funnel));
   assert.ok(!replacement.includes(first) && !replacement.includes(booking));
-  if (page.context().browser().browserType()===webkit) {
-    // A direct WebKit reload of this sandboxed preview is refused. Reopen it from the workspace.
-    const [current]=await Promise.all([page.waitForEvent("popup",{timeout:12000}),link(page).click()]);
-    await current.getByText(next,{exact:true}).waitFor({timeout:12000});
-    assert.equal(current.url(),url);
-  } else {
-    await visitor.reload();
-    await visitor.getByText(next,{exact:true}).waitFor();
-    assert.equal(visitor.url(),url);
-  }
+  await visitor.setViewportSize({width:360,height:812});
+  await checkDemoRefresh(visitor,next,"agency-demo-refresh-mobile");
+  await visitor.close();
+  const [current]=await Promise.all([page.waitForEvent("popup",{timeout:12000}),link(page).click()]);
+  await current.getByText(next,{exact:true}).waitFor({timeout:12000});
+  assert.equal(current.url(),url);
   await snapshot(page,"agency-republished-mobile");
   const peer=await open(390);
   await peer.goto(origin+"/workspace");
@@ -5081,7 +5179,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           assert.equal(createHash("sha256").update(params.get("code_verifier")).digest("base64url"),auth.get("code_challenge"));
           if(auth.has("max_age")) { assert.equal(auth.get("max_age"),"0"); assert.equal(auth.get("prompt"),"login"); }
           const subject=state.subject;
-          const payload=encode({iss:issuer,sub:subject,aud:"client",iat:now,exp:now+300,auth_time:state.stale?now-700:now,nonce:auth.get("nonce"),email:subject+"@example.invalid",email_verified:!state.unverified,name:subject==="second"?"Casey":subject==="creator"?"Blair":"Riley"});
+          const name=subject==="second" ? state.clientName ?? "Casey" : subject==="creator" ? state.clientName ?? "Blair" : "Riley";
+          const payload=encode({iss:issuer,sub:subject,aud:"client",iat:now,exp:now+300,auth_time:state.stale?now-700:now,nonce:auth.get("nonce"),email:subject+"@example.invalid",email_verified:!state.unverified,name});
           const base=encode({alg:"RS256",kid:"fixture"})+"."+payload;
           return send({access_token:"test",token_type:"Bearer",expires_in:300,id_token:base+"."+sign("RSA-SHA256",Buffer.from(base),privateKey).toString("base64url")});
         }
@@ -5607,7 +5706,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
             await row.getByText(manual ? "Quiz only · nothing to buy" : "Pack review · approval required to buy",{exact:true}).waitFor();
             assert.match(message,manual ? /quiz-only account/ : /Review pack prices in Credits & account/);
             if(manual) assert.doesNotMatch(message,/paid credits|before buying/);
-          } else assert.doesNotMatch(message,/quiz-only account|Review pack prices/);
+          } else assert.doesNotMatch(message,/quiz-only account|Review pack prices|Copy reference/);
           await invitations.evaluate(fail=>{
             Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
               if(fail)throw new Error("Clipboard unavailable");

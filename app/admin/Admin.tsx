@@ -63,8 +63,8 @@ function WorkspaceLink({onNotice}: {onNotice?:(message:string)=>void}) {
 
 type InvitationBrand = Pick<Settings,"name" | "support">;
 
-function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot, setupHeld}: {
-  brand: InvitationBrand; returning: boolean; disabled: boolean; setupHeld?: boolean;
+function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot, setupHeld, matchReference}: {
+  brand: InvitationBrand; returning: boolean; disabled: boolean; setupHeld?: boolean; matchReference: boolean;
   pilotRole?: ClientInvitation["pilotRole"]; restoredPilot?: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -87,9 +87,11 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
   ] : [
     returning ? "Welcome back to "+brand.name+"." : pilotStep ? "You’re invited to try "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
     workspaceAddress(),
-    returning
-      ? "Choose Continue securely and use the same verified account as before. Open Your apps to find saved work or finish setup if prompted."
-      : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
+    matchReference
+      ? "Choose Continue securely with the invited account. Verify your email if asked. Choose Copy reference and share it with us privately. Once we confirm it matches, choose Create workspace."
+      : returning
+        ? "Choose Continue securely and use the same verified account as before. Open Your apps to find saved work or finish setup if prompted."
+        : "Choose Continue securely. Use the account we invited and verify your email if asked. Then choose Create workspace.",
     pilotStep ? quizStep+" "+pilotStep : guidance,
     "Need help? Contact "+brand.support,
   ]).join("\n\n");
@@ -117,9 +119,10 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
   </details>;
 }
 
-function ClientInvitations({invitations, disabled, onChange, onNotice, removalOnly, brand, restoredPilot}: {
+function ClientInvitations({invitations, members, disabled, onChange, onNotice, removalOnly, brand, restoredPilot}: {
   removalOnly?: boolean;
   restoredPilot?: boolean;
+  members?: Dashboard["members"];
   brand?: InvitationBrand;
   invitations: ClientInvitation[]; disabled: boolean;
   onChange: (change: {action:"invitation"; ref:string; active:boolean}, message:string)=>void;
@@ -137,10 +140,13 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
           {brand.support.toLowerCase() === "support@overskill.com" && <p>That’s the default inbox. To use your own, save your support email in Builder before inviting clients.</p>}
         </section>}
         <p>Invite a client to grant access. Preview their message and send it privately. Only their approved account can sign in. No email is sent automatically.</p>
+        {!restoredPilot && invitations.some(i=>i.active && i.pilotRole && !i.memberId) &&
+          <p>After the client signs in, choose <strong>Refresh creators</strong>. Check their account reference together before they create a workspace.</p>}
       </>}
     {invitations.map(({ref,label,active,memberId,previouslyInvited,pilotRole,setupHeld})=>{
       const account = removalOnly ? undefined : memberId;
       const role = removalOnly || restoredPilot || setupHeld ? undefined : pilotRole;
+      const matchReference = active && !!role && (!account || !!members?.some(m=>m.id===account && !m.paused && m.state==="unprovisioned"));
       const returning = previouslyInvited || !!account;
       const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
       const status = active ? (removalOnly || memberId ? "Access granted" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
@@ -148,7 +154,7 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
         <div className={s.invitationName}>
           <strong>{label}</strong>
           {role && <div className={s.invitationStatus}>{role === "pack_review" ? "Pack review · approval required to buy" : "Quiz only · nothing to buy"}</div>}
-          {account && <small id={"invited-"+account}>{account}</small>}
+          {account && !matchReference && <small id={"invited-"+account}>{account}</small>}
         </div>
         <span key={status} className={s.invitationStatus} data-active={active}>{status}</span>
         <button type="button" className={active ? s.secondary : s.cta} disabled={disabled}
@@ -161,8 +167,12 @@ function ClientInvitations({invitations, disabled, onChange, onNotice, removalOn
               ? "Removed builder access for "+label+"."
               : label+" can sign in. Preview the message below and send it privately.");
           }}>{action}</button>
+        {account && matchReference && <p className={s.referenceCheck}>
+          Match this full reference privately with the client before they choose <strong>Create workspace</strong>.
+          <small id={"invited-"+account}>{account}</small>
+        </p>}
         {active && !removalOnly && brand && <InvitationMessage key={setupHeld ? "held" : account ?? "new"}
-          brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot} setupHeld={setupHeld}/>}
+          brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot} setupHeld={setupHeld} matchReference={matchReference}/>}
       </article>;
     })}
   </section>;
@@ -652,7 +662,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             <button className={s.secondary} disabled={busy || dirty}
               onClick={()=>void refresh(undefined,page,"Creator accounts refreshed.")}><RefreshCw size={15}/> Refresh creators</button>
           </div>
-          {report.invitations && <ClientInvitations invitations={report.invitations} brand={report.settings} restoredPilot={report.restoredPilot} disabled={busy || dirty}
+          {report.invitations && <ClientInvitations invitations={report.invitations} members={report.members} brand={report.settings} restoredPilot={report.restoredPilot} disabled={busy || dirty}
             onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
           <div className={s.creatorGuide}>
             <p>Build requests include edits and pending submissions. They reset at midnight UTC and count separately from credits. The saved app limit still allows edits. In supervised pilots, each edit needs separate approval.</p>

@@ -200,6 +200,8 @@
 .setupActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .setupActions > * { min-height: 44px; }
 .onboarding[data-setup] small { font-size: 12px; line-height: 1.5; }
+.referenceCheck { display: block; margin-bottom: 10px; color: var(--foreground); text-wrap: pretty; }
+.onboarding:has(.referenceCheck) .setupAccount button { margin-block: 5px; }
 @media (max-width: 680px) {
   .onboarding[data-setup] { min-height: auto; padding: 22px 20px; }
   .onboarding[data-setup] .cardIcon, .onboarding[data-setup] .eyebrow { display: none; }
