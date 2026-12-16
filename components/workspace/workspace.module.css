@@ -304,6 +304,21 @@
 }
 .accountDetails:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 .accountDetails { scroll-margin-top: 16px; padding: 20px; border: 1px solid var(--border); border-radius: 11px; background: var(--card); }
+.balanceStep { font-size: 14px; line-height: 1.55; margin: 12px 0 4px; overflow-wrap: anywhere; }
+.balanceStep strong { font-weight: 600; }
+.balanceStep a { color: var(--accent-strong); white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.balanceStep a:focus-visible, .accountDetails .creditRefresh:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.accountDetails .creditRefresh, .limits .refreshLimits, .templateRefresh .refreshLimits { min-height: 44px; }
+.accountDetails .creditRefresh, .accountDetails .creditSummaryNote, .accountDetails .creditDetails > summary { font-size: 13px; line-height: 1.5; }
+.accountDetails .creditDetails > summary { min-height: 44px; padding: 12px 0; }
+.accountDetails .creditDetails { margin-top: 6px; padding-top: 4px; }
+.limits:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.accountDetails .continueBuilding { display: flex; margin: 12px 0 0; }
+@media (max-width: 640px) {
+  .restriction[data-compact] { padding: 12px 14px; margin-bottom: 12px; gap: 10px; }
+  .restriction[data-compact] p { line-height: 1.5; margin: 4px 0 0; }
+  .restriction[data-compact] h2 { font-size: 14px; }
+}
 .creditSummaryTitle { font-size: 14px; font-weight: 500; }
 .creditSummaryBalance { font-size: 35px; font-weight: 500; letter-spacing: -1px; margin: 17px 0 10px; }
 .creditSummaryBalance small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--muted-foreground); }
@@ -961,4 +976,41 @@
     from { opacity: 0; transform: translateY(3px); }
     to { opacity: 1; transform: translateY(0); }
   }
+}
+
+.waitingQuiz {
+  max-width: 620px;
+  margin-inline: auto;
+  padding: clamp(16px, 4vw, 26px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.waitingQuiz h3 { font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.waitingQuiz p { margin-top: 8px; font-size: 13px; color: var(--muted-foreground); }
+.waitingQuiz fieldset { min-width: 0; border: 0; padding: 0; margin: 18px 0 12px; }
+.waitingQuiz legend { font-weight: 600; max-width: 100%; padding: 0; }
+.waitingQuiz label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.waitingQuiz input { flex: none; width: 16px; height: 16px; accent-color: var(--accent-strong); }
+.waitingQuiz label:has(:checked) { background: var(--workspace-accent-wash); border-color: var(--accent-strong); }
+.waitingQuiz label:has(:focus-visible) { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.waitingQuiz [role="status"] { padding: 12px; border-radius: 10px; background: var(--workspace-surface); }
+@media (hover: hover) {
+  .waitingQuiz label:hover { border-color: var(--accent-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .waitingQuiz label { transition: background-color var(--duration-quick) ease-in-out, border-color var(--duration-quick) ease-in-out; }
 }

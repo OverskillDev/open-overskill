@@ -1158,7 +1158,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           needsDestination: draft.campaign.destination === "" ? true : undefined } : undefined } : current);
       if (kind === "save") {
         setCampaign(null);
-        if (funding !== "ready") showAccount();
+        if (!quizOnly && funding !== "ready") showAccount();
         else dashboard();
         requestAnimationFrame(() => draftPanel.current?.focus());
       }
@@ -1498,7 +1498,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const balanceValue = creditLoading ? "Reading…" : funding === "unknown" || balance == null ? "Unavailable" :
     <>{formatCredits(balance)} <small>credits</small></>;
   const breakdown = splitBalance && [
-    metrics.spendable.value == null ? "Spendable unknown" : formatCredits(metrics.spendable.value) + " spendable",
+    metrics.spendable.value == null ? "Spendable unknown" : formatCredits(metrics.spendable.value) + " before holds",
     metrics.reservations.value == null ? "Holds unknown" : formatCredits(metrics.reservations.value) + " on hold",
   ].join(" · ");
   const limitsUnknown = limitsError || !limits;
@@ -1623,7 +1623,27 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <RefreshCw size={14}/>Refresh purchase</button>;
   const canBuyPack = Boolean(pilotOrderAllowed && !demo && !actionsOnHold && !unverifiedReturn && packs?.checkoutAvailable && !packs.simulated && showPackOffers && !purchaseLoading && !busy);
   const onAccountPage = workspace?.provisioned && !workspace.credential?.expired && showCredits && !activeApp;
+  const firstPackHold = supervised && !pilotBuildUsed && pilotPaid && funding !== "ready";
+  const checkBalance = onAccountPage ? "Refresh balance" : creditBlock ? "Refresh credits" : "Credits & account → Refresh balance";
   const onboarding = firstApp && !restoredPilot && !unverifiedReturn && showPackOffers && !restricted;
+  // A paid receipt, available credits and permission to build are independent.
+  // Only the first buyer sees this advice, and never from a restored or stale order.
+  const guideBuyer = onAccountPage && firstApp && supervised && !demo && !quizOnly && !pilotBuildUsed &&
+    !restoredPilot && !restricted && !uncertainWrite && !reviewRequired && !purchaseWriting &&
+    !needsPaymentCheck && !limitsLoading && pilotPaid;
+  const balanceReason = funding === "reserved" ? "Your credits are on hold for work in progress."
+    : funding === "negative" ? "Your workspace balance is below zero."
+    : funding === "empty" ? "You have no credits available."
+    : "Your available balance could not be verified.";
+  const balanceStep = guideBuyer && <p className={styles.balanceStep} id="balance-next-step" role="status">
+    <strong>Payment confirmed.</strong>{" "}
+    {funding === "checking" ? "Checking available credits…"
+      : funding !== "ready" ? <>{balanceReason} {funding === "reserved"
+        ? "Choose Refresh balance after the work finishes."
+        : "Choose Refresh balance. If it still looks wrong, contact your agency."} Don’t pay again.</>
+      : canGenerate ? "Your first build is approved. Review your idea before using credits."
+      : <>Your first build still needs approval. Ask your agency, then choose Refresh limits in <a href="#workspace-limits">Workspace limits</a>.</>}
+  </p>;
   const templates = workspace?.templates ?? [];
   const refreshingTemplates = templateCheck === "checking" && limitsLoading;
   useEffect(() => {
@@ -1660,7 +1680,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       <a href="/help#restored-pilot" {...helpProps}>Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
     </div>
   </section> : supervised && !setupHeld && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
-    <section id="supervised-pilot" className={styles.restriction} role="status">
+    <section id="supervised-pilot" data-compact={onAccountPage || undefined} className={styles.restriction} role="status">
       <ShieldCheck size={19} aria-hidden="true" />
       <div>
         <h2>Supervised pilot</h2>
@@ -1672,6 +1692,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
             <>You’ve reached the daily build limit. Edits count too. The limit resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Refresh limits then to check whether your approval is still valid.</>
           : stage?.state === "one" && !pilotPaid ? "Check your original pack receipt in Credits & account before continuing."
+          : firstPackHold ? funding === "checking" ? "Payment confirmed. Checking available credits…"
+            : <>Payment confirmed. {balanceReason} Choose <strong>{checkBalance}</strong>. Don’t pay again.</>
           : creditBlock ? `You need available credits to send this ${pilotEdit ? "edit" : "build"}. Choose Refresh credits below to check your balance.`
           : stage?.state === "one" && stage.stage === "edit" ? "One edit is approved for the saved version. Review the private draft first. The edit uses credits. Publishing stays off."
           : showPublish && review && !canSubmit ? "Your draft is saved. Ask your agency to review this version before publishing."
@@ -1680,7 +1702,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : !workspace?.provisioned ? "You can create a workspace and prepare a quiz for free. Checkout and building require separate approvals."
           : pilotBuildAllowed ? "One new build is approved. Check the available balance and review your work before submitting."
           : purchasePending || purchaseReadUnavailable || purchaseUncertain ? "Check the original order in Credits & account. Wait for payment confirmation and build approval."
-          : pilotOrderStarted ? purchase?.purchaseStatus === "completed" && purchase.creditsGranted ? "Payment confirmed. Wait for your administrator to approve the build, then refresh limits."
+          : pilotOrderStarted && purchaseLoading ? "Checking the original order…"
+          : pilotOrderStarted ? pilotPaid ? "Payment confirmed. Ask your agency to have the hosting operator approve the first build. Then choose Refresh limits."
             : "No further orders or builds are available. Check your receipt or contact support."
           : supervised.checkout === "one" && packs?.checkoutAvailable ? "One checkout is approved. Check the pack and total before paying. Building needs separate approval."
           : "Checkout and building are closed. You can still personalize and save a quiz."}</p>
@@ -2047,13 +2070,18 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <p>{supervised ? "Builds are paused. Contact support to review any unexpected charges." : "Builds and edits are paused. Check unexpected charges with support before buying another pack."}</p>
                 <a href="/help#negative-balance" {...helpProps}>Review billing help</a>
               </div>}
-              {funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
-              <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails} aria-label="Workspace credits" ref={balancePanel} tabIndex={-1}>
+              {!guideBuyer && !limitsLoading && funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
+              <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails} aria-label="Workspace credits" aria-describedby={guideBuyer ? "balance-next-step" : undefined} ref={balancePanel} tabIndex={-1}>
                 {firstApp ? <div id="first-app-balance">
                   <h2 className={styles.creditSummaryTitle}>{demo ? "Simulated demo balance" : splitBalance ? "Available after holds" : "Your workspace balance"}</h2>
                   <div className={styles.creditSummaryBalance} aria-live="polite">{balanceValue}</div>
                   {breakdown && <p className={styles.creditSummaryNote}>{breakdown}</p>}
-                  <p className={styles.creditSummaryNote}>{demo ? "Demo credits have no cash value and cannot fund live builds." : splitBalance ? "Open Usage and billing details to review pending holds and recent usage." : supervised ? "A balance alone doesn’t authorize a build." : "Credits stay with this workspace and fund its builds and edits."}</p>
+                  {balanceStep || <p className={styles.creditSummaryNote}>{demo ? "Demo credits have no cash value and cannot fund live builds."
+                    : funding === "reserved" ? "Your credits are on hold for work in progress. Refresh balance after the work finishes."
+                    : splitBalance && funding === "ready" ? "Credits on hold are already excluded from the available amount."
+                    : splitBalance ? "Open Usage and billing details to review pending holds and recent usage."
+                    : supervised ? "A balance alone doesn’t authorize a build." : "Credits stay with this workspace and fund its builds and edits."}</p>}
+                  {guideBuyer && funding === "ready" && canGenerate && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>Build your first app<ArrowRight size={16} /></button>}
                   <button className={styles.creditRefresh} onClick={() => void refreshCredits()} disabled={busy || creditLoading}><RefreshCw size={13} className={creditLoading ? styles.spinner : undefined} />{creditLoading ? "Reading credits…" : "Refresh balance"}</button>
                   <details className={styles.creditDetails}><summary>Usage and billing details</summary><CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} /></details>
                 </div> : <CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} />}
@@ -2113,7 +2141,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 accountId={workspace.user.id} read={readActivity} refreshBalance={refreshCredits} price={money}/>}
               </div>}
               </>}
-              <section id="workspace-limits" className={styles.limits} aria-labelledby="limits-heading">
+              <section id="workspace-limits" tabIndex={-1} className={styles.limits} aria-labelledby="limits-heading">
                 <div className={styles.limitsHeader}><h2 id="limits-heading">Workspace limits</h2>{refreshButton}</div>
                 {limits && !limitsError ? <>
                   <div className={styles.limitGrid} aria-live="polite" aria-busy={limitsLoading}>
@@ -2300,7 +2328,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
               {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
               </>}
-              {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly} templates={templates} refresh={templateRefresh} onSelect={personalize}
+              {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly}
+                showWaitingExample={Boolean(quizOnly && canManageQuiz && firstApp && !quiz && !quizLink && !campaign &&
+                  !limitsLoading && !error && !templates.length && (templateCheck === "idle" || templateCheck === "done"))}
+                templates={templates} refresh={templateRefresh} onSelect={personalize}
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
               {!restricted && !restoredPilot && !(quizOnly && firstApp) && savedApps}
               </>}

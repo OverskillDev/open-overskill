@@ -49,12 +49,57 @@ function CopyQuizLink({ template, disabled }: { template: ManagedCampaign; disab
   </>;
 }
 
-// Publishing trims each field. Formatting alone shouldn't retire a saved quiz.
-function sameWording(original: CampaignContent, latest: CampaignContent) {
-  return original.title === latest.title.trim() && original.headline === latest.headline.trim() &&
-    original.question === latest.question.trim() && original.cta === latest.cta.trim() &&
-    original.choices.length === latest.choices.length &&
-    original.choices.every(({label,result},i)=>label === latest.choices[i].label.trim() && result === latest.choices[i].result.trim());
+// Compare the text that will actually be published. Answers have no stable
+// identifiers, so a reorder must show the new wording at each affected position.
+function wordingChanges(original: CampaignContent, latest: CampaignContent) {
+  const changes: { field:string; before?:string; after?:string }[] = [];
+  function compare(field:string, before?:string, next?:string) {
+    const after = next?.trim();
+    if (before !== after) changes.push({field,before,after});
+  }
+  compare("Template name",original.title,latest.title);
+  compare("Headline",original.headline,latest.headline);
+  compare("Question",original.question,latest.question);
+  for (let i=0; i<Math.max(original.choices.length,latest.choices.length); i++) {
+    compare("Answer "+(i+1),original.choices[i]?.label,latest.choices[i]?.label);
+    compare("Result "+(i+1),original.choices[i]?.result,latest.choices[i]?.result);
+  }
+  compare("Button text",original.cta,latest.cta);
+  return changes;
+}
+
+type Audience = ManagedCampaign["recipients"];
+
+function AudienceReview({ before, after, people }: {
+  before:Audience; after:Audience; people:{id:string; name:string}[];
+}) {
+  // A roster can represent a single page. Compare the full selections by ID,
+  // but only repeat labels already visible in the current account picker.
+  const names = new Map(people.map(person=>[person.id,person.name]));
+  function group(label:string, ids:string[]) {
+    const visible = ids.map(id=>names.get(id)).filter(Boolean);
+    const others = ids.length-visible.length;
+    return <div>
+      <dt>{label} · {ids.length}</dt>
+      <dd>{visible.map((name,index)=><bdi key={index}>{name}</bdi>)}
+        {others>0 && <span>{others} {others===1 ? "account" : "accounts"} outside this list</span>}
+      </dd>
+    </div>;
+  }
+  if (after === null) return <div className={s.audienceScope}>
+    <strong>{before === null ? "Still shared with all active creators." : "Expands to all active creators."}</strong>{" "}
+    Future clients get access too.
+  </div>;
+  if (before === null) return <>
+    <div className={s.audienceScope}><strong>Changes from all active creators to selected clients.</strong>{" "}
+      Everyone else loses access to this template. Future clients need to be selected.</div>
+    <dl className={s.audienceChanges}>{group("Selected",after)}</dl>
+  </>;
+  return <dl className={s.audienceChanges}>
+    {group("Added",after.filter(id=>!before.includes(id)))}
+    {group("Kept",before.filter(id=>after.includes(id)))}
+    {group("Removed",before.filter(id=>!after.includes(id)))}
+  </dl>;
 }
 
 const example: CampaignContent = {
@@ -272,7 +317,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     if (source && !updated) { setReview("withdrawn"); return; }
     // A first sign-in or another owner's share can change the audience alone.
     // Reload the current version and require a fresh selection in both cases.
-    if (source && updated && (source.version !== updated.version || !sameWording(source,updated))) { setReview("changed"); return; }
+    if (source && updated && (source.version !== updated.version || wordingChanges(source,updated).length > 0)) { setReview("changed"); return; }
     if (!source && latest.templates.length >= 25) { setReview("full"); return; }
     setDraft({...draft,source:updated,recipients:refreshInvitations ? [] : undefined});
     onDirty(true);
@@ -302,7 +347,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   const version = (source?.version ?? 0)+1;
   const showImpact = source && !blocked && !conflict && recipients !== undefined && recipients?.length !== 0;
   const keptAudience = recipients === null || (recipients && source?.recipients?.every(id=>recipients.includes(id)));
-  const keepVersion = source && keptAudience && sameWording(source,content);
+  const changes = source ? wordingChanges(source,content) : [];
+  const keepVersion = source && keptAudience && !changes.length;
   const extending = keepVersion && source.recipients !== null &&
     (recipients === null || (recipients && recipients.length > source.recipients.length));
   const unchanged = keepVersion && !extending;
@@ -404,6 +450,19 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           </div>
         </>}
       </fieldset>}
+      {source && showImpact && recipients !== undefined && !unchanged &&
+        <section id="template-review" className={s.changeReview} aria-labelledby="template-review-title">
+          <h3 id="template-review-title">{extending ? "Sharing version "+source.version : "Version "+source.version+" to version "+version}</h3>
+          {changes.length ? <dl className={s.wordingChanges}>
+            {changes.map(({field,before,after})=><div key={field}>
+              <dt>{field}</dt>
+              <dd><small>Published</small>{before === undefined ? <em>New field</em> : <bdi>{before}</bdi>}</dd>
+              <dd><small>Proposed</small>{after === undefined ? <em>Removed</em> : after ? <bdi>{after}</bdi> : <em>Empty</em>}</dd>
+            </div>)}
+          </dl> : <div className={s.audienceScope}>Quiz wording stays the same.</div>}
+          <h4>Who can use the template</h4>
+          <AudienceReview before={source.recipients} after={recipients} people={eligible}/>
+        </section>}
       {source && showImpact &&
         <div id="template-impact" role="status">
           {extending ? <p className={s.importStatus} key="share">
@@ -411,12 +470,14 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           </p> : unchanged ? <p className={s.importStatus} key="current">
             {source.recipients ? "To keep saved quizzes available, leave the wording and current clients in place when you add a client." : "All active creators can already use this version, including future clients."}
           </p> : <p className={s.importStatus} key="replace">
-            <strong>Saved quizzes will stop opening.</strong> Publishing a new version affects everyone still working from version {source.version}. Apps they already built stay available.
+            <strong>Built apps stay unchanged.</strong> Clients who keep access can review version {version} before replacing a saved quiz. They choose which custom buttons to reuse for each answer.
+            {!keptAudience && " Removed clients can no longer resume this quiz."} Send a new quiz link after publishing.
           </p>}
         </div>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
         <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged}
+          aria-details={showImpact && !unchanged ? "template-review" : undefined}
           aria-describedby={showImpact ? "template-impact" : undefined}>
           {source ? extending ? "Share version "+source.version : "Publish version "+version : "Publish template"}
         </button>

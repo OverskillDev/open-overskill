@@ -739,11 +739,11 @@ async function verifyCreatorMeter(page,state) {
   const edit="What is your garden's next priority?";
   const submit=label=>button(dialog,label);
   await amount(750);
-  await sidebar.filter({hasText:/available after holds/i}).filter({hasText:/1,000 spendable · 250 on hold/i}).waitFor();
+  await sidebar.filter({hasText:/available after holds/i}).filter({hasText:/1,000 before holds · 250 on hold/i}).waitFor();
   await button(page,"Credits & account").click();
   const summary=page.locator("#first-app-balance");
   await summary.filter({hasText:/available after holds/i}).filter({hasText:/750\s*credits/i}).waitFor();
-  assert.match(await summary.innerText(),/1,000 spendable · 250 on hold/i);
+  assert.match(await summary.innerText(),/1,000 before holds · 250 on hold/i);
   // With no pending holds, even a small remaining credit or debt must
   // agree with the detailed meter. These are exact binary fractions.
   for(const sign of [1,-1]) {
@@ -874,7 +874,7 @@ async function verifyCreatorMeter(page,state) {
   ]);
   assert.equal((await receipt.json()).purchase.receiptId,state.purchaseId);
   await amount(0);
-  await sidebar.filter({hasText:/740 spendable · 740 on hold/i}).waitFor();
+  await sidebar.filter({hasText:/740 before holds · 740 on hold/i}).waitFor();
   assert.ok(await button(page,"Send app changes").isDisabled());
   assert.equal(await page.locator("#edit-prompt").inputValue(),"Keep this unsent change");
   assert.equal(state.builds,1);
@@ -891,7 +891,7 @@ async function verifyCreatorMeter(page,state) {
   await refuseAndRecover("reversed",true);
   await amount(740);
   await submit("Apply changes").click();
-  await sidebar.filter({hasText:/740 spendable · 740 on hold/i}).waitFor();
+  await sidebar.filter({hasText:/740 before holds · 740 on hold/i}).waitFor();
   // Zero available during work is temporary. A completed edit that uses
   // the final credit must offer funding while preserving the saved preview.
   await button(page,"Your apps").click();
@@ -1299,7 +1299,7 @@ function checkPilotOffer(command,env,expected) {
   assert.equal(result.status,rejected?1:0);
 }
 
-async function verifyPilotPayment(page,state,restart) {
+async function verifyPilotPayment(page,state,restart,checkBalanceRecovery) {
   const home=await browserRead(page,"/api/workspace");
   const limits=async()=> (await browserRead(page,"/api/workspace?view=limits")).limits.supervised;
   const payment=async()=> (await browserRead(page,"/api/workspace/purchases")).purchase;
@@ -1374,6 +1374,12 @@ async function verifyPilotPayment(page,state,restart) {
   await button(card,"View balance").click();
   const credits=page.getByRole("region",{name:"Workspace credits",exact:true});
   await credits.filter({hasText:/1,000/}).waitFor();
+  if(checkBalanceRecovery) {
+    const jump=credits.getByRole("link",{name:"Workspace limits"});
+    await jump.waitFor();
+    assert.equal(await jump.getAttribute("href"),"#workspace-limits");
+    assert.equal(await button(page.locator("#workspace-limits"),"Refresh limits").count(),1);
+  }
   assert.ok(await credits.evaluate(n=>document.activeElement===n && n.getBoundingClientRect().top>=0 && n.getBoundingClientRect().top<innerHeight));
   await snapshot(page,"agency-confirmed-balance");
   await page.setViewportSize(size);
@@ -1383,6 +1389,44 @@ async function verifyPilotPayment(page,state,restart) {
   assert.equal(paid.creditsGranted,true);
   assert.equal(paid.readAvailable,true);
   assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  async function checkConfirmedBalance(approved) {
+    const summary=page.locator("#first-app-balance");
+    const note=summary.locator("#balance-next-step");
+    const refresh=button(summary,"Refresh balance");
+    const refreshAndWait=async()=>{
+      await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/workspace/credits"),refresh.click()]);
+      await refresh.waitFor();
+    };
+    await page.setViewportSize({width:390,height:844});
+    for(const [mode,reason] of [["empty",/no credits available/i],["held",/on hold for work/i],
+      ["negative",/below zero/i],["unavailable",/not be verified/i]]) {
+      state.pilotFunding=mode;
+      await refreshAndWait();
+      await note.filter({hasText:reason}).waitFor();
+      assert.match(await note.innerText(),/Payment confirmed.*Refresh balance.*Don’t pay again/s);
+      assert.doesNotMatch(await note.innerText(),/approved|needs approval/i);
+      for(const label of ["Buy existing pack","Continue on Whop","Build your first app"]) assert.equal(await button(page,label).count(),0);
+      if(mode==="held"){
+        await button(card,"View balance").click();
+        assert.equal(await credits.getAttribute("aria-describedby"),"balance-next-step");
+        assert.match(await summary.innerText(),/1,000 before holds · 1,000 on hold/);
+        await summary.scrollIntoViewIfNeeded();
+        assert.ok(await summary.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.querySelector("#balance-next-step").getBoundingClientRect().bottom<=innerHeight));
+        await snapshot(page,approved?"balance-held-after":"balance-held-before");
+      }
+    }
+    delete state.pilotFunding;
+    await refreshAndWait();
+    await note.filter({hasText:approved?"first build is approved":"first build still needs approval"}).waitFor();
+    assert.equal(await button(summary,"Build your first app").count(),approved?1:0);
+    await summary.scrollIntoViewIfNeeded();
+    await snapshot(page,approved?"balance-ready-after":"balance-ready-before");
+    await page.setViewportSize(size);
+    assert.equal((await payment()).receiptId,paid.receiptId);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+    assert.equal(state.builds,0);
+  }
+  if(checkBalanceRecovery) await checkConfirmedBalance(false);
   await refuseBuild();
   // Approve only the verified receipt on the same installation. A delayed
   // pending snapshot at admission still has to stop a previously green UI.
@@ -1403,6 +1447,12 @@ async function verifyPilotPayment(page,state,restart) {
   assert.deepEqual(await limits(),{checkout:"used",build:"one"});
   await page.reload();
   await page.getByLabel("Describe your new app").waitFor();
+  if(checkBalanceRecovery) {
+    await button(page,"Credits & account").click();
+    await checkConfirmedBalance(true);
+    await button(page,"Build your first app").click();
+    await page.getByLabel("Describe your new app").waitFor();
+  }
 }
 
 function signedPilotBackup(command,env,dir) {
@@ -1788,6 +1838,82 @@ async function verifyFirstInvitations(owner,first,origin,open,state) {
   await button(second,"Your apps").click();
   const expected=label=>({id:references.get(label),email:(label==="Cedar"?"second":"creator")+"@example.invalid"});
   await snapshot(second,"agency-return-private");
+  const example=second.getByRole("region",{name:"Sample quiz"});
+  await example.getByRole("radio",{name:"I’m just exploring"}).check();
+  await example.getByText(/Start with a short introduction/).waitFor();
+  await snapshot(second,"unassigned");
+  await button(owner,"Builder").click();
+  await owner.getByLabel("Builder name",{exact:true}).fill("Lighthouse Studio");
+  await owner.getByLabel("Initials",{exact:true}).fill("LS");
+  await button(owner,"Save changes").click();
+  await owner.getByText(/Saved. Changes/).waitFor();
+  await button(owner,"Templates").click();
+  await button(owner,"New template").click();
+  await owner.getByLabel("Template name").fill("Studio discovery");
+  await owner.getByLabel("Question",{exact:true}).fill("What do you want your site to do?");
+  await owner.getByLabel("Selected creators").check();
+  const checkClient=name=>owner.getByRole("checkbox",{name:new RegExp(references.get(name))});
+  await checkClient("Cedar").check();
+  assert.equal(await checkClient("Northwind").isChecked(),false);
+  await button(owner,"Publish template").click();
+  await owner.getByText(/Version 1 published/).waitFor();
+  const read=async tab=>browserRead(tab,"/api/workspace");
+  const actual=await read(second);
+  assert.equal(actual.templates.length,1);
+  assert.equal(actual.templates[0].title,"Studio discovery");
+  assert.ok(!actual.quizDraft);
+  assert.equal((await read(first)).templates.length,0);
+  await button(second,"Refresh templates").click();
+  await button(second,"Use Studio discovery").waitFor();
+  await second.getByRole("link",{name:"Lighthouse Studio home"}).waitFor();
+  assert.equal(await example.count(),0);
+  await snapshot(second,"assigned");
+  await button(second,"Use Studio discovery").click();
+  const dlg=second.getByRole("dialog");
+  await dlg.getByLabel("Business name").fill("Cedar Digital");
+  await dlg.getByLabel("Question",{exact:true}).fill("What needs work on your funnel?");
+  await button(dlg,"Save for later").click();
+  await button(second,"Resume quiz").waitFor();
+  assert.equal(await button(second,"Your apps").getAttribute("aria-current"),"page");
+  const originalDraft=(await read(second)).quizDraft;
+  assert.ok(originalDraft);
+  await button(owner,"Edit Studio discovery").click();
+  await checkClient("Northwind").check();
+  const scope=owner.locator("#template-review");
+  await scope.getByText("Added · 1").waitFor();
+  await scope.getByText("Kept · 1").waitFor();
+  assert.match(await scope.innerText(),/Northwind/);
+  assert.match(await scope.innerText(),/Cedar/);
+  await scope.scrollIntoViewIfNeeded();
+  await snapshot(owner,"admin-extend");
+  await button(owner,"Share version 1").click();
+  await owner.getByText(/Version 1 shared/).waitFor();
+  await button(second,"Refresh templates").click();
+  await button(second,"Resume quiz").waitFor();
+  assert.deepEqual((await read(second)).quizDraft,originalDraft);
+  const buyerData=await read(first);
+  assert.equal(buyerData.templates[0].version,1);
+  assert.equal(buyerData.templates[0].title,"Studio discovery");
+  assert.ok(!buyerData.quizDraft);
+  assert.ok(!JSON.stringify(buyerData.templates).includes("Cedar Digital"));
+  await button(owner,"Edit Studio discovery").click();
+  await owner.getByLabel("Question",{exact:true}).fill("What do you want new visitors to do?");
+  await checkClient("Northwind").uncheck();
+  await scope.getByText("Removed · 1").waitFor();
+  await scope.scrollIntoViewIfNeeded();
+  await snapshot(owner,"admin-replace");
+  await button(owner,"Publish version 2").click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  assert.equal((await read(first)).templates.length,0);
+  await button(second,"Refresh templates").click();
+  await button(second,"Review updated quiz").waitFor();
+  const latest=await read(second);
+  assert.equal(latest.quizDraft.revision,originalDraft.revision);
+  assert.equal(latest.quizDraft.update.version,2);
+  await snapshot(second,"client-review");
+  assert.equal(await example.count(),0);
+  assert.equal(requests.filter(x=>!x.endsWith("/provision")).length,1);
+  assert.equal(state.builds,0);
   await checkSignedInAccount(second,expected("Cedar"),"agency-return-current");
   assert.equal((await browserRead(second,"/api/workspace")).user.id,references.get("Cedar"));
   await button(second,"Sign out").click();
@@ -1797,7 +1923,7 @@ async function verifyFirstInvitations(owner,first,origin,open,state) {
   await checkSignedInAccount(second,expected("Northwind"),"agency-return-original");
   assert.equal((await browserRead(second,"/api/workspace")).user.id,references.get("Northwind"));
   assert.equal(state.created,2);
-  assert.deepEqual(requests,[origin+"/api/workspace/provision",origin+"/api/workspace/provision"]);
+  assert.deepEqual(requests,[origin+"/api/workspace/provision",origin+"/api/workspace/provision",origin+"/api/workspace/quiz-draft"]);
   assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
 }
 
@@ -2118,6 +2244,28 @@ async function verifyPrivateDraft(page,state,origin,open) {
     await second.locator("#supervised-pilot").filter({hasText:"Checkout and building are closed"}).waitFor();
     await second.getByRole("heading",{name:"Try a shared quiz"}).waitFor();
     assert.equal(await second.getByRole("button",{name:/^(New app|Build app|Buy pack)$/}).count(),0);
+    const sample=second.getByRole("region",{name:"Sample quiz"});
+    await sample.waitFor();
+    assert.equal(await page.getByRole("region",{name:"Sample quiz"}).count(),0);
+    const changes=[];
+    const track=r=>{if(r.method()!=="GET")changes.push(r.method());};
+    second.on("request",track);
+    const size=second.viewportSize();
+    await second.setViewportSize({width:390,height:844});
+    await sample.getByRole("radio",{name:"I’m just exploring"}).check();
+    await sample.getByRole("status").filter({hasText:"Start with a short introduction"}).waitFor();
+    await second.keyboard.press("ArrowDown");
+    await sample.getByRole("status").filter({hasText:"Choose a planning session"}).waitFor();
+    assert.equal(await sample.locator("a,form,button").count(),0);
+    assert.ok(await sample.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    await sample.scrollIntoViewIfNeeded();
+    await snapshot(second,"waiting-sample");
+    await sample.getByRole("radio",{name:"I’m already a client"}).check();
+    await sample.getByRole("status").filter({hasText:"Schedule a follow-up"}).waitFor();
+    second.off("request",track);
+    assert.deepEqual(changes,[]);
+    assert.ok(!(await browserRead(second,"/api/workspace")).quizDraft);
+    await second.setViewportSize(size);
     await button(second,"Credits & account").click();
     await second.getByText(/Your quiz is free/).waitFor();
     assert.equal(await second.getByText("Pack ID fixture",{exact:true}).count(),0);
@@ -4569,20 +4717,38 @@ async function verifyAudienceExtension(owner,bob,origin,open) {
     assert.ok(await box(tab,first).isChecked());
     await share(tab).waitFor();
   }
+  const review=owner.locator("#template-review");
+  const membership=async (added,kept,removed)=>{
+    assert.deepEqual(await review.locator("dt").allTextContents().then(items=>items.slice(-3)),
+      ["Added · "+added,"Kept · "+kept,"Removed · "+removed]);
+    assert.ok(await review.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    assert.doesNotMatch(await review.innerText(),/https:|@/);
+  };
+  await owner.getByRole("region",{name:"Sharing version 1"}).waitFor();
+  assert.equal(await share(owner).getAttribute("aria-details"),"template-review");
+  await membership(1,1,0);
   // A content edit or removing the original client is a new publication.
   async function checkWarning() {
     assert.equal(await share(owner).count(),0);
     assert.ok(await publish(owner).isEnabled());
     assert.equal(await publish(owner).getAttribute("aria-describedby"),"template-impact");
-    assert.match(await owner.locator("#template-impact").innerText(),/Saved quizzes will stop opening/);
+    assert.match(await owner.locator("#template-impact").innerText(),/Built apps stay unchanged.*review version 2.*replacing a saved quiz/s);
   }
   await question(owner).fill("Which visit works for your schedule?");
   await checkWarning();
+  await owner.getByRole("region",{name:"Version 1 to version 2"}).waitFor();
+  const questionChange=review.locator("div").filter({has:owner.locator("dt",{hasText:"Question"})}).last();
+  assert.deepEqual(await questionChange.locator("dd bdi").allTextContents(),[template.question,"Which visit works for your schedule?"]);
+  await membership(1,1,0);
+  await review.scrollIntoViewIfNeeded();
+  await snapshot(owner,"template-version-review");
   await question(owner).fill(template.question);
   await share(owner).waitFor();
   await box(owner,first).uncheck();
   await checkWarning();
+  await membership(1,0,1);
   await box(owner,first).check();
+  await membership(1,1,0);
   await share(owner).scrollIntoViewIfNeeded();
   assert.equal(await share(owner).getAttribute("aria-describedby"),"template-impact");
   const impact=owner.locator("#template-impact");
@@ -5338,6 +5504,13 @@ async function verifyUpdatedQuiz(owner,page,origin) {
     await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(item.label);
     await owner.getByRole("textbox",{name:"Result "+(i+1)}).fill(item.result);
   }
+  const reordered=owner.locator("#template-review");
+  assert.deepEqual(await reordered.locator("dt").allTextContents(),["Question","Answer 1","Result 1","Answer 2","Result 2"]);
+  assert.deepEqual(await reordered.locator("dd bdi").allTextContents(),[
+    original.question,updated,first.label,second.label,first.result,second.result,second.label,first.label,second.result,first.result]);
+  assert.match(await reordered.innerText(),/Still shared with all active creators/);
+  await reordered.scrollIntoViewIfNeeded();
+  await snapshot(owner,"template-answer-review");
   await button(owner,"Publish version 2").click();
   await owner.getByText(/Version 2 published/).waitFor();
   await page.reload();
@@ -6159,7 +6332,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           const remaining=1000-state.builds;
           return send(creatorMeter({paid:state.paid || state.pilotBalance,reversal:state.reversal,
             meter:{spent:state.builds,held:state.pilotFunding==="held"?remaining:0,
-              otherCredits:state.pilotFunding==="empty"?-remaining:0}}));
+              otherCredits:state.pilotFunding==="empty"?-remaining:state.pilotFunding==="negative"?-remaining-1:0}}));
         }
         if(endpoint==="creator_usage" && creatorUsage) {
           assert.equal(url.search,"?period=30d");
@@ -7004,7 +7177,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           // the current approval was loaded at either viewport size.
           if(stage) await page.locator("#supervised-pilot").waitFor();
         };
-        await verifyPilotPayment(page,state,restart);
+        await verifyPilotPayment(page,state,restart,!restorePilot);
         if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
           await verifyPrivateDraft(page,state,origin,open);
