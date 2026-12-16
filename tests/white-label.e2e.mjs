@@ -423,6 +423,34 @@ async function verifyCampaignDomain(page,state,stage) {
   const tracked=state.trackedReads;
   await page.getByRole("button",{name:/Garden planner/}).click();
   await verifyCampaignConversation(page,true);
+  if(stage==="connect") {
+    // The publication is simulated. Only the creator's local address comparison
+    // is exercised here. We don't visit a destination or verify a booking.
+    const review=button(page,"Review quiz links");
+    await review.click();
+    const saved=page.getByRole("region",{name:"Saved quiz links"}).getByRole("listitem").first();
+    const address=await saved.locator("code").innerText();
+    assert.equal(address,"https://calendar.example.com/juniper");
+    await button(page,"Check a button address").click();
+    const form=page.getByRole("form",{name:"Check a button address"});
+    const progress=page.getByRole("region",{name:"Link comparison progress"});
+    const preview=button(page,"Preview"), published=button(page,"Published app");
+    await published.click();
+    assert.equal(await published.getAttribute("aria-pressed"),"true");
+    assert.equal(await preview.getAttribute("aria-pressed"),"false");
+    await form.getByRole("combobox",{name:"Quiz answer"}).selectOption("0");
+    await form.getByRole("textbox",{name:"Address from published app"}).fill(address);
+    await button(form,"Compare address").click();
+    await verifyLinkChecks(progress,"Published app",0,0,1);
+    await preview.click();
+    assert.equal(await preview.getAttribute("aria-pressed"),"true");
+    assert.equal(await published.getAttribute("aria-pressed"),"false");
+    await form.getByRole("textbox",{name:"Address from preview"}).waitFor();
+    await verifyLinkChecks(progress,"Preview",0,0,0);
+    await published.click();
+    await verifyLinkChecks(progress,"Published app",0,0,1);
+    await review.click();
+  }
   await button(page,"Custom domains").click();
   const dialog=page.getByRole("dialog",{name:"Custom domains"});
   const domainName=dialog.getByRole("textbox",{name:"Domain name"});
@@ -7524,6 +7552,15 @@ for (const engine of [chromium, webkit]) {
     run(t,{engine,scenario:verifySampleDestinations}));
 }
 
+async function verifyLinkChecks(panel,version,matched,review,practice) {
+  const checked=matched+review+practice;
+  await panel.getByText(version+" · "+checked+" of 3 checked",{exact:true}).waitFor();
+  assert.deepEqual(await panel.locator("header span").allTextContents(),[
+    matched+" matched", review+(review===1?" needs review":" need review"), practice+" practice"
+  ]);
+  assert.equal(await panel.getByText("Unchecked",{exact:true}).count(),3-checked);
+}
+
 async function verifySampleDestinations(owner,page,origin,open) {
   const template="Funnel review", business="Northwind Design";
   const answers=["I need help deciding","I want a consultation","I have a funnel"];
@@ -7631,6 +7668,75 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await tryAnswers(preview,"offer");
   await publish.click();
   const published=await visit("offer");
+  const review=button(page,"Review quiz links"), form=page.getByRole("form",{name:"Check a button address"});
+  const progress=page.getByRole("region",{name:"Link comparison progress"});
+  const demoTab=button(page,"Published demo");
+  async function startReview() {
+    await review.click();
+    await button(page,"Check a button address").click();
+    await verifyLinkChecks(progress,"Preview",0,0,0);
+    assert.equal(await button(page,"Published app").count(),0);
+  }
+  async function compare(value,notice) {
+    const input=form.getByRole("textbox");
+    await input.fill(value);
+    await button(form,"Compare address").click();
+    await form.getByRole("status").getByText(notice).waitFor();
+    assert.equal(await input.inputValue(),"");
+  }
+  await startReview();
+  await compare(address("intake"),/example address/);
+  await verifyLinkChecks(progress,"Preview",0,0,1);
+  await form.getByRole("textbox").fill(address("calendar"));
+  await demoTab.click();
+  assert.equal(await form.getByLabel("Address from published demo").inputValue(),"");
+  await verifyLinkChecks(progress,"Published demo",0,0,0);
+  // Copy the displayed address from each actual owner-only demo result.
+  const current=await page.context().newPage();
+  await current.goto(published);
+  for(const [i,answer] of answers.entries()) {
+    await current.getByRole("radio",{name:answer,exact:true}).check();
+    await current.locator("section>details:visible>summary").click();
+    assert.equal(await form.getByLabel("Quiz answer").inputValue(),String(i));
+    await compare(await current.locator("code:visible").innerText(),/example address/);
+    if(i<2) {
+      await button(form,"Next unchecked answer").click();
+      const next=form.getByRole("textbox");
+      assert.ok(await next.evaluate(el=>document.activeElement===el));
+      assert.match(await next.getAttribute("aria-describedby"),/quiz-button-name/);
+      assert.ok((await form.locator("#quiz-button-name").innerText()).includes(answers[i+1]));
+    }
+  }
+  await current.close();
+  await verifyLinkChecks(progress,"Published demo",0,0,3);
+  assert.equal(await progress.getByText("Practice only",{exact:true}).count(),3);
+  await progress.getByText(/No lead or booking/).waitFor();
+  await progress.evaluate(e=>e.scrollIntoView({block:"center"}));
+  await snapshot(page,"published-demo-checks-"+browserName);
+  await button(page,"Preview").click();
+  await verifyLinkChecks(progress,"Preview",0,0,1);
+  await review.click();
+
+  // Keep a second, signed-in copy of this app open while the creator edits
+  // and republishes. The visitor URL stays the same across both releases.
+  const otherTab=await page.context().newPage();
+  otherTab.setDefaultTimeout(12000);
+  await otherTab.goto(origin+"/workspace");
+  await otherTab.getByRole("heading",{name:business+" · "+template,exact:true}).click();
+  const refresh=button(otherTab,"Refresh quiz links");
+  const otherProgress=otherTab.getByRole("region",{name:"Link comparison progress"});
+  const otherCheck=otherTab.getByRole("form",{name:"Check a button address"});
+  async function showOtherChecks() {
+    await button(otherTab,"Review quiz links").click();
+    await button(otherTab,"Check a button address").click();
+    await verifyLinkChecks(otherProgress,"Preview",0,0,0);
+  }
+  await showOtherChecks();
+  await button(otherTab,"Published demo").click();
+  await otherCheck.getByRole("textbox").fill(address("intake"));
+  await button(otherCheck,"Compare address").click();
+  await verifyLinkChecks(otherProgress,"Published demo",0,0,1);
+  await page.bringToFront();
   await button(page,"Edit campaign").click();
   const toggle=button(modal,"Links by answer");
   if (await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
@@ -7638,16 +7744,51 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await button(modal,"Apply changes").click();
   await modal.waitFor({state:"hidden"});
   await tryAnswers(preview,"checklist");
+  await otherTab.bringToFront();
+  await refresh.waitFor();
+  assert.equal(await otherProgress.count(),0);
+  await snapshot(otherTab,"changed-quiz-"+browserName);
+  await refresh.click();
+  await showOtherChecks();
+  assert.equal(await button(otherTab,"Published demo").count(),0);
+  await otherProgress.getByText(/older version/).waitFor();
+  await page.bringToFront();
+  await startReview();
+  assert.equal(await demoTab.count(),0);
+  await progress.getByText(/older version/).waitFor();
+  await form.getByLabel("Quiz answer").selectOption("2");
+  await compare(address("offer"),/Different address/);
+  await progress.getByText("Check address",{exact:true}).waitFor();
+  await verifyLinkChecks(progress,"Preview",0,1,0);
+  await compare(address("checklist"),/example address/);
+  await verifyLinkChecks(progress,"Preview",0,0,1);
+  await review.click();
   const previous=await page.request.get(published);
   assert.equal(previous.status(),200);
   const html=await previous.text();
   assert.ok(html.includes(address("offer")) && !html.includes(address("checklist")));
   await publish.click();
   await link.waitFor();
+  await otherTab.bringToFront();
+  await refresh.waitFor();
+  await refresh.click();
+  await showOtherChecks();
+  await button(otherTab,"Published demo").click();
+  await verifyLinkChecks(otherProgress,"Published demo",0,0,0);
+  await otherCheck.getByLabel("Quiz answer").selectOption("2");
+  await otherCheck.getByRole("textbox").fill(address("checklist"));
+  await button(otherCheck,"Compare address").click();
+  await verifyLinkChecks(otherProgress,"Published demo",0,0,1);
+  await otherTab.close();
   await button(page,"Sign out").click();
   await page.getByText("Continue as Bob").click();
   await page.getByRole("heading",{name:business+" · "+template,exact:true}).click();
   assert.equal(await visit("checklist"),published);
+  await startReview();
+  await demoTab.click();
+  await verifyLinkChecks(progress,"Published demo",0,0,0);
+  assert.doesNotMatch(await progress.innerText(),/older version/i);
+  await review.click();
 
   await peer.goto(origin+"/workspace");
   await peer.getByText("Continue as Cara").click();
@@ -7657,5 +7798,68 @@ async function verifySampleDestinations(owner,page,origin,open) {
   assert.equal(home.apps.length,0);
   assert.doesNotMatch(JSON.stringify(home.templates),/Northwind Design|sample\.example|routes/);
   assert.equal((await peer.request.get(published)).status(),404);
+
+  // A second creator uses the same template. All three answers deliberately
+  // share one main link. Compare the address without navigating to that site.
+  await button(peer,"Use "+template).click();
+  const client=peer.getByRole("dialog"), mainLink="https://calendar.juniper.agency/start";
+  await client.getByLabel("Business name").fill("Juniper Digital");
+  await client.getByLabel("Booking or funnel URL",{exact:true}).fill(mainLink);
+  await button(client,"Build from template").click();
+  await client.waitFor({state:"hidden"});
+  const secondPreview=peer.frameLocator('iframe[title="App preview"]');
+  const openReview=button(peer,"Review quiz links");
+  await peer.emulateMedia({reducedMotion:"reduce"});
+  await openReview.click();
+  await button(peer,"Check a button address").click();
+  const checks=peer.getByRole("region",{name:"Link comparison progress"});
+  const compareForm=peer.getByRole("form",{name:"Check a button address"});
+  const input=compareForm.getByLabel("Address from preview");
+  await verifyLinkChecks(checks,"Preview",0,0,0);
+  assert.equal(await button(peer,"Published demo").count(),0);
+  for(const [i,answer] of answers.entries()) {
+    await secondPreview.getByRole("radio",{name:answer,exact:true}).check();
+    await secondPreview.getByText(results[i],{exact:true}).waitFor();
+    // One shared destination uses one disclosure, which stays open on an answer change.
+    const destination=secondPreview.locator("section>details:visible");
+    if (await destination.getAttribute("open")===null) await destination.locator("summary").click();
+    const value=await secondPreview.locator("code:visible").innerText();
+    assert.equal(value,mainLink);
+    await compareForm.getByLabel("Quiz answer").selectOption(String(i));
+    await input.fill(value);
+    await input.press("Enter");
+    await verifyLinkChecks(checks,"Preview",i+1,0,0);
+    assert.equal(await compareForm.getByRole("status").evaluate(el=>getComputedStyle(el).animationName),"none");
+  }
+  await checks.getByText(/No lead or booking/).waitFor();
+  await input.fill(mainLink+"?campaign=trial");
+  await input.press("Enter");
+  await checks.getByText("Check format",{exact:true}).waitFor();
+  await verifyLinkChecks(checks,"Preview",2,1,0);
+  await input.fill(mainLink+"/other");
+  await input.press("Enter");
+  await checks.getByText("Check address",{exact:true}).waitFor();
+  await openReview.click();
+  await openReview.click();
+  await button(peer,"Check a button address").click();
+  await verifyLinkChecks(checks,"Preview",2,1,0);
+  assert.doesNotMatch(await peer.locator("#saved-quiz-links").innerText(),/Northwind Design|sample\.example|campaign=trial|\/other/);
+  await checks.evaluate(e=>e.scrollIntoView({block:"center"}));
+  await snapshot(peer,"preview-checks-"+browserName);
+  await button(compareForm,"Recheck flagged answer").click();
+  assert.equal(await compareForm.getByLabel("Quiz answer").inputValue(),"2");
+  assert.ok(await input.evaluate(el=>el===document.activeElement));
+  await input.fill(mainLink);
+  await input.press("Enter");
+  await verifyLinkChecks(checks,"Preview",3,0,0);
+  assert.equal(await button(compareForm,"Recheck flagged answer").count(),0);
+  await openReview.click();
+  await button(peer,"Publish demo").click();
+  await peer.getByRole("link",{name:"Open demo",exact:true}).waitFor();
+  await openReview.click();
+  await button(peer,"Check a button address").click();
+  await verifyLinkChecks(checks,"Preview",0,0,0);
+  await button(peer,"Published demo").click();
+  await verifyLinkChecks(checks,"Published demo",0,0,0);
   assert.deepEqual(external,[]);
 }

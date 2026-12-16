@@ -440,6 +440,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   },[review]);
   const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; saved?: QuizDraft; comparison?: QuizComparison }) | null>(null);
   const draftPanel = useRef<HTMLElement>(null);
+  const [staleLinkJob, setStaleLinkJob] = useState<string>();
+  const linkChange = useRef<BroadcastChannel | null>(null);
+  const linkRevision = useRef(0);
   const [campaignStale, setCampaignStale] = useState<boolean | QuizComparison>(false);
   const [prompt, setPrompt] = useState("");
   // This component is remounted on sign-out or identity change. Keep unsent
@@ -956,6 +959,29 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }, []);
 
   const activeId = activeApp?.id;
+  const quizJob = activeApp?.campaign ? activeApp.jobId : undefined;
+  const creator = workspace?.user.id;
+  useEffect(() => {
+    if (!creator || !activeId || !quizJob) return;
+    // A second tab can publish a new copy at the same address. This hint
+    // only retires local checks. Never transmit links, answers or outcomes.
+    let channel: BroadcastChannel;
+    try { channel = new BroadcastChannel("quiz-check:" + JSON.stringify([creator, activeId, quizJob])); }
+    catch { return; } // Other browsers and devices still need an explicit refresh.
+    linkChange.current = channel;
+    channel.onmessage = event => {
+      if (event.data === "changed" && linkChange.current === channel) {
+        ++linkRevision.current;
+        setStaleLinkJob(quizJob);
+      }
+    };
+    return () => { linkChange.current = null; channel.close(); };
+  }, [creator, activeId, quizJob]);
+  function retireOtherChecks(id: string) {
+    if (id !== activeId) return;
+    try { linkChange.current?.postMessage("changed"); }
+    catch { /* An unavailable reminder does not change a completed operation. */ }
+  }
   const hidePublicLink = useCallback((copy: boolean) => {
     if (!activeApp) return;
     if (copy) focusLinkFor.current = activeApp.id;
@@ -1045,6 +1071,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }
 
   async function openApp(app: WorkspaceApp) {
+    const revision = linkRevision.current;
     const selection = ++selectionRef.current;
     setActiveApp(app); setView("apps"); setPollError(""); setError(""); setReceiptMessage(""); setAppLoading(true);
     try {
@@ -1054,6 +1081,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         if (needsAttention(app) && !needsAttention(result.app) && !confirmed(result.app, app.id)) {
           throw new Error("We couldn’t verify the saved request. Contact support before trying again.");
         }
+        if (revision === linkRevision.current && confirmed(result.app, app.id)) setStaleLinkJob(undefined);
         updateApp(result.app);
         // The job may have finished after polling stopped or while a different
         // screen was open. Re-read the ledger instead of estimating its cost.
@@ -1081,6 +1109,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     } : undefined);
     const changed = activeApp ? "stale_campaign" : "draft_changed";
     if (original && error.status === 409 && error.code === changed) {
+      if (activeApp?.jobId) setStaleLinkJob(activeApp.jobId);
       setCampaignStale({ original, attempted });
       setError("A newer version was saved. Refresh to compare your edits. Nothing was submitted.");
     } else {
@@ -1191,6 +1220,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     setAppLoading(false); setLimitsLoading(false); setLimitsError(false);
     setWorkspace(previous => previous ? { ...previous, limits: receipt.limits,
       quizDraft: campaign?.saved && previous.quizDraft?.revision === campaign.saved.revision ? undefined : previous.quizDraft } : previous);
+    if (ref.appId) retireOtherChecks(ref.appId);
     updateApp(app); setActiveApp(app); setView("apps"); setCampaign(null);
     clearSubmittedText(ref.requestId); setError(""); setPollError("");
     rememberBuild(customer, null); setMissingBuild(null);
@@ -1377,6 +1407,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       if (app?.id !== activeApp.id || app.jobId !== activeApp.jobId || !["queued", "published", "demo"].includes(app.deployState)) {
         throw new Error("Could not confirm this publication.");
       }
+      retireOtherChecks(app.id);
       updateApp(app);
     } catch (error) {
       if (accessRefusal(error)) { void refreshLimits(); return; }
@@ -1600,6 +1631,14 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     (activeApp.deployState === "idle" || (activeApp.deployState === "published" && publishedUrl))
     ? activeApp.jobId : null;
   const draftUpdate = activeApp?.unpublishedChanges && activeApp.status?.status === "completed" && !activeAttention;
+  // A previous demo can still open at the same URL after a new edit. Only
+  // compare a publication from this job, with the same gates as the open link.
+  const quizRelease = demo
+    ? activeApp?.simulated && activeApp.deployState === "demo" && publishedUrl && !activeApp.unpublishedChanges
+      ? activeApp.updatedAt : null
+    : publicLink && activeApp?.publicationRef;
+  const checkableQuiz = activeApp && confirmed(activeApp, activeApp.id) && activeApp.jobId !== staleLinkJob &&
+    !busy && !uncertainWrite && !reviewRequired && activeApp.deployState !== "queued" && !workspace?.credential?.expired;
   const purchaseReadUnavailable = Boolean(purchaseError) || purchase?.readAvailable === false;
   // The ledger is current, but this installation's order journal stops at
   // the backup. Only a successful empty read can establish the latter.
@@ -2239,7 +2278,14 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                     <p>{demo ? "Use Edit campaign to update this preview. Chat edits are simulated." : pilotEdit ? "Use Edit campaign to change the saved quiz and links. You can use your one edit here or in chat." : "Check the generated app and destination before publishing."}</p>
                   </>}
                   {publicationChecked && activeApp.status?.status === "completed" &&
-                    <CampaignReview key={activeApp.jobId} copy={activeApp.campaign} demo={demo} />}
+                    (staleLinkJob && activeApp.jobId === staleLinkJob ? <div>
+                      <p role="status">The quiz changed. Refresh this app before checking links again.</p>
+                      <button type="button" className={styles.secondaryButton} disabled={busy || appLoading}
+                        onClick={() => void openApp(activeApp)}>Refresh quiz links</button>
+                    </div> : <CampaignReview key={JSON.stringify([workspace.user.id, workspace.mode, activeApp.id, activeApp.jobId,
+                      activeApp.campaign, quizRelease, checkableQuiz])}
+                      copy={activeApp.campaign} demo={demo} preview={!!(checkableQuiz && (draftJob || safePreviewUrl(previewUrl)))}
+                      published={!!(checkableQuiz && quizRelease)} older={!!draftUpdate} />)}
                 </div>}
                 <div className={styles.conversationHeading}><MessageSquare size={16} /><h2>Build conversation</h2><span>{demo ? "SIMULATED" : brand.assistant}</span></div>
                 <div className={styles.messages} aria-busy={isBuilding || action === "generate"}>
