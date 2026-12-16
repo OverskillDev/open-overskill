@@ -17,6 +17,10 @@ const sample = {
   },
 };
 const marker = "never-reprint-this";
+const appearance = {
+  ...sample.brand, mark: "CN", assistant: "Bryn", customColor: "#ABc345",
+  welcome: 'Welcome to our workshop: pick a class for your "coffee break" today.',
+};
 
 function run(t, input, ...args) {
   const dir = mkdtempSync(join(tmpdir(), "agency-handoff-"));
@@ -49,6 +53,46 @@ test("the CLI returns two canonical Admin files and the owner's stop point witho
   }
 });
 
+test("both workflows preserve a complete appearance including an intentionally blank mark", async t => {
+  const { loadBrandCodec } = await import("../scripts/agent-quiz.mjs");
+  for (const input of [
+    { brand: appearance, quiz: sample.quiz },
+    { workflow: "files-only", brand: { ...appearance, mark: "" }, quiz: sample.quiz },
+  ]) {
+    const { stdout, stderr, status } = run(t, JSON.stringify(input));
+    assert.equal(status, 0);
+    assert.equal(stderr, "");
+    const { workflow, files, defaultValues, stop } = JSON.parse(stdout);
+    assert.equal(workflow, input.workflow || "website");
+    assert.equal(stop, input.workflow ? "before_setup" : "at_unassigned_draft");
+    assert.deepEqual(defaultValues, { color: "iris" });
+    const profile = loadBrandCodec().decodeProfile(JSON.stringify(files.brand));
+    assert.deepEqual({ ...profile }, { ...input.brand, color: "iris", customColor: "#abc345" });
+    assert.deepEqual(files.quiz.content, sample.quiz);
+  }
+});
+
+test("a customized prompt requires every public field exactly once and accepts no installation settings", async () => {
+  const { prepareHandoff } = await import("../scripts/agent-handoff.mjs");
+  for (const request of [sample, { workflow: "files-only", ...sample }]) {
+    const handoff = changes => JSON.stringify({ ...request, brand: { ...appearance, ...changes } });
+    for (const input of [
+      ...Object.keys(appearance).map(key => handoff({ [key]: undefined })),
+      ...[
+        { mark: "ABCD" }, { assistant: "  " }, { welcome: marker + "@example.invalid" },
+        { assistant: "example.invalid" }, { welcome: "Visit example.invalid" }, { welcome: "alert(1)" },
+        { welcome: "a".repeat(81) }, { customColor: "#abc" }, { name: "example.invalid" },
+        { support: "help@example.invalid" }, { instructions: marker }, { dailyLimit: 20 },
+      ].map(handoff),
+      handoff({}).replace('"mark":', '"mark":"' + marker + '","m\\u0061rk":'),
+      handoff({}).replace('"customColor":', '"customColor":"' + marker + '","customColor":'),
+    ]) {
+      assert.throws(() => prepareHandoff(input), error =>
+        /public builder name|duplicate fields/.test(error.message) && !error.message.includes(marker));
+    }
+  }
+});
+
 test("malformed handoffs never produce a partial file or display the input", t => {
   const json = JSON.stringify({ workflow: "files-only", ...sample });
   for (const input of [
@@ -63,6 +107,8 @@ test("malformed handoffs never produce a partial file or display the input", t =
     JSON.stringify({ ...sample, workflow: null }),
     JSON.stringify({ ...sample, publish: true }),
     JSON.stringify({ ...sample, brand: { ...sample.brand, customColor: "#123456" } }),
+    JSON.stringify({ ...sample, brand: { ...appearance, welcome: marker + "@example.invalid" } }),
+    JSON.stringify({ ...sample, brand: appearance }).replace('"assistant":', '"assistant":"' + marker + '","assistant":'),
     JSON.stringify({ ...sample, brand: { name: "example.invalid" } }),
     JSON.stringify({ ...sample, quiz: { ...sample.quiz, cta: marker + "@example.invalid" } }),
     JSON.stringify({ ...sample, quiz: { ...sample.quiz, choices: [sample.quiz.choices[0]] } }),

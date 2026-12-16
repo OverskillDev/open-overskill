@@ -4,6 +4,7 @@ import { get } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 import { brandInputHint, demoPalette, planBrand, prepareBrand } from "./agency-brand.mjs";
+import { validateWebsiteBrand } from "./agent-handoff.mjs";
 
 const labels = {
   name: "Builder name", mark: "Initials", assistant: "Assistant name",
@@ -154,8 +155,8 @@ async function main() {
     const input = await readInput();
     const settings = planBrand(input);
     if (website) {
-      error = "Pass only the public builder name from the website brand object.";
-      if (!Object.hasOwn(input, "name") || Object.keys(input).length !== 1) throw new Error();
+      error = "Pass the original website brand object, with the public name alone or all four appearance fields.";
+      validateWebsiteBrand(input);
     }
     error = website ? "Cannot confirm website review. Check the port and matching starter guide. Stop before the sample tour." :
       "Cannot confirm the local demo. Check the port and run npm run doctor -- --customer.";

@@ -32,9 +32,12 @@ Open the extracted starter folder and [copy its setup prompt](SETUP_WITH_AN_AGEN
 
 Give your agent your public builder name, color and initials. It can preview a local brand with `npm run --silent agent:brand`, save it through Admin when requested, and prove that two fictional clients see separate quizzes. The [agent walkthrough](SETUP_WITH_AN_AGENT.md#save-a-local-brand-with-a-terminal) includes sample JSON and a recovery path. Local setup requires no model key, payment or invitation code.
 
-**Copied a prompt from the website?** Ask the agent to [check the builder name and quiz together](SETUP_WITH_AN_AGENT.md#check-a-copied-prompt). It can catch a missing answer before saving your brand. Choose **Files only** for two files you can inspect, or **Working demo** to try every answer in a private draft.
+**Starting on the website?** Enter your builder name and edit your quiz. Optionally open **Customize your brand** to set initials, an assistant name, a sign-in headline and an accent color. Leave the initials blank for the builder icon. Choose a task, select **Copy prompt** and paste it into your coding agent. It will [check your brand and quiz together](SETUP_WITH_AN_AGENT.md#check-a-copied-prompt) before saving anything.
 
-**Just want the two files?** [Prepare your builder brand](SETUP_WITH_AN_AGENT.md#prepare-a-brand-file-without-starting-the-builder) with `npm run --silent agent:brand -- --export` or the read-only MCP tool `prepare_agency_brand`. Ask your agent for a new `builder-brand.json` and a separate quiz file. You can review both together in Admin. No running server or sign-in is needed to prepare them.
+- **Files only** gives you `builder-brand.json` and `campaign.quiz.json` without starting a server. You can review them later in **Admin → Builder → Move a brand between builders → Import both files**.
+- **Working demo** saves the brand locally and tests every answer in a private draft. The agent gives you both files and the local Admin link. The unsaved quiz stays in the review tab. In a new tab or browser, open Admin, choose **Explore as Alice** if prompted, then **Templates → Import quiz** and select `campaign.quiz.json`. No client sees the draft.
+
+**Preparing files without a website prompt?** [Prepare your builder brand](SETUP_WITH_AN_AGENT.md#prepare-a-brand-file-without-starting-the-builder) with `npm run --silent agent:brand -- --export` or the read-only MCP tool `prepare_agency_brand`. Ask your agent for a new `builder-brand.json` and a separate quiz file. You can review both together in Admin. No running server or sign-in is needed to prepare them.
 
 Already have a client quiz in mind? [Turn your wording into a quiz file](SETUP_WITH_AN_AGENT.md#prepare-a-quiz-from-your-own-wording) with `npm run --silent agent:quiz` or the MCP tool `prepare_agency_quiz`. Review the draft in Admin before you choose who should see it.
 

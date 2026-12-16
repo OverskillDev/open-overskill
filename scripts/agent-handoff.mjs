@@ -12,6 +12,19 @@ function fields(value, names) {
     Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 }
 
+// Both the handoff and the local demo save must accept the same two shapes.
+// prepareBrand and planBrand also enforce Admin's profile and hex color rules.
+export function validateWebsiteBrand(input) {
+  const custom = fields(input, ["name", "mark", "assistant", "welcome", "customColor"]);
+  const { validPublicText } = loadCodec();
+  if ((!custom && !fields(input, ["name"])) || !validPublicText(input.name, 36) ||
+      (custom && ((input.mark !== "" && !validPublicText(input.mark, 3)) ||
+        !validPublicText(input.assistant, 28) || !validPublicText(input.welcome, 80)))) {
+    throw new HandoffError("Check the public name and appearance in the website prompt.");
+  }
+  return custom;
+}
+
 // Keep the original JSON intact until both import files have passed Admin's
 // checks. Sending each part separately loses duplicate fields and the workflow.
 export function prepareHandoff(json) {
@@ -24,16 +37,16 @@ export function prepareHandoff(json) {
     const filesOnly = input?.workflow === "files-only";
     problem = "Use exactly brand and quiz. Only Files only adds a workflow field set to files-only.";
     if (!fields(input, filesOnly ? ["workflow", "brand", "quiz"] : ["brand", "quiz"])) throw new Error();
-    problem = "Use just the public builder name in brand. Check the name and leave out links or private details.";
-    if (!fields(input.brand, ["name"]) || !loadCodec().validButtonText(input.brand.name)) throw new Error();
+    problem = "Use the public builder name alone or include mark, assistant, welcome and customColor together. Leave out links and private details.";
+    const custom = validateWebsiteBrand(input.brand);
     const brand = JSON.parse(prepareBrand(input.brand));
     problem = "Check the quiz wording and supply two to five distinct answers. Leave out links and private details.";
     const quiz = JSON.parse(prepareQuiz(Buffer.from(JSON.stringify(input.quiz))));
 
     // JSON.parse keeps the last value for a repeated key. Every valid input
-    // has the envelope keys, one name, five quiz fields and two per answer.
+    // has the envelope keys, validated brand fields, five quiz fields and two per answer.
     const keys = json.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1;
-    if (keys !== Object.keys(input).length + 1 + 5 + 2 * quiz.content.choices.length) {
+    if (keys !== Object.keys(input).length + Object.keys(input.brand).length + 5 + 2 * quiz.content.choices.length) {
       problem = "Remove duplicate fields or copy the original website prompt again.";
       throw new Error();
     }
@@ -41,7 +54,7 @@ export function prepareHandoff(json) {
     return {
       workflow: filesOnly ? "files-only" : "website",
       files: { brand, quiz },
-      defaultValues: { mark, assistant, welcome, color, customColor },
+      defaultValues: custom ? { color } : { mark, assistant, welcome, color, customColor },
       stop: filesOnly ? "before_setup" : "at_unassigned_draft",
     };
   } catch {

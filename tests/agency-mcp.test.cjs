@@ -167,11 +167,16 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     const files = localDemo.find(step => step.startsWith("Files only"));
     assert.match(files, /files-only.*prepare_agency_handoff.*before_setup.*structuredContent\.files\.brand.*structuredContent\.files\.quiz.*stop/i);
     assert.doesNotMatch(files, /plan_agency_setup|npm run|\/api\/|--apply/);
-    assert.match(localDemo.find(step => step.startsWith("Working demo")), /brand and quiz.*prepare_agency_handoff.*at_unassigned_draft.*Use the website prompt.*unsaved, unassigned/i);
+    const demo = localDemo.find(step => step.startsWith("Working demo"));
+    assert.match(demo, /brand and quiz.*prepare_agency_handoff.*at_unassigned_draft.*Use the website prompt.*unsaved, unassigned/i);
     assert.ok(localDemo.some(step => /two-client tour.*separately requested/i.test(step)));
     const plan = await call("plan_agency_setup", { name: "Harborlight Studio" });
     assert.match(plan.prerequisites, /Files only.*stop before setup/i);
     assert.match(plan.walkthrough.join(" "), /Working demo.*website prompt.*workflow=website.*unsaved, unassigned/);
+    assert.match(plan.walkthrough.join(" "), /original validated brand object on stdin.*Do not pass the exported files.brand/);
+    for (const text of [demo, plan.walkthrough.join(" ")]) {
+      assert.match(text, /brand is saved locally.*draft stays in this tab.*Explore as Alice → Templates → Import quiz → campaign.quiz.json/);
+    }
     await call("plan_agency_setup", { workflow: "files-only", name: "Harborlight Studio" }, true);
   });
 
@@ -183,11 +188,18 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
       title: "First workout", headline: "Find your class", question: "What do you enjoy?", cta: "Find times",
       choices: [{ label: "Music", result: "Try a dance class." }, { label: "Weights", result: "Try strength training." }],
     };
-    const files = { brand: await call("prepare_agency_brand", brand), quiz: await call("prepare_agency_quiz", quiz) };
-    for (const input of [{ brand, quiz }, { workflow: "files-only", brand, quiz }]) {
+    const custom = { ...brand, mark: "", assistant: "Dawn", welcome: "Find your next class", customColor: "#5Ac842" };
+    const preparedQuiz = await call("prepare_agency_quiz", quiz);
+    for (const input of [
+      { brand, quiz }, { workflow: "files-only", brand, quiz },
+      { brand: custom, quiz }, { workflow: "files-only", brand: custom, quiz },
+    ]) {
       const json = JSON.stringify(input, null, 2);
       const report = await handoff(json);
-      assert.deepEqual(report.files, files);
+      const profile = await call("prepare_agency_brand", input.brand);
+      assert.deepEqual(report.files, { brand: profile, quiz: preparedQuiz });
+      const { mark, assistant, welcome, color, customColor } = profile;
+      assert.deepEqual(report.defaultValues, input.brand === custom ? { color } : { mark, assistant, welcome, color, customColor });
       assert.equal(report.workflow, input.workflow || "website");
       assert.equal(report.stop, input.workflow ? "before_setup" : "at_unassigned_draft");
       const cli = execFileSync(process.execPath, [join(root, "scripts/agent-handoff.mjs")], {
@@ -201,6 +213,10 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
       JSON.stringify({ brand: { name: marker }, quiz: { ...quiz, choices: [] } }),
       JSON.stringify({ brand: { name: marker + "@example.invalid" }, quiz }),
       JSON.stringify({ brand, quiz }).replace('"name":', '"name":"' + marker + '","name":'),
+      JSON.stringify({ brand: { ...brand, mark: "CS" }, quiz }),
+      JSON.stringify({ brand: { ...custom, welcome: marker + "@example.invalid" }, quiz }),
+      JSON.stringify({ workflow: "files-only", brand: { ...custom, support: "help@example.invalid" }, quiz }),
+      JSON.stringify({ workflow: "files-only", brand: custom, quiz }).replace('"welcome":', '"welcome":"' + marker + '","w\\u0065lcome":'),
     ]) {
       const error = await handoff(json, true);
       assert.equal(typeof error, "string");

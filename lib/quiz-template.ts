@@ -34,8 +34,12 @@ export function validCampaignLink(s: string): boolean {
 }
 
 export function validButtonText(s: string): boolean {
+  return validPublicText(s, 42);
+}
+
+export function validPublicText(s: string, max: number): boolean {
   try {
-    text(s, "button text", 42);
+    text(s, "display text", max);
     return true;
   } catch (error) {
     if (error instanceof QuizValidationError) return false;
