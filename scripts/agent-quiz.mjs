@@ -4,37 +4,43 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
-// Use the same file codec as Admin. Only compile the two bundled pure modules,
-// on first use. No configuration, customer store or server is needed.
-let codec;
+// Load only the bundled presentation and file codecs used by Admin, on first
+// use. No configuration, customer store or server is needed.
+let shared, codec, brandCodec;
 class QuizInputError extends Error {}
 
-function loadCodec() {
+function load(filename, dependencies) {
   const ts = createRequire(import.meta.url)("typescript");
-  function load(filename, dependencies) {
-    const file = fileURLToPath(new URL(filename, import.meta.url));
-    const source = ts.transpileModule(readFileSync(file, "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText;
-    const exports = {};
-    vm.runInNewContext(source, {
-      exports, URL, Uint8Array, TextDecoder,
-      require(name) {
-        if (!Object.hasOwn(dependencies, name)) throw new Error("Unexpected quiz dependency");
-        return dependencies[name];
-      },
-    }, { filename: file, timeout: 1_000 });
-    return exports;
-  }
-  const shared = load("../lib/white-label.ts", {});
-  return load("../lib/quiz-template.ts", { "./white-label": shared });
+  const file = fileURLToPath(new URL(filename, import.meta.url));
+  const source = ts.transpileModule(readFileSync(file, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(source, {
+    exports, URL, Uint8Array, TextDecoder, TextEncoder,
+    require(name) {
+      if (!Object.hasOwn(dependencies, name)) throw new Error("Unexpected codec dependency");
+      return dependencies[name];
+    },
+  }, { filename: file, timeout: 1_000 });
+  return exports;
+}
+
+function loadCodec() {
+  shared ??= load("../lib/white-label.ts", {});
+  return codec ??= load("../lib/quiz-template.ts", { "./white-label": shared });
+}
+
+export function loadBrandCodec() {
+  const quiz = loadCodec();
+  return brandCodec ??= load("../lib/agency-brand-profile.ts", { "./white-label": shared, "./quiz-template": quiz });
 }
 
 // Keep raw JSON until the importer has checked for duplicate and unknown
 // fields. No recipient, URL or identity belongs in the resulting file.
 export function prepareQuiz(bytes) {
   try {
-    codec ??= loadCodec();
+    loadCodec();
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const file = Buffer.from('{"format":"open-overskill-quiz","version":1,"content":' + text + '}');
     const quiz = codec.parseQuizFile(file);
@@ -50,7 +56,7 @@ async function main() {
     if (process.argv.length !== 2 || process.stdin.isTTY) {
       throw new QuizInputError("Send one quiz content object on standard input, without command arguments.");
     }
-    codec = loadCodec();
+    loadCodec();
     const chunks = [];
     let length = 0;
     for await (const chunk of process.stdin) {

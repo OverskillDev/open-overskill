@@ -81,6 +81,25 @@ test("website plan requests only its own workflow, confirms plain Admin and show
   assert.deepEqual(probe.calls, [["GET", website]]);
 });
 
+test("brand export errors identify the field before planning or applying against a demo", async t => {
+  const probe = await localProbe(t);
+  probe.status = 503; // Even a broken demo must never receive an unexportable plan.
+  for (const [field, value, flags] of [
+    ["name", "Studio @ " + canary, ["--workflow", "website"]],
+    ["name", "\ufeff" + canary, ["--workflow", "website", "--apply"]],
+    ["mark", "@FS", ["--apply"]],
+    ["assistant", "<" + canary + ">", []],
+    ["welcome", "Visit www.example.invalid/" + canary, ["--apply"]],
+  ]) {
+    const report = await run(["--port", probe.port, ...flags], JSON.stringify({ [field]: value }), 1);
+    assert.deepEqual(probe.calls, []);
+    assert.equal(report.status, "error");
+    assert.ok(report.error.includes("Check " + field + " for brand export"));
+    assert.ok(!JSON.stringify(report).includes(value));
+    assert.deepEqual(Object.keys(report).sort(), ["error", "status"]);
+  }
+});
+
 test("website requests reject old servers and unsafe plans before any browser action", async t => {
   const probe = await localProbe(t);
   const args = ["--workflow", "website", "--port", probe.port];

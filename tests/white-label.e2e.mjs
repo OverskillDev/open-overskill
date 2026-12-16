@@ -709,6 +709,24 @@ function creatorMeter({paid,reversal,meter:{spent,held,fault,otherCredits=0}}) {
   };
 }
 
+async function checkDraftHelp(page,link,drafts) {
+  const here=page.url();
+  assert.equal(await link.getAttribute("target"),"_blank");
+  assert.match(await link.getAttribute("title"),/new tab/);
+  const [guide]=await Promise.all([page.waitForEvent("popup"),link.click()]);
+  try {
+    await guide.getByRole("heading",{name:"How can we help?"}).waitFor();
+    assert.equal(guide.url(),new URL("/help",here).href);
+    assert.equal(await guide.evaluate(()=>window.opener===null && !document.referrer),true);
+    for(const tab of [page,guide]){
+      const state=await tab.evaluate(()=>JSON.stringify([location.href,localStorage,sessionStorage,history.state]));
+      for(const text of drafts) assert.ok(!state.includes(text));
+    }
+  } finally { await guide.close(); }
+  await page.bringToFront();
+  assert.equal(page.url(),here);
+}
+
 async function verifyCreatorMeter(page,state) {
   const meter=state.meter, sidebar=page.locator("#workspace-balance");
   const amount=value=>sidebar.locator("strong").filter({hasText:new RegExp("^\\s*"+value+"(?:\\s*credits)?\\s*$","i")}).waitFor();
@@ -895,6 +913,7 @@ async function verifyCreatorMeter(page,state) {
   assert.ok(await button(page,"Publish").isEnabled());
   await button(page,"View existing credit packs").click();
   await button(page,"Buy existing pack").waitFor();
+  await checkDraftHelp(page,receiptCard(page).getByRole("link",{name:"Get billing help"}),["Another change"]);
   await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
   await saved.click();
   await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
@@ -3287,6 +3306,20 @@ test("local agency brand portability keeps installation settings and requires an
   let file;
   await run(t,{scenario:async (source,_,origin)=>{
     await admin(source,origin);
+    // Older demos could save brand text that is unsuitable for transfer.
+    await field(source,"Builder name").fill("Studio @ Main");
+    await save(source);
+    await expand(source);
+    const unexpected=[];
+    const track=file=>unexpected.push(file.suggestedFilename());
+    source.on("download",track);
+    await button(source,"Download brand").click();
+    const advice=source.getByRole("alert").filter({hasText:"Check Builder name before downloading"});
+    await advice.waitFor();
+    assert.doesNotMatch(await advice.innerText(),/Studio @ Main/);
+    assert.equal(await field(source,"Builder name").inputValue(),"Studio @ Main");
+    assert.deepEqual(unexpected,[]);
+    source.off("download",track);
     await field(source,"Builder name").fill(brand.name);
     await field(source,"Initials").fill(brand.mark);
     await field(source,"Sign-in headline").fill(brand.welcome);
@@ -4110,13 +4143,15 @@ async function verifyUnsentAppDrafts(_owner,page,origin) {
   const first="Referral tracker", second="Client calendar";
   const firstDraft="Show the referral source", secondDraft="Show the next appointment";
   const prompt=page.locator("#edit-prompt");
+  const idea=page.getByLabel("Describe your new app");
+  const ideaDraft="Offer a second consultation";
+  const help=page.getByRole("link",{name:"Help",exact:true});
   const sent=[];
   page.on("request",request=>{
     if(request.method()==="POST" && request.url()===origin+"/api/workspace/generate") sent.push(request.postDataJSON().prompt);
   });
   const preview=title=>page.frameLocator('iframe[title="App preview"]').locator("p").filter({hasText:title}).waitFor();
   const create=async title=>{
-    const idea=page.getByLabel("Describe your new app");
     assert.equal(await idea.inputValue(),"");
     await idea.fill(title);
     await button(page,"Build app").click();
@@ -4132,6 +4167,13 @@ async function verifyUnsentAppDrafts(_owner,page,origin) {
   await page.goto(origin+"/workspace");
   await signIn();
   await button(page,"Create demo workspace").click();
+  await idea.waitFor();
+  assert.equal(await help.getAttribute("target"),null);
+  await idea.fill(ideaDraft);
+  await checkDraftHelp(page,help,[ideaDraft]);
+  assert.equal(await idea.inputValue(),ideaDraft);
+  await idea.fill("");
+  assert.equal(await help.getAttribute("target"),null);
   await create(first);
   await prompt.fill(firstDraft);
   await button(page,"Your apps").click();
@@ -4140,6 +4182,8 @@ async function verifyUnsentAppDrafts(_owner,page,origin) {
   await button(page,"Your apps").click();
   await reopen(first,firstDraft);
   await button(page,"Credits & account").click();
+  await page.getByRole("heading",{name:"Your account",exact:true}).waitFor();
+  await checkDraftHelp(page,help,[firstDraft,secondDraft]);
   await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
   await reopen(first,firstDraft);
   await button(page,"Your apps").click();
@@ -4147,6 +4191,7 @@ async function verifyUnsentAppDrafts(_owner,page,origin) {
   await button(page,"Sign out").click();
   await signIn();
   await reopen(first,"");
+  assert.equal(await help.getAttribute("target"),null);
   await button(page,"Your apps").click();
   await reopen(second,"");
   assert.deepEqual(sent,[first,second],"only the two explicit builds should be submitted");

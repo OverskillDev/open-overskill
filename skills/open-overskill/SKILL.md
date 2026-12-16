@@ -31,6 +31,8 @@ Use `--workflow website --port PORT` on both brand commands. Check `defaultValue
 
 ## 3. Brand the demo
 
+If the CLI or MCP flags a brand export field, stop before saving. Ask for approved public wording for that field without quoting the rejected value. Keep @ signs, URLs and markup out of the name, initials, assistant name and headline. A support address belongs in `support` and stays with this installation. Repeat the preview before saving.
+
 Use public brand details from the request. If none were provided, use Forma Studio as an explicit example. With the server running, pipe a JSON object to `npm run --silent agent:brand`. A plan changes nothing. Check `defaultValues` for omitted fields. To save when the user asked for local setup, pass the same object to `npm run --silent agent:brand -- --apply`. Keep a previous brand intact on conflict. Verify the result after reload on both the workspace and help pages. Check the Powered by Overskill attribution. Upload a public logo through Admin if supplied.
 
 An optional local MCP client can start `node scripts/agency-mcp.mjs` from the installed starter. Use `agency_capabilities`, `read_agency_guide` or `plan_agency_setup`. MCP alone cannot save a brand. Keep the settings object separate from the rest of the response.

@@ -104,7 +104,7 @@ serveStdio(() => {
 
   server.registerTool("plan_agency_setup", {
     title: "Plan a branded local demo",
-    description: "Validate public Admin fields and return a dry run. Omitted fields use fictional demo values. No commands run or settings change.",
+    description: "Check that public brand text can be exported from Admin and return a dry run. Use the support field for the local help email. Omitted fields use fictional demo values. No commands run or settings change.",
     annotations,
     inputSchema: brandInput,
     outputSchema: z.object({

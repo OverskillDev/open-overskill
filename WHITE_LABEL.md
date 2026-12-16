@@ -148,6 +148,8 @@ Keep both original files. The quiz draft stays in this tab until you share it. I
 
 **Moving only the brand**
 
+**If Download brand flags a field**, check the saved wording with the owner. Use one line of public text without @ signs, links, markup or private details. Put the help address under **Support email**. Changing the saved brand also changes what clients see on this builder. To keep the original wording here, enter the approved brand manually in the other builder.
+
 1. In the original builder, open **Admin → Builder → Move a brand between builders**. Save or discard any edits first. Choose **Download brand**. The file contains the saved builder name, initials, headline, assistant name, palette and optional hex color. Read the text before sharing it.
 2. In the destination, check the workspace and choose **Import brand** in the same section. Open `builder-brand.json`. Compare the current and proposed values. **Cancel import** leaves the form alone. **Use in preview** fills in the form for review.
 3. Keep or replace the destination logo. A saved logo takes precedence over initials. Check the support mailbox, limits and design instructions separately. Choose **Save changes** when ready, or **Discard**. If another administrator saved changes, compare their values before continuing.
@@ -295,6 +297,10 @@ A support notice does not reveal the reason. An email match alone can never conn
 Open **Your apps → Refresh**. Each check reads the original jobs for up to four pending builds or publications and refreshes your balance. If more are pending, refresh again. A status check uses no build credits and starts no new request. Open the app to see the latest preview or check the public link before sharing it.
 
 **Status unavailable** means the check failed. Keep the saved app and try Refresh again. **Needs review** means a submission needs its own receipt check. Follow the instructions on that request before trying to build, pay or publish again.
+
+### Can I get help without losing my edits?
+
+With an unsent idea or edit, **Help** opens in a separate tab. Return to the original workspace tab to finish. Text you haven’t sent stays in that tab. Closing it, reloading it or signing out discards that text. Your saved apps remain available.
 
 ### What if a second tab changed the app?
 

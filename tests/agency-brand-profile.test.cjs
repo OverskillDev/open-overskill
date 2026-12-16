@@ -42,6 +42,25 @@ test("a saved builder exports only the six presentation fields and the profile h
   assert.equal(encodeProfile({ ...settings, ...decodeProfile(text) }), text);
 });
 
+test("brand plans from the CLI and MCP use the same portable fields as Admin", async () => {
+  const { planBrand } = await import("../scripts/agency-brand.mjs");
+  for (const input of [
+    {}, { name: "Café Studio" },
+    { name: "Café Studio", mark: "山", assistant: "Fern", welcome: "Choose your class 🌱", support: "team@example.invalid" },
+    { name: "A".repeat(36), mark: "ABC", assistant: "B".repeat(28), welcome: "C".repeat(80), customColor: "#ABc345" },
+  ]) {
+    const plan = planBrand(input);
+    const { name, mark, assistant, welcome, customColor } = plan;
+    const text = encodeProfile({ ...plan, color: "iris" });
+    assert.deepEqual(decodeProfile(text), { name, mark, assistant, welcome, customColor, color: "iris" });
+    assert.ok(!text.includes(plan.support));
+  }
+  for (const bad of ["\ufeffHello", "Title\u2028", "Hello\u200b", "Hi\ud800", "name@example.invalid", "<b>Hi</b>", "https://example.invalid"]) {
+    rejects(() => encodeProfile({ ...settings, welcome: bad }));
+    assert.throws(() => planBrand({ welcome: bad }));
+  }
+});
+
 test("all presets round trip without a hex override, including an empty mark and multilingual copy", () => {
   const { palettes } = load("white-label");
   for (const color of Object.keys(palettes)) {

@@ -17,6 +17,10 @@ function serverCopy(t) {
   for (const file of ["agency-brand.mjs", "agency-mcp.mjs", "agent-quiz.mjs"]) {
     fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
   }
+  fs.mkdirSync(join(copy, "lib"));
+  for (const file of ["agency-brand-profile.ts", "quiz-template.ts", "white-label.ts"]) {
+    fs.copyFileSync(join(root, "lib", file), join(copy, "lib", file));
+  }
   fs.symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
   return copy;
 }
@@ -106,6 +110,23 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
 });
 
 for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("brand export errors stay private and an agent can correct the plan in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    for (const [field, value] of [
+      ["name", "Studio @ Main"], ["mark", "@FS"], ["assistant", "@" + marker],
+      ["welcome", "Visit www.example.invalid/" + marker], ["welcome", "\ufeff" + marker],
+    ]) {
+      const error = await call("plan_agency_setup", { [field]: value }, true);
+      assert.ok(error.includes("Check " + field + " for brand export"));
+      assert.ok(!error.includes(value));
+    }
+    const { planBrand } = await import("../scripts/agency-brand.mjs");
+    const input = { name: "Café Studio", mark: "山", assistant: "Fern", welcome: "Choose your class 🌱", support: "team@example.invalid" };
+    const plan = await call("plan_agency_setup", input);
+    assert.equal(plan.dryRun, true);
+    assert.deepEqual(plan.settings, planBrand(input));
+  });
+
   test("agents distinguish setup support from interrupted setup in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const section = "Help a client finish workspace setup";

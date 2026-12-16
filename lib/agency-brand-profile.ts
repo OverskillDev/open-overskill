@@ -25,13 +25,25 @@ function line(value: unknown, max: number, allowEmpty = false): string {
   return value.trim();
 }
 
-export function validProfileName(value: string) {
+const textLimits = {name: 36, mark: 3, assistant: 28, welcome: 80} as const;
+type ProfileText = keyof typeof textLimits;
+
+function profileLine(key: ProfileText, value: unknown) {
+  return line(value, textLimits[key], key === "mark");
+}
+
+// Share the exact Download brand checks with Admin and agent setup.
+export function validProfileText(key: ProfileText, value: string) {
   try {
-    line(value, 36);
+    profileLine(key, value);
     return true;
   } catch {
     return false;
   }
+}
+
+export function validProfileName(value: string) {
+  return validProfileText("name", value);
 }
 
 function appearance(value: Record<string, unknown>): AgencyProfile {
@@ -39,8 +51,8 @@ function appearance(value: Record<string, unknown>): AgencyProfile {
   const hex = value.customColor;
   if (!Object.hasOwn(palettes, color) || (hex !== undefined && !validBrandColor(hex))) invalid();
   return {
-    name: line(value.name, 36), mark: line(value.mark, 3, true),
-    assistant: line(value.assistant, 28), welcome: line(value.welcome, 80),
+    name: profileLine("name", value.name), mark: profileLine("mark", value.mark),
+    assistant: profileLine("assistant", value.assistant), welcome: profileLine("welcome", value.welcome),
     color: color as AgencyProfile["color"],
     ...(hex !== undefined ? { customColor: hex.toLowerCase() } : {}),
   };
