@@ -69,8 +69,7 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [feedback,setFeedback] = useState("");
-  const pilotStep = restoredPilot ? "Checkout stays closed after a restore." + (returning ? " Review existing purchases in Credits & account." : "")
-    : pilotRole === "pack_review" ? "Review pack prices in Credits & account. Wait for approval before buying."
+  const pilotStep = pilotRole === "pack_review" ? "Review pack prices in Credits & account. Wait for approval before buying."
     : pilotRole === "quiz_only" ? "This is a quiz-only account. There’s nothing to buy." + (returning ? " See Credits & account for your balance." : "")
     : undefined;
   const guidance = returning
@@ -79,7 +78,14 @@ function InvitationMessage({brand, returning, disabled, pilotRole, restoredPilot
   const quizStep = returning
     ? "Try a shared quiz for free."
     : "Setup is free. You start with 0 credits. Open Your apps to try a shared quiz for free." + (pilotRole === "pack_review" ? " AI builds use paid credits." : "");
-  const message = (setupHeld ? [
+  const message = (restoredPilot ? [
+    "Review your account with "+brand.name+".",
+    workspaceAddress(),
+    "Choose Continue securely with the same verified account. If you see Check account, use it to confirm who is signed in.",
+    "This copy comes from a backup. If your workspace is here, check Your apps and Credits & account. If anything is missing, share your account reference with us privately.",
+    "You can’t create a new workspace here. Checkout stays closed after a restore. Don’t pay again.",
+    "Need help? Contact "+brand.support,
+  ] : setupHeld ? [
     "Let’s check your workspace setup with "+brand.name+".",
     workspaceAddress(),
     "Choose Continue securely and use the same verified account. Choose Check workspace status. If you still need help, share your account reference privately with us.",
@@ -468,7 +474,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
           identity.loginAvailable ? <a className={s.cta} href="/api/customer/login?return=admin">Sign in securely</a> : <a href="/white-label#setup">Connect identity first</a>}</div>}
       {report?.restoredPilot && <section id="restored-pilot" className={s.recoveryNotice} role="status">
         <h2>Restored pilot</h2>
-        <p>Purchases, app builds, edits and publishing stay closed on this copy. Reinviting a client lets them review saved work without restoring spending approval.</p>
+        <p>New workspaces, purchases, app builds, edits and publishing stay closed on this copy. Reinviting a client lets them review saved work without restoring spending approval.</p>
         <p>Check the client list, pauses and outstanding payments with your support team before you reinvite anyone.</p>
         <a className={s.inline} href="/help#restored-pilot">Recovery help <ChevronRight size={15} aria-hidden="true"/></a>
       </section>}
@@ -706,7 +712,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
           <div className={s.creatorGuide}>
             <p>Build requests include edits and pending submissions. They reset at midnight UTC and count separately from credits. The saved app limit still allows edits. In supervised pilots, each edit needs separate approval.</p>
-            <p>{report.restoredPilot ? "Confirm access with each client. Reinviting leaves existing pauses in place. Checkout, builds, edits and publishing remain closed here." : report.invitations ? "Pause blocks new purchases, builds and publishing. Clients can still sign in to review their work. Remove access signs them out. Reinviting keeps any pause in place." : "Pausing blocks new setup, purchases, builds and publishing. Open checkouts and pending work can continue. Creators keep their apps and credits."}</p>
+            <p>{report.restoredPilot ? "Confirm access with each client. Reinviting leaves existing pauses in place. New workspaces, checkout, builds, edits and publishing remain closed here." : report.invitations ? "Pause blocks new purchases, builds and publishing. Clients can still sign in to review their work. Remove access signs them out. Reinviting keeps any pause in place." : "Pausing blocks new setup, purchases, builds and publishing. Open checkouts and pending work can continue. Creators keep their apps and credits."}</p>
           </div>
           <form role="search" aria-label="Find a client" className={s.finder} onSubmit={event=>{
             event.preventDefault();

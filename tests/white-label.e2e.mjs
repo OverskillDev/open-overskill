@@ -1255,14 +1255,17 @@ async function continueFromReceipt(page,state) {
 
 // Exercise the same authenticated mutation boundary even when a supervised
 // workspace intentionally offers no button for the action.
-async function pilotRefusal(page,userId,path,input,action) {
+function pilotRefusal(page,userId,path,input,action) {
+  return workspaceRefusal(page,userId,path,input,"supervised_"+action+"_closed");
+}
+async function workspaceRefusal(page,userId,path,input,code) {
   const result=await page.evaluate(async ({userId,path,input})=>{
     const reply=await fetch("/api/workspace/"+path,{method:"POST",
       headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":userId},
       body:JSON.stringify(input)});
     return {status:reply.status,code:(await reply.json()).code};
   },{userId,path,input});
-  assert.deepEqual(result,{status:403,code:"supervised_"+action+"_closed"});
+  assert.deepEqual(result,{status:403,code});
 }
 
 async function verifyWaitingForPayment(page,state) {
@@ -1381,7 +1384,7 @@ async function verifyPilotPayment(page,state,restart) {
   await page.getByLabel("Describe your new app").waitFor();
 }
 
-async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot}) {
+async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open}) {
   const withApp=restorePilot==="app";
   if(withApp) {
     await page.getByLabel("Describe your new app").fill("Garden planner");
@@ -1444,6 +1447,53 @@ async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,
   await button(owner,"Reinvite Northwind").click();
   await button(owner,"Remove access for Northwind").waitFor();
   await button(owner,"Reinvite Cedar").waitFor();
+
+  // The signed backup has Northwind's workspace but predates Cedar's setup.
+  // Restoring access cannot authorize creating a replacement on this copy.
+  await button(owner,"Reinvite Cedar").click();
+  await button(owner,"Remove access for Cedar").waitFor();
+  for(const label of ["Northwind","Cedar"]) {
+    const message=await owner.getByRole("article",{name:label,exact:true}).getByLabel("Message to client").inputValue();
+    assert.match(message,/same verified account.*backup.*account reference.*can’t create a new workspace/s);
+    assert.doesNotMatch(message,/Create workspace|finish setup|0 credits|buy a pack|paid credits/i);
+  }
+  await owner.goto("about:blank");
+  state.subject="second";
+  const peer=await open(withApp?1360:390);
+  const requests=[];
+  peer.on("request",req=>{
+    if(req.method()==="POST" && req.url()===origin+"/api/workspace/provision") requests.push(req.url());
+  });
+  await peer.goto(origin+"/workspace");
+  await peer.getByRole("link",{name:"Continue securely"}).click();
+  const recovery=peer.locator("#supervised-pilot");
+  await recovery.getByRole("heading",{name:"Restored pilot",exact:true}).waitFor();
+  assert.equal(await recovery.getByRole("link",{name:"Recovery help"}).getAttribute("href"),"/help#restored-pilot");
+  assert.equal(await button(peer,"Create workspace").count(),0);
+  const missing=peer.getByRole("region",{name:"Check your original workspace",exact:true});
+  await button(missing,"Copy reference").waitFor();
+  await snapshot(peer,withApp?"agency-restore-missing-desktop":"agency-restore-missing-mobile");
+  await Promise.all([
+    peer.waitForResponse(r=>r.url()===origin+"/api/workspace" && r.request().method()==="GET" && r.status()===200),
+    button(missing,"Check workspace status").click(),
+  ]);
+  await missing.waitFor();
+  assert.deepEqual(requests,[]);
+  const pending=await browserRead(peer,"/api/workspace");
+  assert.notEqual(pending.user.id,before.user.id);
+  assert.equal(pending.provisioned,false);
+  assert.equal(pending.limits.supervised.restored,true);
+  assert.deepEqual(pending.apps,[]);
+  const priorCalls=state.calls.length;
+  await workspaceRefusal(peer,pending.user.id,"provision",{},"pilot_restored");
+  assert.deepEqual(state.calls.slice(priorCalls),[],"Restored setup must stop before any Core request");
+  assert.deepEqual(requests,[origin+"/api/workspace/provision"]);
+  const stillPending=await browserRead(peer,"/api/workspace");
+  assert.equal(stillPending.provisioned,false);
+  assert.equal(stillPending.setupStatus,pending.setupStatus);
+  assert.equal(state.calls.filter(p=>p==="partner/teams").length,1);
+  assert.equal(state.created,1);
+  await peer.context().close();
 
   state.subject="creator";
   await login.click();
@@ -6312,7 +6362,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           if(stage) await page.locator("#supervised-pilot").waitFor();
         };
         await verifyPilotPayment(page,state,restart);
-        if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot});
+        if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
           await verifyPrivateDraft(page,state,origin,open);
           await verifyPilotContinuation(page,state,origin,restart);

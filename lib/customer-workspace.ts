@@ -114,12 +114,14 @@ export function publicWorkspaceApp(app: CustomerApp) {
   return redactSecrets(hideDraftOrigins(payload), [process.env.OVERSKILL_PARTNER_API_KEY || "", getCustomerStore().getCreator(app.userId).key || ""]) as typeof payload;
 }
 
+const restoredSetupMessage = "Workspace creation is closed on this restored copy. Ask your agency to check your original account.";
+
 export function workspaceSession(user: CustomerRecord): PilotSession {
   const db = getCustomerStore();
   const creator = db.getCreator(user.id);
   if (creator.state !== "ready" || !creator.key || !creator.provisioned) {
-    throw new PilotError(409, "workspace_required", creator.state === "unprovisioned"
-      ? "Set up your workspace first." : "Workspace setup needs reconciliation before it can continue.");
+    throw new PilotError(409, "workspace_required", db.restoredPilot ? restoredSetupMessage :
+      creator.state === "unprovisioned" ? "Set up your workspace first." : "Workspace setup needs reconciliation before it can continue.");
   }
   if (user.mode === "live") requireCurrentCreatorCredential(creator.provisioned);
   const apps = db.listApps(user.id);
@@ -239,6 +241,9 @@ export async function provisionWorkspace(req: Request, user: CustomerRecord) {
   const db = getCustomerStore();
   const previous = db.getCreator(user.id);
   if (previous.state === "ready") return { provisioned: true, simulated: user.mode === "demo" };
+  // A backup may predate a successful workspace creation in Core.
+  // Check the installation-wide restore marker before any remote check or claim.
+  if (db.restoredPilot) throw new PilotError(403, "pilot_restored", restoredSetupMessage);
   if (user.mode === "live" && (!user.emailVerified || !user.email)) throw new PilotError(403, "verified_identity_required", "Verify your email with the sign-in provider before setting up a workspace.");
   await checkCreatorWrite(req, user);
   if (!db.claimProvisioning(user.id)) throw new PilotError(409, "provisioning_pending", "Workspace setup is pending reconciliation. No duplicate workspace was requested.");
