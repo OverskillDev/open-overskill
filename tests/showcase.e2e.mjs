@@ -417,14 +417,24 @@ test("installed agency can keep one playable quiz for Admin and offers JSON for 
   await snapshot(page,"agency-import-setup-390");
   await agency.getByText("Edit this client’s quiz",{exact:true}).click();
   await agency.getByLabel("Quiz headline",{exact:true}).fill("Find your first consultation");
+  await agency.getByLabel("Quiz question",{exact:true}).fill("What would you like to design?");
+  await agency.getByText("Edit answers and results",{exact:true}).click();
+  await agency.getByLabel("Answer 1",{exact:true}).fill("A new logo");
+  await agency.getByLabel("Result 1",{exact:true}).fill("Book a branding session.");
   const [playable] = await Promise.all([page.waitForEvent("download"),button(agency,"Download offline quiz").click()]);
   assert.equal(playable.suggestedFilename(),"northwind-design-first-appointment.html");
   assert.match(readFileSync(await playable.path(),"utf8"),/<h1>Find your first consultation<\/h1>/);
+  for(const wording of ["What would you like to design?","A new logo","Book a branding session."]) {
+    assert.ok(readFileSync(await playable.path(),"utf8").includes(wording));
+  }
   await agency.getByText(/Open the file to play the quiz, or choose Import quiz/).waitFor();
   await agency.getByText("Need a JSON file?",{exact:true}).click();
   const [file] = await Promise.all([page.waitForEvent("download"),button(agency,"Download quiz data (JSON)").click()]);
   assert.equal(file.suggestedFilename(),"consultation-first-appointment.quiz.json");
-  assert.equal(JSON.parse(readFileSync(await file.path(),"utf8")).content.headline,"Find your first consultation");
+  const copy=JSON.parse(readFileSync(await file.path(),"utf8")).content;
+  assert.equal(copy.headline,"Find your first consultation");
+  assert.equal(copy.question,"What would you like to design?");
+  assert.deepEqual(copy.choices[0],{label:"A new logo",result:"Book a branding session."});
   await agency.getByText(/Prepared .*Import quiz.*check the headline/).waitFor();
   await link(page.locator("#access"),"See quiz setup").click();
   await page.waitForURL(url=>url.hash==="#setup");
