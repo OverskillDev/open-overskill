@@ -842,7 +842,7 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
         consistentRefusal(pending, key, result.json)) {
       db.finishAppWrite(user.id, pending, app);
       throw new PilotError(result.status, "publication_rejected", db.boundedAgency
-        ? "Publication was declined. Ask your agency to check the original request before trying again."
+        ? "Publication was declined. Ask your agency to check the original request. Don’t pay or submit again."
         : "Publication was declined. Check this app and your workspace access before publishing again.");
     }
     throw new PilotError(502, "deployment_unconfirmed", "Publication was not confirmed. Refresh the app before attempting another request.");

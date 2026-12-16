@@ -1550,6 +1550,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const stageMatches = supervised?.build === "used" && stage?.state === "one" &&
     activeApp?.id === stage.appId && activeApp.jobId === stage.expectedJobId && activeApp.privatePreview &&
     activeApp.status?.status === "completed" && activeApp.deployState === "idle" && !activeAttention;
+  // A spent approval proves only that the attempt was used. Keep receipt,
+  // refund and link checks authoritative, including after a page refresh.
+  const publishApprovalUsed = supervised?.build === "used" && stage?.stage === "publish" &&
+    stage.state === "used" && activeApp?.id === stage.appId && activeApp.jobId === stage.expectedJobId &&
+    activeApp.status?.status === "completed" && activeApp.deployState === "idle" && !activeApp.publishedUrl &&
+    !activeApp.publicationRef && !activeApp.publicationFailed && !reviewRequired && !uncertainWrite &&
+    !appLoading && !pollError && action !== "publish";
   const pilotEdit = stageMatches && stage?.stage === "edit";
   const reviewOnHold = stageMatches && stage?.stage === "publish" && !!pollError;
   const showPublish = stageMatches && stage?.stage === "publish" && settledPack && !actionsOnHold && action!=="publish" && !pollError;
@@ -1728,6 +1735,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : "You can try a quiz for free after setup. There’s nothing to buy."
           : publishedUrl ? "Open the public link in a signed-out browser. Check the content and every destination before sharing it."
           : awaitingPublish ? "Publication is pending. Wait for the public link before sharing anything."
+          : publishApprovalUsed ? <span data-testid="publish-support"><strong>Publishing approval used.</strong> There’s no confirmed link to share. Ask your agency to check the original request. Don’t pay or submit again.{" "}
+            <a href="/help#publish-support">What to send your agency</a></span>
           : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
             <>You’ve reached the daily build limit. Edits count too. The limit resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Refresh limits then to check whether your approval is still valid.</>
           : stage?.state === "one" && !pilotPaid ? "Check your original pack receipt in Credits & account before continuing."
