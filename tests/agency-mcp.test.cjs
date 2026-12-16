@@ -44,7 +44,7 @@ async function connect(t, mode, directory = root) {
     assert.equal(tool.annotations.openWorldHint, false);
     assert.equal(tool.inputSchema.additionalProperties, false);
   }
-  return async (name, args = {}, error = false) => {
+  const call = async (name, args = {}, error = false) => {
     const response = await client.callTool({ name, arguments: args });
     const serialized = JSON.stringify(response);
     for (const value of [directory, root, marker]) assert.ok(!serialized.includes(value));
@@ -52,6 +52,7 @@ async function connect(t, mode, directory = root) {
     if (response.structuredContent) assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
     return response.structuredContent ?? response.content[0].text;
   };
+  return Object.assign(call, { instructions: client.getInstructions(), tools, client });
 }
 
 test("legacy stdio discovers local guides and reads setup sections from another working directory", async t => {
@@ -116,6 +117,64 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
 });
 
 for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("MCP exposes the local onboarding documents in full in " + (mode.pin || mode), async t => {
+    const { client } = await connect(t, mode);
+    const { resources } = await client.listResources();
+    const docs = new Map([
+      ["llms.txt", "text/plain"],
+      ["SETUP_WITH_AN_AGENT.md", "text/markdown"],
+      ["skills/open-overskill/SKILL.md", "text/markdown"],
+      ["openapi.json", "application/json"],
+    ]);
+    assert.deepEqual(resources.map(entry => entry.uri).sort(), [...docs.keys()].map(file => "overskill://starter/" + file).sort());
+    for (const [file, mimeType] of docs) {
+      const uri = "overskill://starter/" + file;
+      assert.equal(resources.find(item => item.uri === uri).mimeType, mimeType);
+      const { contents: [content] } = await client.readResource({ uri });
+      assert.equal(content.uri, uri);
+      assert.equal(content.mimeType, mimeType);
+      assert.equal(content.text, fs.readFileSync(join(root, file), "utf8"));
+      assert.ok(!content.text.includes(marker));
+      if (file === "openapi.json") {
+        const operation = JSON.parse(content.text).paths["/api/agent/setup"].get;
+        assert.match(operation.description, /Files only.*skip.*Working demo/i);
+      }
+    }
+  });
+
+  test("MCP reads only the listed local documents from regular files in " + (mode.pin || mode), async t => {
+    const copy = serverCopy(t);
+    fs.writeFileSync(join(copy, ".env.local"), marker);
+    fs.symlinkSync(".env.local", join(copy, "llms.txt"));
+    fs.mkdirSync(join(copy, "other/open-overskill"), { recursive: true });
+    fs.symlinkSync("other", join(copy, "skills"), "dir");
+    fs.writeFileSync(join(copy, "other/open-overskill/SKILL.md"), marker);
+    fs.writeFileSync(join(copy, "openapi.json"), marker.repeat(20000));
+    const { client } = await connect(t, mode, copy);
+    for (const file of [".env.local", "llms.txt", "skills/open-overskill/SKILL.md", "openapi.json", "SETUP_WITH_AN_AGENT.md"]) {
+      await assert.rejects(client.readResource({ uri: "overskill://starter/" + file }),
+        error => !error.message.includes(marker) && !error.message.includes(copy));
+    }
+  });
+
+  test("MCP discovery separates Files only from Working demo before setup in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    assert.match(call.instructions, /agency_capabilities.*files-only.*prepare_agency_brand.*prepare_agency_quiz.*Working demo/);
+    const description = name => call.tools.find(tool => tool.name === name).description;
+    assert.match(description("agency_capabilities"), /Files only.*Working demo/);
+    assert.match(description("plan_agency_setup"), /local demo only.*Files only.*prepare_agency_brand.*prepare_agency_quiz/i);
+    const { localDemo } = await call("agency_capabilities");
+    const files = localDemo.find(step => step.startsWith("Files only"));
+    assert.match(files, /files-only.*brand.*prepare_agency_brand.*quiz.*prepare_agency_quiz.*structuredContent.*stop/i);
+    assert.doesNotMatch(files, /plan_agency_setup|npm run|\/api\/|--apply/);
+    assert.match(localDemo.find(step => step.startsWith("Working demo")), /brand and quiz.*Use the website prompt.*unsaved, unassigned/i);
+    assert.ok(localDemo.some(step => /two-client tour.*separately requested/i.test(step)));
+    const plan = await call("plan_agency_setup", { name: "Harborlight Studio" });
+    assert.match(plan.prerequisites, /Files only.*stop before setup/i);
+    assert.match(plan.walkthrough.join(" "), /Working demo.*website prompt.*workflow=website.*unsaved, unassigned/);
+    await call("plan_agency_setup", { workflow: "files-only", name: "Harborlight Studio" }, true);
+  });
+
   test("prepare_agency_brand returns only the portable CLI file in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const info = await call("agency_capabilities");

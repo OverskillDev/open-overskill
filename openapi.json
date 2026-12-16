@@ -14,7 +14,7 @@
       "get": {
         "operationId": "getAgencyDemoSetup",
         "summary": "Check local demo mode before opening the setup wizard",
-        "description": "Verify a ready customer demo with the doctor first. Without a query require version 1 for the optional two-client tour. For a website prompt use ?workflow=website, require version 2 and workflow website, open plain /admin on the same origin and stop at the unsaved, unassigned quiz draft with no audience. Both responses must report demo mode and disabled live actions. Stop on redirects, unexpected responses or a workflow mismatch. Never fall back to the tour.",
+        "description": "For Files only (workflow = files-only), skip this API and leave the builder stopped. For Working demo or a requested tour, verify a ready customer demo with the doctor first. Without a query require version 1 for the optional two-client tour. For a Working demo website prompt use ?workflow=website, require version 2 and workflow website, open plain /admin on the same origin and stop at the unsaved, unassigned quiz draft with no audience. Both responses must report demo mode and disabled live actions. Stop on redirects, unexpected responses or a workflow mismatch. Never fall back to the tour.",
         "parameters": [
           {
             "name": "workflow",
