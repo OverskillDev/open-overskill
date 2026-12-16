@@ -47,7 +47,9 @@ Follow `EXAMPLES.md`. Edit a sample quiz, download the original offline file and
 
 For a custom quiz, **Admin → Templates → Import quiz** opens an unsaved draft with no audience. Check the wording, then wait for owner approval and verify each full account reference before sharing.
 
-When the owner wants to add a client to an existing quiz, read **Share agency templates** in `WHITE_LABEL.md`. Explain how **Share version 1** preserves unfinished quizzes. For **Review updated quiz**, read **Help a paying client return** in `SETUP_WITH_AN_AGENT.md`. Explain how to reassign saved buttons to the right answers. Never match by position or replace a client’s save for them. Leave the selection and confirmation to the owner.
+When the owner wants to add a client to an existing quiz, read **Share agency templates** in `WHITE_LABEL.md`. Explain how **Share version 1** preserves unfinished quizzes.
+
+For **Review updated quiz**, read **Help a paying client return** in `SETUP_WITH_AN_AGENT.md`. Explain how to reuse a saved button under **Links by answer**. Never match by position or replace a client’s save for them. Only the client who saved the quiz chooses the buttons and confirms **Replace saved quiz**. **Cancel** keeps the original draft. Keep private links out of agent tools.
 
 On an approved current installation, the owner can choose **Admin → Builder → Move a brand between builders → Import both files**. Select `builder-brand.json` and the `.quiz.json` file. If the brand changes, choose **Use in preview**, check the appearance and choose **Save changes**. For either path, choose **Review quiz**. Confirm no audience is selected. Older versions have separate **Import brand** and **Templates → Import quiz** actions. Leave hosted access and sharing with the owner.
 
