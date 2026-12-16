@@ -15,6 +15,6 @@ Use the files in the user's own checkout together. The links below track the lat
 
 ## Optional
 
-- [Operator handbook](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/WHITE_LABEL.md) — Branding, templates, permissions, credits and recovery.
+- [Operator handbook](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/WHITE_LABEL.md) — Branding, templates, permissions, credits and recovery. Read “Help a client finish workspace setup” for setup holds. Leave private references with the client and their agency.
 - [Account setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/CUSTOMER_AUTH.md) — Understand the difference between sample users and verified identities.
 - [Starter repository](https://github.com/OverskillDev/open-overskill) — Source, local CLI and optional read-only MCP server. Run npm run --silent mcp from the installed starter.

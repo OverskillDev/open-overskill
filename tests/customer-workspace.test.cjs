@@ -2882,7 +2882,7 @@ function setupTransport(t) {
     calls.push([url,options.method,options.body && JSON.parse(options.body)]);
     return options.method==='GET' ? upstream.read() : upstream.create();
   };
-  return {db,user,start,session,token,calls,invite,upstream,pause:paused=>change({target:user.id,paused})};
+  return {db,user,owner,site,start,session,token,calls,invite,upstream,pause:paused=>change({target:user.id,paused})};
 }
 
 for (const change of ['pause','remove and reinvite','sign out']) {
@@ -2944,6 +2944,7 @@ test('a failed capability body releases setup, but the same failure after dispat
   const truncated=()=>new Response(new ReadableStream({start(c){c.error(new Error('private upstream detail'));}}),
     {headers:{'Content-Type':'application/json'}});
   for (const read of [truncated,()=>new Response('{'),()=>Response.json(null),()=>Response.json({creator_identity:[]}),
+    ()=>Response.json({error:'creator_account_link_required'},{status:409}),
     ()=>new Response(original().body,{status:206,headers:{'Content-Type':'application/json'}})]) {
     upstream.read=read;
     const result=await start();
@@ -3006,6 +3007,69 @@ for (const [status,code,message] of [
     assert.deepEqual(reopened.getCreator(peer.id),before);
   });
 }
+
+for (const details of [{}, {message:'Private upstream account details'}]) {
+  test('existing account refusal stays private and cannot enter workspace recovery '+
+    (details.message ? 'with a message' : 'without a message'),async t=>{
+    const {db,user,owner,site,start,token,calls,upstream}=setupTransport(t);
+    upstream.create=()=>Response.json({error:'creator_account_link_required',...details},{status:409});
+    const refused=await start();
+    assert.equal(refused.status,409);
+    const notice=await refused.json();
+    assert.equal(notice.code,'workspace_setup_failed');
+    assert.doesNotMatch(JSON.stringify(notice),/creator_account_link_required|Private upstream|existing account|already has/i);
+    assert.equal(db.getCreator(user.id).state,'failed');
+    db.deleteSession(token);
+    const reopened=restartStore(db);
+    const session=id=>reopened.createSession(id,Date.now()+60_000);
+    const read=token=>new Request(site+'/api/workspace',{headers:{origin:site,cookie:'open_overskill_customer='+token}});
+    const fresh=session(user.id);
+    const home=await (await homeRoute.GET(read(fresh))).json();
+    assert.equal(home.setupStatus,'failed');
+    assert.equal(home.provisioned,false);
+    assert.deepEqual(home.apps,[]);
+    const ownerReq=read(session(owner.id));
+    const report=await admin(ownerReq,owner);
+    const member=report.members.find(m=>m.id===user.id);
+    assert.equal(member.state,'failed');
+    assert.equal(member.recovery,undefined);
+    assert.doesNotMatch(JSON.stringify([home,report]),/creator_account_link_required|Private upstream/);
+    assert.doesNotMatch(JSON.stringify(report),/two@example\.invalid/);
+    for (const action of ['lookup','recover']) {
+      await assert.rejects(admin(ownerReq,owner,{action,target:user.id,revision:report.revision}),{code:'recovery_unavailable'});
+    }
+    const blocked=await start(fresh);
+    assert.equal(blocked.status,409);
+    assert.equal((await blocked.json()).code,'provisioning_pending');
+    assert.deepEqual(calls.map(call=>call[1]),['GET','POST']);
+    assert.equal(reopened.getCreator(user.id).binding,undefined);
+    assert.equal(reopened.getCreator(user.id).key,undefined);
+  });
+}
+
+test('ambiguous account conflicts stay held for review and leave a peer workspace intact',async()=>{
+  const {db,user}=live();
+  const before=db.getCreator(user.id);
+  const conflict={error:'creator_account_link_required'};
+  let writes=0;
+  for (const [status,json] of [
+    [409,{...conflict,team:{id:21}}],[409,{...conflict,api_key:null}],[409,{...conflict,replayed:false}],
+    [409,{...conflict,message:null}],[409,{...conflict,message:['unexpected']}],
+    [409,{error:'creator_identity_mismatch'}],[409,{error:'creator_account_link_required_later'}],
+    [408,conflict],[502,conflict],
+  ]) {
+    const creator=db.upsertIdentity({issuer:user.issuer,subject:'conflict-'+writes,email:'conflict-'+writes+'@example.invalid',emailVerified:true,name:'Customer'});
+    const req=request('open_overskill_customer='+db.createSession(creator.id,Date.now()+60_000));
+    provider.provisionCreator=async({beforeCreate})=>{beforeCreate();writes++;return {ok:false,status,json}};
+    const prior=writes;
+    await assert.rejects(workspace.provisionWorkspace(req,creator),{code:'workspace_setup_failed'});
+    assert.equal(workspace.workspaceHome(creator).setupStatus,'review',JSON.stringify([status,json]));
+    assert.equal(db.getCreator(creator.id).binding,undefined);
+    await assert.rejects(workspace.provisionWorkspace(req,creator),{code:'provisioning_pending'});
+    assert.equal(writes,prior+1);
+  }
+  assert.deepEqual(db.getCreator(user.id),before);
+});
 
 test('setup retains the hold for contradictory, mismatched and ambiguous capacity errors',async()=>{
   const {db,user}=live();

@@ -138,6 +138,7 @@ Read these files directly, or use `agency_capabilities` to list guides and `read
 | --- | --- | --- |
 | Test the quiz with two sample clients | `EXAMPLES.md` | `Run an agency with two clients` |
 | Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
+| Explain a setup hold without asking for an email, account reference or login | `WHITE_LABEL.md` | `Help a client finish workspace setup` |
 | Explain how to get billing help without putting client data in chats or tools | `WHITE_LABEL.md` | `Help a client after a payment reversal` |
 | Give the host the public checklist for an approved installation | `HOSTED_PILOT.md` | `First installation only` |
 

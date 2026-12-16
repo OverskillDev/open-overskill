@@ -220,13 +220,13 @@ For JSON imports, use a UTF-8 file up to 16 KB in `open-overskill-quiz` version 
 
 **Existing builders with direct access** keep their list of subject strings such as `["client-a","client-b"]`. Those accounts already have permission to sign in. The host edits the list and restarts on the original volume to change access. The local demo and direct installations have no **Client invitations** panel. Never mix formats, switch modes on an existing volume or initialize a new database to change access.
 
-**Agency approval.** On an active hosted plan, the designated administrator can invite one or two named clients from the host’s approved list. First check the saved brand and support email in a signed-out window.
+**Agency approval.** On an active hosted plan, the designated administrator can invite one or two named clients from the host’s approved list. In **Creators**, check the saved builder name, use **Copy workspace link** in a signed-out window and open **Client help**. Confirm the email reaches your support team. To change it, go to **Builder → Support email**, save, then check again. The imported brand file leaves the destination inbox unchanged.
 
 **In the supervised agency pilot**, check each role before inviting. **Pack review** lets the designated buyer see prices in **Credits & account**. The agency plan grants no client credits. **Quiz only** opens **Your apps** so the other client can try a template, choose **Save for later** and return with **Resume quiz**. If the roles look wrong, stop and ask the host to check them. Use each client’s own message. An invitation never approves a purchase or a build.
 
 1. Open **Admin → Creators → Client invitations**. Check the client name and choose **Invite**. If a name is missing or incorrect, stop and ask the host to verify the account. Changing a name or subject and restarting withdraws that entry’s access. The replacement needs a new invitation.
 2. **Invite** grants sign-in access. The builder sends no email. You can [assign a template](#share-agency-templates) now. In that client’s active row, choose **Preview invitation → Copy message**. If copying is blocked, copy the selected text manually. Use **Copy workspace link** for just the address. Send the message or link privately to the client.
-3. **Awaiting first sign-in** means the client can start a fresh sign-in with their approved, verified account. The link alone grants no access. Choose **Refresh creators** after they sign in. **Access granted** confirms the account is linked. Match its reference for later changes. The client [creates a workspace](#5-help-a-creator) separately and starts with zero credits.
+3. **Awaiting first sign-in** means the client can start a fresh sign-in with their approved, verified account. The link alone grants no access. Choose **Refresh creators** after they sign in. **Access granted** confirms the account is linked. Before setup, ask the client to use **Copy reference** and compare it privately with the full account reference in Creators. The client [creates a workspace](#5-help-a-creator) separately and starts with zero credits.
 4. Choose **Remove access** and confirm the client name to withdraw an invitation before or after the first sign-in. This ends that client’s builder sessions and blocks new sign-ins. Existing accounts remain listed as **Sign-in removed**. Saved work, receipts, balances and published sites remain in place. Pending work and open checkouts can still finish.
    Connected client workspaces check for removal every 15 seconds while timers run. The old app view, embedded preview and receipt close when the builder confirms the session ended. An offline or sleeping browser can keep showing the old screen. Removal cannot recall downloaded content or revoke a separate preview link. Handle preview access and published pages separately.
 5. If you withdraw an invitation before first sign-in, its quiz selection becomes **Unavailable**. Reinviting creates a new invitation. Edit the template, remove the expired selection and explicitly select the new one. The same rule applies after a backup restore clears invitations. For clients who already signed in, check **Templates** for quizzes shared with the removed account. Previous selections remain recorded. If access should end permanently, edit the quiz, explicitly remove the unavailable recipient, and publish the next version for the remaining recipients. Withdraw the quiz if nobody should receive it. This leaves existing copies unchanged.
@@ -273,6 +273,22 @@ For JSON imports, use a UTF-8 file up to 16 KB in `open-overskill-quiz` version 
 3. Choose **New app**, describe the result and select **Build app**. Inspect the preview. Ask for a specific edit and wait for completion. Under **Your apps**, reopen the saved app after signing out and back in.
 4. Choose **Publish** only when ready for a public site. Share the confirmed published link. Pending, verifying and preview states are not confirmation. A terminal publication issue can be refreshed against the same receipt.
 5. In **Credits & account → Workspace limits**, check saved apps and today’s requests. Choose **Refresh limits** after your agency makes a change. Returning to the tab also checks your access. Check available credits separately. When only a balance is reported, detailed usage can be unavailable. Reserved or unavailable funds can prevent a new build. For a refund review, include the receipt reference and time. Never send card numbers, authentication cookies, private keys, passwords or login links.
+
+### Help a client finish workspace setup
+
+**Before creating a workspace**, confirm the agency name and the verified account. **Copy reference** copies only the account reference. If copying is blocked, select the reference and copy it manually. Match it privately with the agency through a trusted channel. An invitation grants sign-in access. Creating the workspace is a separate step.
+
+| What the client sees | What to do |
+| --- | --- |
+| Workspace setup needs support | Choose **Contact support**. Send the reference, the message and the approximate time privately to the address shown in Help. Keep the original account. The agency can match **Setup needs support** under **Creators** and ask the host to review the original request. Don’t reset the account, change the email, recover access or buy credits to fix setup. |
+| Checking workspace setup | Wait a moment, then choose **Check workspace status**. This reads the original result without creating anything. |
+| Workspace setup needs review | The outcome is uncertain. Match the reference and follow [lost response recovery](#manage-the-installation) only if **Locate existing workspace** is available. If the lookup fails, stop and contact support. |
+| The workspace limit was reached | Ask the agency to confirm space is available before choosing **Create workspace** again. |
+| Too many workspace requests | Wait one minute before choosing **Create workspace** again. |
+
+For a managed invitation, choose **Refresh creators → Preview support message** while setup is on hold. The message uses the saved workspace link and support address. Review it before sending it privately. It includes no client details or payment instructions.
+
+A support notice does not reveal the reason. An email match alone can never connect a client to another workspace. Keep real client data out of AI chats and agent tools.
 
 ### I left the editor while a build was running. What happened?
 

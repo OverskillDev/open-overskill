@@ -106,6 +106,21 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
 });
 
 for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("agents distinguish setup support from interrupted setup in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const section = "Help a client finish workspace setup";
+    const index = await call("read_agency_guide", { guide:"SETUP_WITH_AN_AGENT.md", section:"Optional MCP server" });
+    assert.ok(index.includes("`WHITE_LABEL.md` | `" + section + "`"));
+    const skill = await call("read_agency_guide", { guide:"skills/open-overskill/SKILL.md" });
+    assert.ok(skill.includes(section));
+    assert.match(skill,/Do not collect the reference, infer account history, retry setup or attempt recovery/);
+    const guide = await call("read_agency_guide", { guide:"WHITE_LABEL.md", section });
+    assert.match(guide,/Workspace setup needs support.*Contact support.*privately.*Keep the original account/);
+    assert.match(guide,/Workspace setup needs review.*only if .*Locate existing workspace/);
+    assert.match(guide,/Keep real client data out of AI chats and agent tools/);
+    assert.doesNotMatch(guide,/creator_account_link_required|### I left the editor/);
+  });
+
   test("agents can explain billing support without collecting client data in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const section = "Help a client after a payment reversal";

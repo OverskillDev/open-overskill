@@ -48,6 +48,7 @@ export function validDestination(value: string): boolean {
 export type Member = { id: string; name: string; apps: number; builds: number; paused: number; state: string; expiresAt?: string | null; recovery?: "lookup" | "recover" };
 export type ClientInvitation = {
   ref: string; label: string; active: boolean; memberId?: string; previouslyInvited?: boolean;
+  setupHeld?: true;
   pilotRole?: "pack_review" | "quiz_only";
   // A template selection only. This is never a credential or an account ID.
   pendingRecipient?: string;
