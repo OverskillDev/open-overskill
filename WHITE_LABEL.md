@@ -142,6 +142,8 @@ If your agent set up a demo, keep the brand you liked. Use this method for anoth
 - **Choose what clients see.** Select **Use in preview**, check the logo, help address and limits, then choose **Save changes** for the builder. Only the brand settings change. If the brand already matches, skip the save.
 - **Review the private quiz.** Choose **Review quiz**. Test every answer in **Visitor preview**. The audience starts empty. Choose **Cancel** to leave the quiz unshared, or [share it with an approved client](#share-agency-templates). Publishing a template leaves the visitor app unpublished.
 
+**No clients yet?** If your host has set up invitations, choose **Selected creators → Open Creators in a new tab**. Keep your quiz open. Check the business name and choose **Invite** for the approved client. This grants sign-in access. You send the message privately. Back in the quiz tab, choose **Refresh accounts**. Check only that business, even if it says **Awaiting first sign-in**. For a returning client, match the full account reference too. Review the audience before choosing **Publish template**. If the client is missing, ask your host to confirm their account. Choosing **All active creators** would also include future clients.
+
 Keep both original files. The quiz draft stays in this tab until you share it. If you close the tab after saving the brand, import the quiz alone in **Templates**. If your device only selects one file at a time, use the steps below. If your library is full, make room before importing a quiz.
 
 **Moving only the brand**
@@ -350,6 +352,10 @@ For the current order choose **Refresh purchase**. Once the receipt shows **Paym
 ### Help a client after a payment reversal
 
 Ask the client to keep unsaved work open and [check available credits and holds](CUSTOMER_AUTH.md#funding-before-a-build) in a separate tab under **Credits & account**. They can read their saved work when new builds pause. A refund can remove the remaining credits from a pack. A dispute can reverse the full grant after some credits were used. Both can show **Payment reversed**. A pending or partial refund can still show **Payment confirmed**.
+
+Ask the client to find the original order under **Credits & account** or **Previous purchases**. If it matches their confirmation, choose **Billing support details → Copy support details**. If copying fails, copy the selected text manually. This copies the account and request references, the time in UTC and any available receipt reference and original quote. Nothing is sent.
+
+The client can share those details privately with the agency contact under **Help**. If the order doesn’t match, ask for the time of the payment attempt instead. Never ask for a payment link, card details or credentials. Keep real client data out of AI chats and agent tools.
 
 Have the authorized payment responder check the original payer, settlement and ledger entries for that workspace. Do not ask the client to pay again to investigate a missing payment. Do not infer a cash refund, amount owed or resolution date from a negative credit balance. The agency cannot move credits between clients or issue refunds through this console.
 

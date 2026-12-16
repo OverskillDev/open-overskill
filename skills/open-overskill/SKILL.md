@@ -47,4 +47,6 @@ On an approved current installation, the owner can choose **Admin → Builder �
 
 For a supervised handoff, read **First installation only** in `HOSTED_PILOT.md` directly or via `read_agency_guide`. Explain the host’s reported `reason` and `nextAction` without executing hosted commands. Keep Pack review and Quiz only instructions separate. Both clients can save a quiz at zero credits. Never infer buying permission from an invitation or plan.
 
+For a billing question, read **Help a client after a payment reversal** in `WHITE_LABEL.md`. Explain how the client can share the matching order details privately with the agency through **Help**. Keep real client data out of AI chats and agent tools.
+
 Return the local URLs, restart command, brand saved or preserved, quiz result, and evidence for both clients. Separate working offline features from simulated identity, AI and publication. Never enroll, connect accounts, charge, send messages, change DNS or launch. The paid pilot is closed.
