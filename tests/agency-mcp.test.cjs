@@ -346,6 +346,8 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
 
     assert.match(help, /No purchase record in this backup.*cannot prove payment or failure.*Don’t pay again.*out of agent tools/);
     for (const guide of [help, skill]) {
+      assert.match(guide, /email ask you to pay again.*Leave the email link closed.*Don’t pay again.*Refresh purchase/);
+      assert.match(guide, /Previous purchases → Check status.*Get billing help.*Help.*button is missing.*that order’s.*Billing support details.*privately.*out of agent chats and tools/);
       assert.match(guide, /Payment pending.*open link after payment was submitted.*Refresh purchase.*unsure.*leave checkout closed.*Get billing help.*Only the buyer.*Never check that box or open checkout/);
       assert.match(guide, /Review receipt.*Review credits.*no order is listed/);
       assert.match(guide, /First build declined.*no new app.*Check your first build.*result is unknown.*Refresh saved apps/);
