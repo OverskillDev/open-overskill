@@ -125,6 +125,10 @@ test("agent discovery points to bundled guides and actual commands", () => {
   assert.equal(scripts.mcp,"node scripts/agency-mcp.mjs");
   assert.equal(scripts["agent:brand"],"node scripts/agent-brand.mjs");
   assert.equal(scripts["agent:quiz"],"node scripts/agent-quiz.mjs");
+  for(const guide of [index,skill,text("SETUP_WITH_AN_AGENT.md")]){
+    assert.ok(guide.includes("prepare_agency_brand"));
+    assert.ok(guide.includes("agent:brand -- --export"));
+  }
   assert.match(skill,/prepare_agency_quiz/);
   assert.match(index,/agent:quiz/);
 });

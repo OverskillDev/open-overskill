@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { get } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
-import { brandInputHint, planBrand } from "./agency-brand.mjs";
+import { brandInputHint, demoPalette, planBrand, prepareBrand } from "./agency-brand.mjs";
 
 const labels = {
   name: "Builder name", mark: "Initials", assistant: "Assistant name",
@@ -23,7 +23,7 @@ function options(args) {
   return { apply, website, origin: new URL("http://127.0.0.1:" + (port || "3577")).origin };
 }
 
-async function readInput() {
+async function readInput(exporting = false) {
   if (process.stdin.isTTY) throw new Error();
   const chunks = [];
   let length = 0;
@@ -32,7 +32,13 @@ async function readInput() {
     if (length > 12_000) throw new Error();
     chunks.push(chunk);
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  const input = JSON.parse(text);
+  // The export accepts one flat object. As in Admin's importer, a colon
+  // outside a string must correspond to one distinct field after parsing.
+  if (exporting && (!input || typeof input !== "object" || Array.isArray(input) ||
+      text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1 !== Object.keys(input).length)) throw new Error();
+  return input;
 }
 
 // A direct, bounded loopback GET. No environment files, user-supplied URLs,
@@ -92,7 +98,7 @@ async function applyBrand(origin, settings, website) {
           isDeepStrictEqual(body, { persona: "alice" })) {
         login = false;
       } else if (request.method() === "POST" && save && path === "/api/operator?page=0" &&
-          isDeepStrictEqual(body, { action: "settings", revision: 0, settings: { ...settings, color: "iris" } })) {
+          isDeepStrictEqual(body, { action: "settings", revision: 0, settings: { ...settings, color: demoPalette } })) {
         save = false;
       } else return route.abort();
       // Playwright does not route subsequent hops in a redirect chain.
@@ -114,7 +120,7 @@ async function applyBrand(origin, settings, website) {
     if (!initial.ok()) throw new Error();
     const action = brandAction(await initial.json(), settings);
     if (action !== "save") return action;
-    await button("iris").click();
+    await button(demoPalette).click();
     for (const [key, label] of Object.entries(labels)) {
       await page.getByLabel(label, { exact: true }).fill(String(settings[key]));
     }
@@ -132,9 +138,18 @@ async function applyBrand(origin, settings, website) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  const exporting = args.includes("--export");
   let error = "Pass JSON on stdin. Options are --apply, --port PORT and --workflow website.";
   try {
-    const { apply, origin, website } = options(process.argv.slice(2));
+    if (exporting) {
+      error = "Use --export by itself to prepare a brand file.";
+      if (args.length !== 1) throw new Error();
+      error = "For brand export, provide name and only optional mark, assistant, welcome and customColor once each.";
+      process.stdout.write(prepareBrand(await readInput(true)));
+      return;
+    }
+    const { apply, origin, website } = options(args);
     error = "Supply a JSON object with public builder settings only. See SETUP_WITH_AN_AGENT.md.";
     const input = await readInput();
     const settings = planBrand(input);
@@ -162,7 +177,9 @@ async function main() {
   } catch (cause) {
     // Never print raw Playwright, schema or network errors. They may contain
     // form values, response bodies, request headers or local file paths.
-    console.log(JSON.stringify({ status: "error", error: brandInputHint(cause) ?? error }));
+    const message = brandInputHint(cause) ?? error;
+    if (exporting) console.error(message);
+    else console.log(JSON.stringify({ status: "error", error: message }));
     process.exitCode = 1;
   }
 }

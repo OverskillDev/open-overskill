@@ -32,6 +32,8 @@ Open the extracted starter folder and [copy its setup prompt](SETUP_WITH_AN_AGEN
 
 Give your agent your public builder name, color and initials. It can preview a local brand with `npm run --silent agent:brand`, save it through Admin when requested, and prove that two fictional clients see separate quizzes. The [agent walkthrough](SETUP_WITH_AN_AGENT.md#save-a-local-brand-with-a-terminal) includes sample JSON and a recovery path. Local setup requires no model key, payment or invitation code.
 
+**Just want the two files?** [Prepare your builder brand](SETUP_WITH_AN_AGENT.md#prepare-a-brand-file-without-starting-the-builder) with `npm run --silent agent:brand -- --export` or the read-only MCP tool `prepare_agency_brand`. Ask your agent for a new `builder-brand.json` and a separate quiz file. You can review both together in Admin. No running server or sign-in is needed to prepare them.
+
 Already have a client quiz in mind? [Turn your wording into a quiz file](SETUP_WITH_AN_AGENT.md#prepare-a-quiz-from-your-own-wording) with `npm run --silent agent:quiz` or the MCP tool `prepare_agency_quiz`. Review the draft in Admin before you choose who should see it.
 
 ## Run the customer demo

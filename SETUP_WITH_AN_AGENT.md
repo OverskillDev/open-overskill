@@ -26,6 +26,36 @@ Use this path only for **Copy prompt** with the owner’s reviewed public wordin
 
 Use the [index](llms.txt), [instructions](AGENTS.md) and [skill](skills/open-overskill/SKILL.md) from this checkout. Even with a separately installed skill, start in the matching starter folder. No invitation code needed.
 
+### Prepare a brand file without starting the builder
+
+If the owner wants files only, an agent can prepare a brand and a quiz on a computer without a browser or a running builder. Use the installed starter after `npm ci --include=dev`. For a website prompt that requests a working preview, [run the website review](#use-the-website-prompt) instead.
+
+> Prepare two files for my review. Use my approved builder name and appearance for the brand, and my supplied wording for the quiz. Show me any example values you filled in. Stop before applying anything, choosing clients or publishing. If wording is missing, ask me for it.
+
+**MCP.** Use `prepare_agency_brand` with the JSON below. Save only the successful `structuredContent` as a new `builder-brand.json`. The settings returned by `plan_agency_setup` are a local plan and cannot be imported as a brand.
+
+**Terminal.** Replace this example with the owner’s public wording. Pass `--export` alone. The command prints the file to standard output. The shell below saves it only on success and refuses to overwrite an existing file.
+
+```sh
+profile=$(npm run --silent agent:brand -- --export <<'JSON'
+{
+  "name": "Summit Studio",
+  "mark": "SS",
+  "assistant": "Fern",
+  "welcome": "What would you like to build?",
+  "customColor": "#341c72"
+}
+JSON
+) && (
+  set -C
+  printf '%s\n' "$profile" > builder-brand.json
+)
+```
+
+Only `name` is required. Review the initials, assistant, welcome text and hex color before handing over the file. Omitted values use demo defaults. This creates a proposed appearance from your input. To copy an existing builder exactly as configured for export, use **Download brand** in that builder. Leave the logo, support address, design instructions, limits, domains and account information out of both files.
+
+[Prepare the quiz](#prepare-a-quiz-from-your-own-wording) separately. Give the owner both paths. With an approved builder, check the workspace and activation, then choose **Admin → Builder → Move a brand between builders → Import both files**. Review the appearance and test each answer before choosing any client. If you recheck activation after saving the brand, the same active workspace keeps the unassigned quiz in that tab. Keep the originals for a fresh session.
+
 ### Prepare a quiz from your own wording
 
 After `npm ci --include=dev`, either tool can prepare a quiz without starting the builder. Use public, single-line text and 2–5 distinct answers. Omit links, brands, identities, credentials and recipients.
@@ -132,6 +162,7 @@ Run `npm run --silent mcp` from the starter folder for local stdio, or replace t
 | `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
 | `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Copy prompt, pass the original name-only `brand` object with `--workflow website`. |
+| `prepare_agency_brand` | `{"name":"Summit Studio","mark":"SS"}` | Version 1 appearance file for Admin. [Prepare the file](#prepare-a-brand-file-without-starting-the-builder). |
 | `prepare_agency_quiz` | [Workout example](#prepare-a-quiz-from-your-own-wording) | Version 1 quiz JSON for Admin review. |
 
 Read these files directly, or use `agency_capabilities` to list guides and `read_agency_guide` to open a section.

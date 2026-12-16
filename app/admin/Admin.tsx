@@ -172,6 +172,15 @@ class InvalidTemplate extends Error {}
 class StaleTemplate extends Error {}
 class InvalidSettings extends Error {}
 class StaleSettings extends Error {}
+// A draft belongs only to this active installation. A first sign-in can
+// advance its revision without changing the workspace or the plan.
+function sameActiveBuilder(current: Dashboard, next: Dashboard) {
+  return current.status === "active" && next.status === "active" &&
+    current.teamId === next.teamId && current.plan === next.plan &&
+    current.restoredPilot === next.restoredPilot && !!current.invitations === !!next.invitations &&
+    Number.isSafeInteger(next.revision) && next.revision >= current.revision && Array.isArray(next.templates);
+}
+
 async function request(path: string, id?: string, data?: object) {
   const response = await fetch(path, {
     method: data ? "POST" : "GET", cache: "no-store", redirect: "error",
@@ -275,6 +284,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
     setFocusNextStep(false);
   }, [focusNextStep]);
   const dirty = logoChange !== undefined || !!(draft && report?.settings && fields.some(key=>settingValue(draft,key)!==settingValue(report.settings,key)));
+  const checkingActivation = busy && tab === "Builder" && !!report?.teamId && !dirty;
   const invalidColor = !!draft?.customColor && !/^#[0-9a-f]{6}$/i.test(draft.customColor);
   function reviewQuiz(quiz: CampaignContent) {
     if (dirty || busy || decoding || !report || report.templates.length >= 25) return;
@@ -333,8 +343,15 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       setTemplateDirty(false);
       setTemplateReset(value => value + 1);
       const savedBrand = action && "action" in action && action.action === "settings";
-      if (!savedBrand || data.status !== "active" || data.teamId !== report?.teamId) setImportedQuiz(undefined);
-      if (savedBrand && (importedQuiz || hosted || (quizGuide && data.plan === "demo"))) setFocusNextStep(true);
+      const checkedActivation = !action && tab === "Builder" && !!report?.teamId && report.status === "active" && report.plan !== "demo";
+      const keepQuiz = importedQuiz && report && (savedBrand || checkedActivation) && sameActiveBuilder(report,data);
+      if (!keepQuiz) setImportedQuiz(undefined);
+      if (keepQuiz || (savedBrand && (hosted || (quizGuide && data.plan === "demo")))) setFocusNextStep(true);
+      if (checkedActivation && data.status === "active") {
+        setNotice(importedQuiz && !keepQuiz
+          ? "Builder access changed. Check the workspace and import your files again."
+          : "Your builder is active.");
+      }
       if (change || tab === "Creators") setNotice(message);
     } catch (e) {
       if (e instanceof StaleTemplate) return {stale:true} as const;
@@ -347,10 +364,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   async function templatePage(index:number) {
     if (!identity?.user || !report) throw new Error("Sign in again to check your templates.");
     const latest: Dashboard = await request("/api/operator?page="+index, identity.user.id);
-    if (latest.status !== "active" || latest.teamId !== report.teamId ||
-        latest.plan !== report.plan || latest.restoredPilot !== report.restoredPilot ||
-        !!latest.invitations !== !!report.invitations || !Number.isSafeInteger(latest.revision) ||
-        latest.revision < report.revision || !Array.isArray(latest.templates)) {
+    if (!sameActiveBuilder(report,latest)) {
       throw new Error("Couldn’t confirm the same active builder. Reload to check access.");
     }
     return latest;
@@ -450,7 +464,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             setImportedQuiz(undefined);
             setTemplateDirty(false); setTab(String(label)); setNotice("");
           }}><Icon size={16}/>{String(label)}</button>)}</nav>
-        <div role="status" className={s.feedback}>{busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
+        <div role="status" className={s.feedback}>{checkingActivation ? "Checking operator access…" : busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
         {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{
           e.preventDefault();
           if (busy || decoding || !dirty || invalidColor || conflicts.length) return;
@@ -496,7 +510,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             {importedQuiz && <section className={s.quizNext} aria-labelledby="quiz-handoff">
               <h3 id="quiz-handoff" tabIndex={-1} ref={nextStep}>Private quiz · <bdi>{importedQuiz.title}</bdi></h3>
               {report.templates.length >= 25 ? <p>Your library is full. Make room in Templates and import the quiz again.</p>
-                : dirty || busy || decoding ? <p>Save your brand to continue. The quiz stays in this tab with no clients selected. Discard removes both previews.</p>
+                : dirty || decoding ? <p>Save your brand to continue. The quiz stays in this tab with no clients selected. Discard removes both previews.</p>
                 : <>
                   <p>Review all {importedQuiz.choices.length} answers next. The quiz has no audience and hasn’t been shared.</p>
                   <button type="button" className={s.cta} onClick={()=>reviewQuiz(importedQuiz)}>
@@ -620,7 +634,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
                 <p>Check Billing for renewal or cancellation dates. If the plan ends, clients can review saved work and receipts while their workspace access is current. Builds, changes and purchases pause until the plan is active again.</p>
                 <div className={s.buttons}>
                   <a className={s.inline} href="https://www.overskill.com/account/billing" target="_blank" rel="noopener noreferrer">Manage plan <ArrowUpRight size={15}/></a>
-                  <button type="button" className={s.secondary} disabled={busy || dirty || decoding} onClick={() => void refresh()}><RefreshCw size={15}/> Check activation</button>
+                  <button type="button" className={s.secondary} disabled={busy || dirty || decoding} aria-busy={checkingActivation} onClick={() => void refresh()}><RefreshCw size={15} aria-hidden/> Check activation</button>
                 </div>
               </>}</div>
           </aside>
