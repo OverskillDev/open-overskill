@@ -3421,6 +3421,112 @@ function quizPersonalization(template) {
     routes:[null,{cta:'Start a launch',destination:'https://funnel.example.com/launch'}]});
 }
 
+test('extending a quiz audience during checkout keeps the buyer’s saved links, order and first build independent',async t=>{
+  const buyer=live(), {db,user,req}=buyer, receipt=packFixture();
+  activeBuilder(t,user);
+  const account=subject=>db.upsertIdentity({issuer:user.issuer,subject,emailVerified:true,name:subject});
+  const owner=account('agency'), peer=account('peer');
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT=owner.subject;
+  const login=person=>request('open_overskill_customer='+db.createSession(person.id,Date.now()+60000));
+  const ownerReq=login(owner), peerReq=login(peer);
+  db.saveCreator(peer.id,{key:'fixture-peer',binding:{id:2,keyId:4,externalId:peer.externalCreatorId,teamId:22},
+    provisioned:{team:{id:22}}});
+  const first=await admin(ownerReq,owner,publishQuiz(0,[user.id]));
+  const [template]=await workspace.workspaceLibrary(req,user);
+  assert.deepEqual(await workspace.workspaceLibrary(peerReq,peer),[]);
+  const campaign=quizPersonalization(template);
+  const {draft}=await (await postQuizDraft(buyer,{action:'save',revision:null,campaign})).json();
+  const resume={action:'resume',revision:draft.revision};
+  let orders=0, builds=0;
+  provider.createCreatorPackPurchase=async session=>{
+    orders++;
+    assert.equal(session.id,user.id);
+    return {ok:true,status:200,json:{purchase:receipt}};
+  };
+  provider.generate=async session=>{
+    builds++;
+    assert.equal(session.id,user.id);
+    return {ok:true,status:202,json:{app_id:'quiz',job_id:'first'}};
+  };
+  const checkout=await purchaseRoute.POST(new Request(origin+'/api/workspace/purchases',{
+    method:'POST',headers:receiptRequest(req,user).headers,
+    body:JSON.stringify({packId:'starter',credits:1000,priceCents:1000,previousPurchaseId:null}),
+  }));
+  const {purchase}=await checkout.json();
+  assert.equal(purchase.checkoutState,'open');
+  const {id,version}=template;
+  const extended=await admin(ownerReq,owner,{action:'extend_audience',revision:first.revision,id,version,recipients:[user.id,peer.id]});
+  assert.equal(extended.revision,first.revision+1);
+  assert.deepEqual(extended.templates,[{...template,recipients:[user.id,peer.id]}]);
+  assert.doesNotMatch(JSON.stringify(extended),/Fern & Co|funnel\.example|book\.example/);
+  assert.deepEqual(await workspace.workspaceLibrary(peerReq,peer),[template]);
+  const other={req:peerReq,user:peer};
+  assert.equal((await (await postQuizDraft(other,resume)).json()).code,'draft_changed');
+  assert.equal(db.latestPurchase(peer.id),undefined);
+  const theirs={...campaign,business:'Cedar',destination:'https://cedar.example.com/try',routes:[null,null]};
+  const saved=await postQuizDraft(other,{action:'save',revision:null,campaign:theirs});
+  assert.deepEqual((await saved.json()).draft.campaign,theirs);
+  const returned={req:login(user),user};
+  const reopened=restartStore(db);
+  provider.getCreatorPackPurchase=async (session,order)=>{
+    assert.equal(session.id,user.id);
+    assert.equal(order,receipt.id);
+    return {ok:true,status:200,json:{purchase:{...receipt,purchase_status:'completed',credits_granted:true,checkout_url:null}}};
+  };
+  const result=await purchaseRoute.GET(new Request(origin+'/api/workspace/purchases',{headers:receiptRequest(returned.req,user).headers}));
+  const paid=(await result.json()).purchase;
+  assert.equal(paid.id,purchase.id);
+  assert.equal(paid.receiptId,receipt.id);
+  assert.equal(paid.creditsGranted,true);
+  assert.deepEqual(await (await postQuizDraft(returned,resume)).json(),{draft});
+  assert.equal(builds,0);
+  const started=await postBuild(returned,{requestId:crypto.randomUUID(),campaign,draftRevision:draft.revision});
+  assert.equal(started.status,202);
+  assert.deepEqual((await started.json()).app.campaign.routes,campaign.routes);
+  assert.equal(orders,1);
+  assert.equal(builds,1);
+  assert.equal(reopened.quizDraft(user.id),null);
+  assert.deepEqual(reopened.quizDraft(peer.id).campaign,theirs);
+  assert.deepEqual(reopened.listApps(peer.id),[]);
+});
+
+test('extending a quiz audience requires a strict superset, current references and no new wording',async()=>{
+  const owner=await demo('alice'), b=await demo('bob'), c=await demo('cara');
+  const manage=body=>admin(owner.req,owner.user,body);
+  const bob=b.user.id, cara=c.user.id;
+  const initial=await manage(publishQuiz(0,[bob]));
+  const {id,version}=initial.templates[0];
+  const extend={action:'extend_audience',revision:initial.revision,id,version,recipients:[bob,cara]};
+  await assert.rejects(admin(b.req,b.user,extend),{code:'operator_required'});
+  await assert.rejects(manage({...extend,content:quiz}),{code:'invalid_campaign'});
+  await assert.rejects(manage({...extend,version:version+1}),{code:'stale_template'});
+  for(const recipients of [[bob],[cara],[cara,owner.user.id],[bob,bob],[bob,crypto.randomUUID()],[]]) {
+    await assert.rejects(manage({...extend,recipients}),{code:'invalid_audience'});
+  }
+  assert.deepEqual((await manage()).templates,initial.templates);
+  const added=await manage(extend);
+  await assert.rejects(manage({...extend,recipients:null}),{code:'stale_settings'});
+  for(const recipients of [[cara,bob],[bob],[bob,cara],[bob,cara,bob]]) {
+    await assert.rejects(manage({...extend,revision:added.revision,recipients}),{code:'invalid_audience'});
+  }
+  const campaign=quizPersonalization(initial.templates[0]);
+  const {draft}=await (await postQuizDraft(b,{action:'save',revision:null,campaign})).json();
+  const resume=async()=>(await postQuizDraft(b,{action:'resume',revision:draft.revision})).json();
+  const all=await manage({...extend,revision:added.revision,recipients:null});
+  assert.deepEqual(all.templates,[{...initial.templates[0],recipients:null}]);
+  assert.deepEqual(await resume(),{draft});
+  for(const recipients of [null,[bob,cara]]) {
+    await assert.rejects(manage({...extend,revision:all.revision,recipients}),{code:'invalid_audience'});
+  }
+  const next=await manage({...publishQuiz(all.revision,[bob]),id,version});
+  assert.equal(next.templates[0].version,version+1);
+  assert.equal((await resume()).code,'stale_template');
+  await assert.rejects(manage({...extend,revision:next.revision}),{code:'stale_template'});
+  const removed=await manage({action:'withdraw',revision:next.revision,id,version:version+1});
+  await assert.rejects(manage({...extend,revision:removed.revision,version:version+1}),{code:'stale_template'});
+  assert.equal((await resume()).code,'stale_template');
+});
+
 test('private quiz draft survives restart and fresh sign-in without sharing a client’s answers or reserving a build',async()=>{
   const owner=await demo('alice'), client=await demo('bob'), other=await demo('cara');
   await admin(owner.req,owner.user,publishQuiz(0,[client.user.id,other.user.id]));

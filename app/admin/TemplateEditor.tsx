@@ -20,14 +20,12 @@ type Props = {
   onChange: (change: object, message: string) => Promise<string | {stale:true} | undefined>;
 };
 
-// The first verified sign-in can bind an invitation without changing the
-// template version. Compare the original wording and always reset the audience.
-function sameTemplate(original: ManagedCampaign, latest: ManagedCampaign) {
-  return original.id === latest.id && original.version === latest.version &&
-    original.title === latest.title && original.headline === latest.headline &&
-    original.question === latest.question && original.cta === latest.cta &&
+// Publishing trims each field. Formatting alone shouldn't retire a saved quiz.
+function sameWording(original: CampaignContent, latest: CampaignContent) {
+  return original.title === latest.title.trim() && original.headline === latest.headline.trim() &&
+    original.question === latest.question.trim() && original.cta === latest.cta.trim() &&
     original.choices.length === latest.choices.length &&
-    original.choices.every(({label,result},i)=>label === latest.choices[i].label && result === latest.choices[i].result);
+    original.choices.every(({label,result},i)=>label === latest.choices[i].label.trim() && result === latest.choices[i].result.trim());
 }
 
 const example: CampaignContent = {
@@ -212,8 +210,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
               catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t prepare this quiz. Check its fields and try again."); }
             }}><Download size={15}/>Download</button>
           <button type="button" disabled={busy || reading} aria-label={"Withdraw "+template.title} onClick={()=>{
-            if (window.confirm("Withdraw “"+template.title+"” from the library? Existing client copies stay available."))
-              void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Existing copies are unchanged.");
+            if (window.confirm("Withdraw “"+template.title+"” from the library? Clients will lose access to saved quizzes they haven’t built. Apps they already built stay available."))
+              void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Built apps are unchanged.");
           }}>Withdraw</button>
         </div>
       </article>)}
@@ -241,7 +239,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     showPreview(updated ?? latest.templates[0]);
     setError(""); setRosterError("");
     if (source && !updated) { setReview("withdrawn"); return; }
-    if (source && updated && !sameTemplate(source,updated)) { setReview("changed"); return; }
+    // A first sign-in or another owner's share can change the audience alone.
+    // Reload the current version and require a fresh selection in both cases.
+    if (source && updated && (source.version !== updated.version || !sameWording(source,updated))) { setReview("changed"); return; }
     if (!source && latest.templates.length >= 25) { setReview("full"); return; }
     setDraft({...draft,source:updated,recipients:refreshInvitations ? [] : undefined});
     onDirty(true);
@@ -267,20 +267,29 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   const blocked = !!review && review !== "ready";
   const canRefreshInvitations = !source && !!roster && recipients?.length === 0 && !blocked;
   const conflict = blocked ? "" : recipients && rosterError ? rosterError
-    : unavailable.length ? "Remove unavailable recipients before publishing. Existing client copies stay unchanged." : "";
+    : unavailable.length ? "Remove unavailable recipients before publishing. Built apps stay unchanged." : "";
   const version = (source?.version ?? 0)+1;
+  const showImpact = source && !blocked && !conflict && recipients !== undefined && recipients?.length !== 0;
+  const keptAudience = recipients === null || (recipients && source?.recipients?.every(id=>recipients.includes(id)));
+  const keepVersion = source && keptAudience && sameWording(source,content);
+  const extending = keepVersion && source.recipients !== null &&
+    (recipients === null || (recipients && recipients.length > source.recipients.length));
+  const unchanged = keepVersion && !extending;
   return <form className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)} onSubmit={async event=>{
     event.preventDefault();
-    if (busy || loading || blocked || needsAudience || conflict) return;
+    if (busy || loading || blocked || needsAudience || conflict || unchanged) return;
     if (new Set(content.choices.map(c=>c.label.trim().toLowerCase())).size !== content.choices.length) {
       setError("Give each answer a different label."); return;
     }
     if (recipients === undefined) { setError("Choose who can use this quiz before publishing."); return; }
     if (recipients && !recipients.length) { setError("Choose at least one creator."); return; }
-    const problem = await onChange({
-      action:"template", content, recipients,
-      ...(source && {id:source.id, version:source.version}),
-    },"Version "+version+" published. Existing copies are unchanged.");
+    const problem = source && extending
+      ? await onChange({action:"extend_audience", id:source.id, version:source.version, recipients},
+          "Version "+source.version+" shared. Clients can resume their saved quizzes.")
+      : await onChange({
+          action:"template", content, recipients,
+          ...(source && {id:source.id, version:source.version}),
+        },"Version "+version+" published. Built apps are unchanged.");
     if (typeof problem === "string") setError(problem);
     else if (problem?.stale) { setError(""); setReview("needed"); }
   }}>
@@ -329,7 +338,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       </div>}
       {!blocked && <fieldset className={s.audience}>
         <legend>Who can use this template?</legend>
-        <small>Only active creators with a workspace can make a copy. All active creators includes future clients. Existing copies stay unchanged.</small>
+        <small>Only active creators with a workspace can make a copy. All active creators includes future clients.</small>
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
         <label><input name="audience" type="radio" checked={!!recipients} onChange={()=>{update({recipients:[]}); void browse(0);}}/>Selected creators</label>
         {recipients && <>
@@ -364,9 +373,22 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           </div>
         </>}
       </fieldset>}
+      {source && showImpact &&
+        <div id="template-impact" role="status">
+          {extending ? <p className={s.importStatus} key="share">
+            <strong>Keep version {source.version}.</strong> Existing clients can resume their saved quizzes. New clients get only the template.
+          </p> : unchanged ? <p className={s.importStatus} key="current">
+            {source.recipients ? "To keep saved quizzes available, leave the wording and current clients in place when you add a client." : "All active creators can already use this version, including future clients."}
+          </p> : <p className={s.importStatus} key="replace">
+            <strong>Saved quizzes will stop opening.</strong> Publishing a new version affects everyone still working from version {source.version}. Apps they already built stay available.
+          </p>}
+        </div>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
-        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict}>{source ? "Publish version "+version : "Publish template"}</button>
+        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged}
+          aria-describedby={showImpact ? "template-impact" : undefined}>
+          {source ? extending ? "Share version "+source.version : "Publish version "+version : "Publish template"}
+        </button>
         <button className={s.downloadDraft} type="button" onClick={()=>{
           try { downloadQuiz(content); }
           catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t download the draft. Review your quiz and try again."); }

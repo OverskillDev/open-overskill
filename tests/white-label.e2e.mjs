@@ -4041,6 +4041,138 @@ async function verifyTemplateRecovery(owner,_,origin) {
 test("saved apps check a finished demo build and recover a missed status without another build",t=>run(t,{scenario:verifyListProgress}));
 test("agency preserves the original quiz in a full library and stops on a newer or withdrawn version",t=>run(t,{scenario:verifyTemplateRecovery}));
 
+async function verifyAudienceExtension(owner,bob,origin,open) {
+  const cara=await open(390);
+  const title="First appointment", business="Cedar Fitness";
+  const privateQuestion="Which class would you like to try?", booking="https://book.example.com/cedar-first";
+  const home=client=>browserRead(client,"/api/workspace");
+  const report=()=>browserRead(owner,"/api/operator");
+  const box=(tab,id)=>tab.getByRole("checkbox",{name:new RegExp(id)});
+  const question=tab=>tab.getByLabel("Question",{exact:true});
+  const destination=tab=>tab.getByLabel("Booking or funnel URL");
+  const edit=tab=>button(tab,"Edit "+title);
+  const share=tab=>button(tab,"Share version 1");
+  const publish=tab=>button(tab,"Publish version 2");
+  async function enter(client,name) {
+    await client.goto(origin+"/workspace");
+    await client.getByText("Continue as "+name,{exact:true}).click();
+    await button(client,"Create demo workspace").click();
+    await button(client,"Build app").waitFor();
+    return (await home(client)).user.id;
+  }
+  const first=await enter(bob,"Bob"), second=await enter(cara,"Cara");
+  assert.notEqual(first,second);
+  await owner.setViewportSize({width:375,height:812});
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+title).click();
+  await owner.getByLabel("Selected creators").check();
+  await box(owner,first).check();
+  await button(owner,"Publish template").click();
+  await edit(owner).waitFor();
+  const initial=await report();
+  const {recipients,...template}=initial.templates[0];
+  assert.deepEqual(recipients,[first]);
+  assert.equal(template.version,1);
+  assert.deepEqual((await home(cara)).templates,[]);
+  await button(bob,"Refresh templates").click();
+  await button(bob,"Use "+title).click();
+  await bob.getByLabel("Business name").fill(business);
+  await question(bob).fill(privateQuestion);
+  await destination(bob).fill(booking);
+  await button(bob,"Save for later").click();
+  await button(bob,"Resume quiz").waitFor();
+  const saved=await home(bob);
+  assert.equal(saved.quizDraft.title,title);
+
+  // Both tabs start with the original one-client audience. Neither edits the wording.
+  const stale=await owner.context().newPage();
+  stale.setDefaultTimeout(12000);
+  await stale.goto(origin+"/admin");
+  await button(stale,"Templates").click();
+  const writes=[];
+  for(const tab of [owner,stale]) {
+    tab.on("request",req=>{
+      if(req.method()==="POST" && new URL(req.url()).pathname==="/api/operator") writes.push(req.postDataJSON());
+    });
+    await edit(tab).click();
+    await box(tab,second).check();
+    assert.ok(await box(tab,first).isChecked());
+    await share(tab).waitFor();
+  }
+  // A content edit or removing the original client is a new publication.
+  async function checkWarning() {
+    assert.equal(await share(owner).count(),0);
+    assert.ok(await publish(owner).isEnabled());
+    assert.equal(await publish(owner).getAttribute("aria-describedby"),"template-impact");
+    assert.match(await owner.locator("#template-impact").innerText(),/Saved quizzes will stop opening/);
+  }
+  await question(owner).fill("Which visit works for your schedule?");
+  await checkWarning();
+  await question(owner).fill(template.question);
+  await share(owner).waitFor();
+  await box(owner,first).uncheck();
+  await checkWarning();
+  await box(owner,first).check();
+  await share(owner).scrollIntoViewIfNeeded();
+  assert.equal(await share(owner).getAttribute("aria-describedby"),"template-impact");
+  const impact=owner.locator("#template-impact");
+  assert.match(await impact.innerText(),/Keep version 1.*resume their saved quizzes.*only the template/s);
+  assert.equal(await impact.locator("p").evaluate(el=>getComputedStyle(el).animationName),"none");
+  assert.ok(await share(owner).evaluate(el=>matchMedia("(prefers-reduced-motion: reduce)").matches &&
+    getComputedStyle(el).transitionDuration==="0s" && getComputedStyle(el).animationName==="none"));
+  await snapshot(owner,"agency-share-existing-version-mobile");
+  assert.deepEqual(writes,[]);
+  await share(owner).click();
+  await edit(owner).waitFor();
+  await owner.getByText(/Version 1 shared/).waitFor();
+  const expected={action:"extend_audience",id:template.id,version:1,recipients:[first,second],revision:initial.revision};
+  // Removing and reselecting the original client can change checkbox order.
+  const ordered=entry=>({...entry,recipients:[...entry.recipients].sort()});
+  assert.deepEqual(writes.map(ordered),[ordered(expected)]);
+  const shared=await report();
+  assert.equal(shared.revision,initial.revision+1);
+  assert.deepEqual(shared.templates.map(ordered),[ordered({...template,recipients:[first,second]})]);
+
+  const [conflict]=await Promise.all([stale.waitForResponse(r=>r.request().method()==="POST" &&
+    new URL(r.url()).pathname==="/api/operator"),share(stale).click()]);
+  assert.equal(conflict.status(),409);
+  assert.equal((await conflict.json()).code,"stale_settings");
+  await button(stale,"Review latest template").click();
+  await stale.getByRole("heading",{name:"Choose the audience again"}).waitFor();
+  assert.equal(await stale.locator('input[name="audience"]:checked').count(),0);
+  await stale.getByLabel("Selected creators").check();
+  await box(stale,first).check();
+  await box(stale,second).check();
+  assert.ok(await publish(stale).isDisabled());
+  assert.equal(await share(stale).count(),0);
+  assert.deepEqual(writes.map(ordered),[ordered(expected),ordered(expected)]);
+  assert.deepEqual((await report()).templates,shared.templates);
+  assert.equal((await report()).revision,shared.revision);
+
+  await bob.reload();
+  await button(bob,"Resume quiz").click();
+  assert.deepEqual((await home(bob)).quizDraft,saved.quizDraft);
+  assert.equal(await bob.getByLabel("Business name").inputValue(),business);
+  assert.equal(await question(bob).inputValue(),privateQuestion);
+  assert.equal(await destination(bob).inputValue(),booking);
+  await button(cara,"Refresh templates").click();
+  await button(cara,"Use "+title).waitFor();
+  const received=await home(cara);
+  assert.deepEqual(received.templates,[template]);
+  assert.equal(received.quizDraft,undefined);
+  assert.equal(await button(cara,"Resume quiz").count(),0);
+  for(const value of [business,privateQuestion,booking,first]) assert.ok(!JSON.stringify(received).includes(value));
+  await button(cara,"Use "+title).click();
+  assert.equal(await cara.getByLabel("Business name").inputValue(),"");
+  assert.equal(await question(cara).inputValue(),template.question);
+  assert.equal(await destination(cara).inputValue(),"");
+  await snapshot(cara,"agency-second-client-clean-quiz");
+}
+
+test("agency owner shares an unchanged quiz with another client without replacing saved work",t=>run(t,{scenario:verifyAudienceExtension}));
+
 async function verifyManagedAudience(owner,_,origin) {
   await owner.goto(origin+"/admin");
   await button(owner,"Explore as Alice").click();
