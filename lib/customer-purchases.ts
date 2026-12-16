@@ -4,7 +4,7 @@ import { checkCreatorWrite, creatorBuilderAccess, type BuilderAccess } from "./o
 import { requireCustomer } from "./customer-auth";
 import { creatorCreditTeamId } from "./credit-account";
 import { getCustomerStore, type CustomerRecord, type CustomerPurchase } from "./customer-store";
-import { assertSameCreatorCredential, workspacePacks, workspaceSession } from "./customer-workspace";
+import { assertSameCreatorCredential, canResumeAgencyPack, workspacePacks, workspaceSession } from "./customer-workspace";
 import { createCreatorPackPurchase, getCreatorPackPurchase } from "./overskill";
 import { inputString, PilotError, type PilotSession } from "./pilot-security";
 
@@ -59,25 +59,46 @@ function received(previous: CustomerPurchase, value: unknown, teamId: number): C
     priceCents: Number(p.price_cents), checkoutUrl: url, creditsGranted: p.credits_granted, readAvailable: true,
     checkoutState: settled.has(status) ? "resolved" : status !== "pending" ? "unknown" : p.checkout_state as CustomerPurchase["checkoutState"], updatedAt: new Date().toISOString() };
 }
-function save(expected: CustomerPurchase, next: CustomerPurchase) {
+function journalReceipt(receipt: CustomerPurchase) {
+  const row: CustomerPurchase & { holdRevision?: string } = { ...receipt };
+  // The store compares the entire row. Even an identical hold in the same
+  // millisecond must invalidate an open read that started before this check.
+  if (row.purchaseStatus === "pending" && (row.checkoutState !== "open" || row.readAvailable === false)) {
+    row.checkoutUrl = null;
+    row.holdRevision = randomUUID();
+  } else delete row.holdRevision;
+  return row;
+}
+function save(expected: CustomerPurchase, receipt: CustomerPurchase) {
+  const db = getCustomerStore();
+  const next = db.boundedAgency ? journalReceipt(receipt) : receipt;
   // Overlapping reads can finish in either order. Resolve a conflict using
   // verified progress on this receipt, never timestamps or cached availability.
-  return getCustomerStore().reconcilePurchase(expected, next, current => {
-    if (!next.readAvailable || !next.coreId || current.checkoutState === "rejected") return current;
+  return db.reconcilePurchase(expected, next, current => {
+    if (!next.coreId || current.checkoutState === "rejected") return current;
+    if (!next.readAvailable) {
+      return db.boundedAgency && current.purchaseStatus === "pending" && current.coreId === next.coreId
+        ? journalReceipt({ ...current, readAvailable: false }) : current;
+    }
     // Two lookups of an unconfirmed order disagreed. Keep its first reference
     // but withhold payment until Core verifies that mapping on a fresh read.
     if (current.coreId && current.coreId !== next.coreId) {
-      return { ...current, readAvailable: false, checkoutUrl: null, verifyReference: true };
+      const held: CustomerPurchase = { ...current, readAvailable: false, checkoutUrl: null, verifyReference: true };
+      return db.boundedAgency ? journalReceipt(held) : held;
     }
     if (current.verifyReference && !expected.verifyReference) return current;
+    // A pending payment can have a closed checkout. A concurrent hold wins
+    // in either order. A fresh verified open can then save normally.
+    if (db.boundedAgency && next.purchaseStatus === "pending" && current.purchaseStatus === "pending" && next.checkoutState !== "open") return next;
     return paymentStage(next.purchaseStatus) > paymentStage(current.purchaseStatus) ? next : current;
   });
 }
-export function publicPurchase(p: CustomerPurchase, builderAccess: BuilderAccess = "unknown") {
+export function publicPurchase(p: CustomerPurchase, builderAccess: BuilderAccess = "unknown", firstBuildReady = false) {
   // A pause preserves the receipt. It cannot recall a previously issued
   // provider URL, but this installation should no longer offer it.
+  const db = getCustomerStore();
   const checkoutPaused = p.checkoutState === "open" && (builderAccess !== "active" ||
-    getCustomerStore().workspaceLimits(p.userId).paused || !getCustomerStore().canResumeOrder(p));
+    db.workspaceLimits(p.userId).paused || !db.canResumeOrder(p) || (db.boundedAgency && !firstBuildReady));
   const message = p.readAvailable === false ? "We couldn’t verify the latest status. Refresh this purchase before paying again. If you already paid, contact support." :
     p.checkoutState === "rejected" ? (getCustomerStore().supervised ? "Checkout was declined. Contact the pilot administrator to review the original request." : "Checkout was declined before it started. Refresh the catalog before trying again.") :
     p.purchaseStatus === "processing" ? "Your payment is processing. Don’t pay again. We’ll update your balance when the payment is confirmed." :
@@ -101,13 +122,15 @@ async function presentPurchase(user: CustomerRecord, receipt: CustomerPurchase, 
   // durable payment journal so a restored builder can use the same receipt.
   const access = await creatorBuilderAccess(user);
   const db = getCustomerStore();
+  const firstBuildReady = db.boundedAgency && receipt.purchaseStatus === "pending" && access === "active" &&
+    db.canResumeOrder(receipt) && !db.workspaceLimits(user.id).paused && await canResumeAgencyPack(session, receipt);
   const current = db.getPurchase(user.id, receipt.id)!;
   // The provider result is already journaled. Never return a payment link
   // acquired with a credential that expired or changed during either read.
   if (current.checkoutState === "open" && current.readAvailable !== false) {
     assertSameCreatorCredential(session, purchaseSession(user).session);
   }
-  return publicPurchase(current, db.latestPurchase(user.id)?.id === current.id ? access : "unknown");
+  return publicPurchase(current, db.latestPurchase(user.id)?.id === current.id ? access : "unknown", firstBuildReady);
 }
 async function checkedPurchase({ session, teamId }: ReturnType<typeof purchaseSession>, existing: CustomerPurchase) {
   try {
@@ -217,7 +240,8 @@ export async function createWorkspacePurchase(req: Request, user: CustomerRecord
     currency: "USD", checkoutUrl: null, creditsGranted: false, createdAt: stamp, updatedAt: stamp };
   if (!db.beginPurchase(intent)) return readWorkspacePurchase(user);
   // Exactly one dispatch for this persisted intent. Recovery uses GET by key.
-  const result = await createCreatorPackPurchase(session, packId, intent.idempotencyKey, offer.priceCents, offer.credits);
+  const result = await createCreatorPackPurchase(session, packId, intent.idempotencyKey, offer.priceCents, offer.credits,
+    db.boundedAgency ? "agency_build_v1" : undefined);
   if (!result.ok && [400, 401, 403, 404, 405, 422].includes(result.status)) {
     // Core compares the offer again under its lock, after our catalog read.
     // A conflicting receipt or a concurrent journal update is not proof of

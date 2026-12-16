@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, Download, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
-import { brandStyle, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
+import { brandStyle, quizFragment, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
 import s from "./operator.module.css";
 
@@ -19,6 +19,35 @@ type Props = {
   onReview: (minimumRevision: number) => Promise<Dashboard | undefined>;
   onChange: (change: object, message: string) => Promise<string | {stale:true} | undefined>;
 };
+
+function CopyQuizLink({ template, disabled }: { template: ManagedCampaign; disabled: boolean }) {
+  const [feedback, setFeedback] = useState("");
+  const [fallback, setFallback] = useState("");
+  async function copy() {
+    const url = new URL("/workspace", window.location.origin);
+    url.hash = quizFragment(template);
+    setFeedback("");
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setFallback("");
+      setFeedback("Quiz link copied. Only clients in this audience can use it.");
+    } catch {
+      setFallback(url.href);
+      setFeedback("Select the link below and copy it manually.");
+    }
+  }
+  return <>
+    <button type="button" className={s.fileAction} disabled={disabled} onClick={copy}
+      aria-label={"Copy quiz link for " + template.title}>
+      <Link2 size={15} aria-hidden="true"/>Copy quiz link
+    </button>
+    <div className={s.quizLink} role="status">
+      {feedback && <small>{feedback}</small>}
+      {fallback && <input readOnly type="url" aria-label={"Quiz link for " + template.title} value={fallback}
+        onFocus={event => event.currentTarget.select()} />}
+    </div>
+  </>;
+}
 
 // Publishing trims each field. Formatting alone shouldn't retire a saved quiz.
 function sameWording(original: CampaignContent, latest: CampaignContent) {
@@ -195,6 +224,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       {error && <p role="alert" className={s.templateError}>{error}</p>}
       {report.templates.length>=25 && <small>Library full. Withdraw one of your 25 templates before adding another.</small>}
       {report.templates.length>0 && <h3 className={s.libraryHeading}>Your library · {report.templates.length}</h3>}
+      {report.templates.length > 0 && <small>Copy a quiz link to point a client to this version after sign-in. It won’t invite anyone or publish an app.</small>}
       {report.templates.map(template => <article key={template.id} className={s.libraryEntry}>
         <strong>{template.title}</strong>
         <small>Version {template.version} · {template.recipients ? template.recipients.length+" selected" : "All active creators"}</small>
@@ -213,6 +243,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
             if (window.confirm("Withdraw “"+template.title+"” from the library? Clients will lose access to saved quizzes they haven’t built. Apps they already built stay available."))
               void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Built apps are unchanged.");
           }}>Withdraw</button>
+          <CopyQuizLink key={template.version} template={template} disabled={busy || reading} />
         </div>
       </article>)}
       {report.templates.length < 25 && <>

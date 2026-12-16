@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { requireCustomer, publicCustomer, hasRenewalGrant } from "./customer-auth";
-import { getCustomerStore, type CustomerRecord, type CustomerApp } from "./customer-store";
+import { getCustomerStore, type CustomerRecord, type CustomerApp, type CustomerPurchase } from "./customer-store";
 import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
 import { checkCreatorWrite, creatorBuilderAccess, isOperator, type BuilderAccess } from "./operator";
 import { builderConfig } from "./builder-config";
@@ -315,6 +315,56 @@ export async function workspaceCredits(user: CustomerRecord) {
   return readWorkspaceCredits(workspaceSession(user));
 }
 
+// Only the bounded agency requires the first-build contract. An older Core
+// can return a perfectly valid catalog while ignoring a new query parameter.
+async function currentPackCatalog(session: PilotSession) {
+  const db = getCustomerStore();
+  const response = await getCreatorPackCapability(session, db.boundedAgency ? "agency_build_v1" : undefined);
+  if (!response.ok || response.json?.version !== "creator-credit-packs-v1" || response.json.available !== true || !Array.isArray(response.json.packs)) return null;
+  const ambiguousIds = new Set<string>();
+  if (db.boundedAgency) {
+    const proof = response.json.readiness;
+    const parent = Number(process.env.OPEN_OVERSKILL_PARENT_TEAM_ID);
+    const origin = process.env.OPEN_OVERSKILL_ORIGIN;
+    const team = creatorCreditTeamId(session.provisioned);
+    if (proof?.version !== "agency_build_v1" || proof.ready !== true ||
+        !Number.isSafeInteger(parent) || parent <= 0 || proof.partner_team_id !== parent ||
+        proof.team_id !== team || team === parent || session.creatorBinding?.teamId !== team ||
+        !origin || proof.return_origin !== origin) return null;
+    // Count IDs before dropping malformed or non-USD quotes. A duplicate
+    // makes that pack ambiguous both before the one order and on resume.
+    const seen = new Set<string>();
+    for (const pack of response.json.packs) {
+      if (typeof pack?.id !== "string") continue;
+      if (seen.has(pack.id)) ambiguousIds.add(pack.id);
+      seen.add(pack.id);
+    }
+  }
+  const packs = response.json.packs.flatMap(p => {
+    if (!p || typeof p !== "object" || Array.isArray(p)) return [];
+    if (typeof p.id !== "string" || ambiguousIds.has(p.id)) return [];
+    if (db.supervised && "currency" in p && p.currency !== "usd" && p.currency !== "USD") return [];
+    const credits = p.total_credits ?? p.credits;
+    const priceCents = p.discounted_price_cents ?? p.price_cents;
+    if (typeof credits !== "number" || !Number.isFinite(credits) || credits < 0 || !Number.isSafeInteger(priceCents) || Number(priceCents) < 0) return [];
+    return [{ id: p.id, name: text(p.display_name || p.name, 120) || p.id, credits, priceCents: Number(priceCents), currency: "USD", description: text(p.tagline, 500) || "" }];
+  });
+  return redactSecrets(packs, [session.creatorKey || "", process.env.OVERSKILL_PARTNER_API_KEY || ""]) as typeof packs;
+}
+
+// A pending order has already spent its one local permission. Check the
+// original quote, without granting permission to start a second order.
+export async function canResumeAgencyPack(session: PilotSession, order: Pick<CustomerPurchase, "packId" | "priceCents" | "credits">) {
+  try {
+    const packs = await currentPackCatalog(session);
+    const matches = packs?.filter(pack => pack.id === order.packId);
+    return matches?.length === 1 && matches[0].priceCents === order.priceCents && matches[0].credits === order.credits;
+  } catch {
+    // Losing catalog access must not hide an otherwise readable receipt.
+    return false;
+  }
+}
+
 export async function workspacePacks(user: CustomerRecord) {
   const session = workspaceSession(user);
   if (user.mode === "demo") return { packs: [], checkoutAvailable: false, simulated: true,
@@ -322,18 +372,12 @@ export async function workspacePacks(user: CustomerRecord) {
   const db = getCustomerStore();
   if (!db.canReviewCatalog(user.id)) return {packs:[], checkoutAvailable:false, simulated:false,
     message:"Checkout is closed for this workspace during the supervised pilot."};
-  const response = await getCreatorPackCapability(session);
-  if (!response.ok || response.json.version !== "creator-credit-packs-v1" || response.json.available !== true || !Array.isArray(response.json.packs)) {
-    return { packs: [], checkoutAvailable: false, simulated: false, message: "Purchasing is not enabled for this workspace yet. Your existing credits remain available for building." };
+  const safePacks = await currentPackCatalog(session);
+  if (!safePacks) {
+    return { packs: [], checkoutAvailable: false, simulated: false, message: db.boundedAgency
+      ? "We couldn’t confirm the first build for this workspace. Ask your agency to check setup before paying. You can still review earlier receipts."
+      : "Purchasing is not enabled for this workspace yet. Your existing credits remain available for building." };
   }
-  const packs = response.json.packs.flatMap(p => {
-    if (db.supervised && "currency" in p && p.currency !== "usd" && p.currency !== "USD") return [];
-    const credits = p.total_credits ?? p.credits;
-    const priceCents = p.discounted_price_cents ?? p.price_cents;
-    if (typeof p.id !== "string" || typeof credits !== "number" || !Number.isFinite(credits) || credits < 0 || !Number.isSafeInteger(priceCents) || Number(priceCents) < 0) return [];
-    return [{ id: p.id, name: text(p.display_name || p.name, 120) || p.id, credits, priceCents: Number(priceCents), currency: "USD", description: text(p.tagline, 500) || "" }];
-  });
-  const safePacks = redactSecrets(packs, [session.creatorKey || "", process.env.OVERSKILL_PARTNER_API_KEY || ""]) as typeof packs;
   if (db.supervised) {
     const matched = safePacks.filter(p => db.approvedPack(user.id,p));
     const available = matched.length === 1;
@@ -341,7 +385,7 @@ export async function workspacePacks(user: CustomerRecord) {
       message:available ? "One pack is approved. Check the final total on Whop before paying." :
         "These prices are for review. New purchases are closed for this pilot." };
   }
-  return { packs: safePacks, checkoutAvailable: packs.length > 0, simulated: false, message: "Existing Overskill packs fund this creator workspace. Payment and credit confirmation come from Overskill." };
+  return { packs: safePacks, checkoutAvailable: safePacks.length > 0, simulated: false, message: "Existing Overskill packs fund this creator workspace. Payment and credit confirmation come from Overskill." };
 }
 
 export function ownedApp(user: CustomerRecord, id: string): CustomerApp {

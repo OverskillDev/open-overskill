@@ -1874,9 +1874,9 @@ async function receiptGet(req, query = 'view=history', expected = 200) {
   return response.json();
 }
 
-// Two refreshes read the same journal row. Advance the clock explicitly so
+// Two refreshes read the same journal row. By default advance the clock so
 // even a refresh that only changes updatedAt wins the first conditional save.
-async function overlappingReceipts(t, read, first, last) {
+async function overlappingReceipts(t, read, first, last, advance = 5) {
   const started = Promise.withResolvers(), delayed = Promise.withResolvers();
   const result = purchase => ({ok:true,json:{purchase}});
   provider.getCreatorPackPurchase = () => {
@@ -1886,12 +1886,73 @@ async function overlappingReceipts(t, read, first, last) {
   };
   const waiting = read();
   await started.promise;
-  t.mock.timers.tick(5);
+  t.mock.timers.tick(advance);
   const saved = await read();
   assert.equal(saved.purchaseStatus,first.purchase_status);
-  t.mock.timers.tick(5);
+  t.mock.timers.tick(advance);
   delayed.resolve(result(last));
   return waiting;
+}
+
+for (const hold of ['unknown','submitting','unverified']) {
+  for (const first of ['open',hold]) {
+    test('overlapping pending receipts withhold checkout for '+hold+' when '+first+' finishes first',async t=>{
+      const {db,buyer,buy,authorize,latest,receipt,calls}=supervisedAgency(t,true);
+      authorize();
+      const opened=(await (await buy()).json()).purchase;
+      assert.equal(opened.checkoutUrl,receipt.checkout_url);
+      const lookup=provider.getCreatorPackPurchase;
+      const held=hold==='unverified' ? {...receipt,team_id:22} : {...receipt,checkout_state:hold,checkout_url:null};
+      const final=await overlappingReceipts(t,latest,first==='open'?receipt:held,first==='open'?held:receipt);
+      assert.equal(final.id,opened.id);
+      assert.equal(final.receiptId,receipt.id);
+      assert.equal(final.purchaseStatus,'pending');
+      assert.equal(final.creditsGranted,false);
+      assert.equal(final.checkoutUrl,null);
+      assert.equal(final.readAvailable,hold!=='unverified');
+      assert.equal('holdRevision' in final,false);
+      if (hold!=='unverified') assert.equal(final.checkoutState,hold);
+      const saved=restartStore(db).latestPurchase(buyer.user.id);
+      assert.equal(saved.coreId,receipt.id);
+      assert.equal(saved.checkoutUrl,null);
+
+      // A repeated hold can be identical even down to the millisecond.
+      // Only an independent read after both responses can restore the link.
+      provider.getCreatorPackPurchase=async()=>({ok:true,json:{purchase:held}});
+      assert.equal((await latest()).checkoutUrl,null);
+      const repeated=await overlappingReceipts(t,latest,held,receipt,0);
+      assert.equal(repeated.checkoutUrl,null);
+      provider.getCreatorPackPurchase=lookup;
+      const resumed=await latest();
+      assert.equal(resumed.id,opened.id);
+      assert.equal(resumed.receiptId,receipt.id);
+      assert.equal(resumed.checkoutUrl,receipt.checkout_url);
+      assert.deepEqual(calls.reads,[[buyer.user.id,receipt.id,false]]);
+      assert.equal(calls.orders.length,1);
+    });
+  }
+}
+
+for (const status of ['completed','partially_refunded','refunded']) {
+  for (const first of ['unknown',status]) {
+    test('overlapping pending receipts preserve '+status+' when '+first+' finishes first',async t=>{
+      const {buy,authorize,latest,receipt,calls}=supervisedAgency(t,true);
+      authorize();
+      const opened=(await (await buy()).json()).purchase;
+      const held={...receipt,checkout_state:'unknown',checkout_url:null};
+      const settled={...receipt,purchase_status:status,credits_granted:status==='completed',checkout_url:null};
+      const final=await overlappingReceipts(t,latest,first===status?settled:held,first===status?held:settled);
+      assert.equal(final.receiptId,opened.receiptId);
+      assert.equal(final.purchaseStatus,status);
+      assert.equal(final.checkoutUrl,null);
+      assert.equal(final.creditsGranted,status==='completed');
+      provider.getCreatorPackPurchase=async()=>({ok:true,json:{purchase:receipt}});
+      const stale=await latest();
+      assert.equal(stale.purchaseStatus,status);
+      assert.equal(stale.checkoutUrl,null);
+      assert.equal(calls.orders.length,1);
+    });
+  }
 }
 
 for (const [first,last,expected] of [
@@ -2468,6 +2529,7 @@ function supervisedAgency(t, agency = false) {
   const paid = ()=>Object.assign(receipt,{purchase_status:'completed',credits_granted:true,checkout_url:null});
   const result = ()=>({ok:true,status:200,json:{purchase:{...receipt}}});
   provider.getCreatorPackCapability = async()=>({ok:true,status:200,json:{available:true,version:'creator-credit-packs-v1',
+    ...(agency?{readiness:{version:'agency_build_v1',ready:true,partner_team_id:89,team_id:21,return_origin:site}}:{}),
     packs:[{id:quote.packId,total_credits:quote.credits,discounted_price_cents:quote.priceCents}]}});
   provider.createCreatorPackPurchase = async(session,pack,key,price,credits)=>{
     calls.orders.push([session.id,pack,price,credits]);
@@ -2535,6 +2597,194 @@ test('supervised buyers see the actual quote before approval and peers cannot sp
   }
   assert.deepEqual(calls.orders,[]);
   assert.deepEqual(calls.builds,[]);
+});
+
+test('first build readiness binds a supervised agency quote before the first order',async t=>{
+  const {buyer,peer,authorize,buy,calls,db}=supervisedAgency(t,true);
+  authorize();
+  const capabilities=provider.getCreatorPackCapability;
+  const catalog=async client=>(await (await packsRoute.GET(client.req)).json());
+  for (const wrong of [undefined,null,{}, {ready:false},{ready:'true'},{version:'agency_build_v2'},
+    {team_id:22},{partner_team_id:88},{team_id:'21'},{return_origin:'https://another.example.invalid'}]) {
+    provider.getCreatorPackCapability=async(...args)=>{
+      const item=await capabilities(...args);
+      item.json.readiness=wrong==null||Object.keys(wrong).length===0?wrong:{...item.json.readiness,...wrong};
+      return item;
+    };
+    const preview=await catalog(buyer);
+    assert.equal(preview.checkoutAvailable,false);
+    assert.deepEqual(preview.packs,[]);
+    assert.match(preview.message,/first build/i);
+    assert.equal((await buy()).status,403);
+    assert.equal(calls.orders.length,0);
+    assert.ok(!db.latestPurchase(buyer.user.id));
+  }
+  let reads=0;
+  provider.getCreatorPackCapability=async(session,required)=>{
+    assert.equal(required,'agency_build_v1');
+    assert.equal(session.id,buyer.user.id);
+    reads++;
+    return capabilities(session,required);
+  };
+  assert.equal((await catalog(peer)).checkoutAvailable,false);
+  assert.equal(reads,0);
+  const offer=await catalog(buyer);
+  assert.equal(offer.checkoutAvailable,true);
+  assert.equal(offer.packs.length,1);
+  assert.doesNotMatch(JSON.stringify(offer),/agency_build_v1|readiness|partner_team_id|return_origin/);
+  assert.equal(reads,1);
+});
+
+const duplicateAgencyPacks = [
+  ['different price', {discounted_price_cents:4951}],
+  ['different credits', {total_credits:5001}],
+  ['other currency', {currency:'EUR'}],
+  ['missing credits', {total_credits:undefined}],
+  ['missing price', {discounted_price_cents:undefined}],
+  ['identical quote', {}],
+];
+for (const [kind,change] of duplicateAgencyPacks) {
+  for (const position of ['first','last']) {
+    test('agency duplicate pack ID before checkout · '+kind+' '+position,async t=>{
+      const {buyer,authorize,buy,db,calls,receipt}=supervisedAgency(t,true);
+      authorize();
+      const capabilities=provider.getCreatorPackCapability;
+      const catalog=async()=>(await (await packsRoute.GET(buyer.req)).json());
+      let conflict=true;
+      provider.getCreatorPackCapability=async(...args)=>{
+        const response=await capabilities(...args);
+        const [pack]=response.json.packs;
+        // Match JSON transport, including omission of fields set to undefined.
+        const duplicate=JSON.parse(JSON.stringify({...pack,...change}));
+        const other={...pack,id:'unrelated'};
+        response.json.packs=conflict
+          ? (position==='first' ? [duplicate,other,pack] : [pack,other,duplicate])
+          : [other,pack,other];
+        return response;
+      };
+      const review=await catalog();
+      const response=await buy();
+      const body=await response.json();
+      assert.deepEqual({
+        available:review.checkoutAvailable, status:response.status, dispatches:calls.orders.length,
+        journaled:!!db.latestPurchase(buyer.user.id), paymentLink:!!body.purchase?.checkoutUrl,
+      },{available:false,status:403,dispatches:0,journaled:false,paymentLink:false});
+      assert.equal(body.code,'supervised_purchase_closed');
+      assert.deepEqual(review.packs.map(pack=>pack.id),['unrelated']);
+
+      // An ambiguous unrelated ID cannot consume or block the one approved order.
+      conflict=false;
+      assert.equal((await catalog()).checkoutAvailable,true);
+      const opened=(await (await buy()).json()).purchase;
+      assert.equal(opened.checkoutUrl,receipt.checkout_url);
+      await supervisedRefusal(buy(buyer,opened.id),'purchase');
+      assert.equal(calls.orders.length,1);
+    });
+  }
+}
+
+test('agency duplicate pack ID after dispatch holds only the payment link until the original quote is unique',async t=>{
+  const {buyer,authorize,buy,calls,receipt,latest,db}=supervisedAgency(t,true);
+  authorize();
+  const capabilities=provider.getCreatorPackCapability;
+  let duplicate={currency:'EUR'};
+  provider.getCreatorPackCapability=async(...args)=>{
+    const response=await capabilities(...args);
+    const packs=response.json.packs;
+    if (calls.orders.length && duplicate) packs.push({...packs[0],...duplicate});
+    return response;
+  };
+  const opened=(await (await buy()).json()).purchase;
+  assert.equal(opened.checkoutUrl,null);
+  assert.equal(opened.receiptId,receipt.id);
+  for (const [,change] of duplicateAgencyPacks) {
+    duplicate=change;
+    const held=await latest();
+    assert.equal(held.checkoutUrl,null);
+    assert.equal(held.checkoutPaused,true);
+    assert.equal(held.readAvailable,true);
+    assert.equal(held.id,opened.id);
+    assert.equal(held.receiptId,receipt.id);
+    assert.equal(db.latestPurchase(buyer.user.id).checkoutUrl,receipt.checkout_url);
+  }
+  duplicate=null;
+  const resumed=await latest();
+  assert.equal(resumed.id,opened.id);
+  assert.equal(resumed.receiptId,receipt.id);
+  assert.equal(resumed.checkoutUrl,receipt.checkout_url);
+  assert.equal(calls.orders.length,1);
+});
+
+test('first build readiness can change while checkout opens or resumes without hiding a receipt',async t=>{
+  const {buyer,authorize,buy,calls,receipt,latest,db}=supervisedAgency(t,true);
+  authorize();
+  const capabilities=provider.getCreatorPackCapability;
+  const create=provider.createCreatorPackPurchase;
+  let mode='ok';
+  provider.getCreatorPackCapability=async(...args)=>{
+    if(mode==='offline')throw new Error('offline');
+    const item=await capabilities(...args);
+    if(mode==='older')delete item.json.readiness;
+    if(mode==='unavailable')return {ok:true,json:{available:false,version:item.json.version,packs:[]}};
+    if(mode==='drift')item.json.packs[0].total_credits++;
+    if(mode==='repriced')item.json.packs[0].discounted_price_cents++;
+    if(mode==='mismatch')item.json.readiness.team_id=22;
+    return item;
+  };
+  provider.createCreatorPackPurchase=async(...args)=>{
+    assert.equal(args[5],'agency_build_v1');
+    const order=await create(...args);
+    mode='older';
+    return order;
+  };
+  const opened=(await (await buy()).json()).purchase;
+  assert.equal(opened.checkoutUrl,null);
+  assert.equal(opened.checkoutPaused,true);
+  assert.equal(opened.receiptId,receipt.id);
+  assert.equal(db.latestPurchase(buyer.user.id).checkoutUrl,receipt.checkout_url);
+  mode='ok';
+  assert.equal((await latest()).checkoutUrl,receipt.checkout_url);
+  for(mode of ['older','offline','unavailable','mismatch','drift','repriced']){
+    const held=await latest();
+    assert.equal(held.id,opened.id);
+    assert.equal(held.receiptId,receipt.id);
+    assert.equal(held.readAvailable,true);
+    assert.equal(held.checkoutUrl,null);
+    assert.equal(held.checkoutPaused,true);
+    assert.equal(held.builderAccess,'active');
+    assert.equal(held.purchaseStatus,'pending');
+  }
+  let checks=0;
+  provider.getCreatorPackCapability=async()=>{checks++;throw new Error('unexpected capability read');};
+  for(const status of ['processing','completed','refunded']){
+    Object.assign(receipt,{purchase_status:status,checkout_url:null,credits_granted:status==='completed'});
+    const update=await latest();
+    assert.equal(update.receiptId,receipt.id);
+    assert.equal(update.purchaseStatus,status);
+    assert.equal(update.checkoutUrl,null);
+  }
+  assert.equal(checks,0);
+  assert.equal(calls.orders.length,1);
+});
+
+test('first build readiness has no effect outside the bounded agency',async t=>{
+  const {authorize,buy,latest,receipt}=supervisedAgency(t);
+  authorize();
+  const capabilities=provider.getCreatorPackCapability;
+  const create=provider.createCreatorPackPurchase;
+  let reads=0;
+  provider.getCreatorPackCapability=async(session,required)=>{
+    assert.equal(required,undefined);
+    reads++;
+    return capabilities(session);
+  };
+  provider.createCreatorPackPurchase=async(...args)=>{
+    assert.equal(args[5],undefined);
+    return create(...args);
+  };
+  assert.equal((await (await buy()).json()).purchase.checkoutUrl,receipt.checkout_url);
+  assert.equal((await latest()).checkoutUrl,receipt.checkout_url);
+  assert.equal(reads,1);
 });
 
 test('agency checkout tracks a processing payment on the original receipt without resuming checkout or approving a build',async t=>{

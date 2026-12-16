@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
-import { brandStyle, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
+import { brandStyle, quizFragment, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
 import { CampaignEditor, CampaignLibrary, CampaignReview, generationCostNotice, type CampaignInput, type QuizComparison } from "./CampaignEditor";
 import { BillingSupport, BuildActivity, PreviousPurchases } from "./AccountActivity";
 import { AppDomains, PreviousRelease } from "./AppDomains";
@@ -49,6 +49,37 @@ type ReceiptResult = { state: "accepted" | "held" | "rejected"; app: WorkspaceAp
 // ownership come from the server. No prompts, destinations or keys go here.
 const referenceKey = (customer: string) => "open-overskill:build:" + customer;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+// The link selects a version from this account’s normal library. Never send
+// the fragment to sign-in, use it to request a quiz or act on the user’s behalf.
+const quizTab = "open-overskill:quiz-link";
+function quizHint(hash: string) {
+  const match = /^#quiz=([a-f0-9-]{36})[.]([1-9][0-9]{0,15})$/.exec(hash);
+  return match && uuid.test(match[1]) && Number.isSafeInteger(Number(match[2])) ? hash : "";
+}
+
+function rememberQuizLink(fragment: string) {
+  try {
+    if (fragment) sessionStorage.setItem(quizTab, JSON.stringify({ fragment, expires: Date.now() + 15 * 60_000 }));
+    else sessionStorage.removeItem(quizTab);
+  } catch { /* Reopen the original link after sign-in if storage is unavailable. */ }
+}
+
+function initialQuizLink() {
+  const url = new URL(window.location.href);
+  try {
+    const pending = sessionStorage.getItem(quizTab);
+    sessionStorage.removeItem(quizTab);
+    if (!url.search && !url.hash && pending) {
+      const hint = JSON.parse(pending);
+      if (hint?.expires > Date.now() && typeof hint.fragment === "string" && quizHint(hint.fragment)) {
+        url.hash = hint.fragment;
+        window.history.replaceState(window.history.state, "", url);
+      }
+    }
+  } catch { /* Tab storage is optional. */ }
+  return url.search ? "" : quizHint(url.hash);
+}
+
 function savedReference(customer: string): BuildReference | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(referenceKey(customer)) || "null");
@@ -381,6 +412,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const [error, setError] = useState("");
   const [action, setAction] = useState("");
   const [view, setView] = useState<"initial" | "apps" | "credits">("initial");
+  const [quizLink, setQuizLink] = useState("");
   const [activeApp, setActiveApp] = useState<WorkspaceApp | null>(null);
   const [servedReview,setServedReview] = useState<PublicationReview>();
   const [closedReview,setClosedReview] = useState<string>();
@@ -850,6 +882,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     mounted.current = true;
     const params = new URLSearchParams(window.location.search);
     const hint = signInReturn(params);
+    const link = initialQuizLink();
+    setQuizLink(hint === undefined ? link : "");
+    if (link && hint === undefined) router.replace("/workspace" + link, { scroll: false });
     if (hint !== undefined) {
       returnReceiptRef.current = params.has("access") ? "" : hint;
       setView("credits");
@@ -857,7 +892,26 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     }
     void load();
     return () => { mounted.current = false; selectionRef.current += 1; creditRequestRef.current += 1; };
-  }, [load]);
+  }, [load, router]);
+
+  // Pasting a second fragment in this tab does not reload the workspace.
+  // Recheck sharing without replacing a prompt, saved quiz or open editor.
+  useEffect(() => {
+    function followQuiz() {
+      const link = window.location.search || unverifiedReturn ? "" : quizHint(window.location.hash);
+      setQuizLink(link);
+      if (!link) return;
+      // Keep Next’s saved URL in sync before a library refresh updates the brand.
+      router.replace("/workspace" + link, { scroll: false });
+      if (workspace?.provisioned && !workspace.credential?.expired) {
+        if (!purchase && !purchaseUncertain && !purchaseWriting && !purchaseError && !purchaseLoading) setView("initial");
+        void refreshLimits("templates");
+      }
+    }
+    window.addEventListener("hashchange", followQuiz);
+    return () => window.removeEventListener("hashchange", followQuiz);
+  }, [router, workspace?.provisioned, workspace?.credential?.expired, unverifiedReturn, refreshLimits,
+    purchase, purchaseUncertain, purchaseWriting, purchaseError, purchaseLoading]);
 
   const purchasePending = pendingPurchase(purchase) || purchaseUncertain;
   const checkingReturnedOrder = Boolean(purchase && returnedOrder === purchase.id && purchasePending);
@@ -958,7 +1012,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     try {
       await request(kind === "logout" ? "/api/customer/logout" : "/api/customer/demo", kind === "logout" ? {} : { persona: kind });
       // A full navigation clears all in-memory app and credit state between customers.
-      window.location.replace(afterIdentityChange());
+      const destination = afterIdentityChange();
+      // Replacing the same fragment can leave the old sign-in screen mounted.
+      if (kind !== "logout" && quizLink && destination === "/workspace") window.location.reload();
+      else window.location.replace(destination);
     } catch (error) { setError(problem(error)); setAction(""); writePending.current = false; }
   }
 
@@ -1476,7 +1533,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
   // A new creator lands on Credits. Honor explicit navigation to the
   // template editor even at zero balance. canGenerate still gates all writes.
-  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp &&
+  const showQuizLink = quizLink && !restoredPilot && !pilotBuildUsed && !restricted && !reviewRequired &&
+    !uncertainWrite && !unverifiedReturn && (demo || (purchaseLoaded && !purchasePending && !purchaseError && purchase?.readAvailable !== false));
+  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && !showQuizLink &&
     (restoredPilot || ((!quizOnly || unverifiedReturn) && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"))));
   const busy = Boolean(action);
   const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
@@ -1713,6 +1772,26 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canManageQuiz = showWorkspaceTools && !activeApp && !actionsOnHold && (!supervised || !restricted) &&
     !reviewRequired && !uncertainWrite && !unverifiedReturn;
   const canSaveQuiz = canManageQuiz && (!quiz || campaign?.saved);
+  const linked = showQuizLink && canManageQuiz && templates.find(item => quizFragment(item) === quizLink);
+  const linkedQuiz = showQuizLink && canManageQuiz &&
+    <section className={styles.savedQuiz} aria-label="Quiz from your agency">
+      <div role="status">
+        {refreshingTemplates ? <strong>Checking this quiz…</strong>
+          : templateCheck === "failed" ? <strong>Couldn’t check this quiz. Refresh templates to try again.</strong>
+          : linked ? <>
+            <small className={styles.sharedLabel}>Shared quiz · Version {linked.version}</small>
+            <strong><bdi>{linked.title}</bdi></strong>
+            <p>{quiz ? "Trying this template won’t change your saved quiz. To continue your saved work, use the controls below."
+              : "Add your brand and try each answer for free. This won’t publish an app or spend credits."}</p>
+          </> : <>
+            <strong>This quiz link is unavailable.</strong>
+            <p>Check that you signed in with the invited account. Ask your agency for the current link.</p>
+          </>}
+      </div>
+      {linked && !refreshingTemplates && templateCheck !== "failed" &&
+        <button type="button" className={styles.primaryButton} disabled={busy} aria-haspopup="dialog"
+          onClick={() => personalize(linked)}>Try this quiz <ArrowRight size={15} aria-hidden="true" /></button>}
+    </section>;
   const savedQuiz = quiz && canManageQuiz &&
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
       <div role="status"><strong>{quiz.update ? `Updated template · ${quiz.update.title}` : quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
@@ -1809,7 +1888,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           </>}
           {error && <ErrorNotice message={error} onRefresh={() => void load()} />}
           {unverifiedReturn && <div className={styles.buyerNotice}><Coins size={17} aria-hidden="true"/><span>Returning from checkout? Use the original buyer’s account. Check your receipt before paying again.</span></div>}
-          {identity?.loginAvailable ? <a className={styles.primaryButton} href={unverifiedReturn ? `/api/customer/login?purchase_id=${returnHint}` : adminRetry ? "/api/customer/login?return=admin" : "/api/customer/login"}>Continue securely <ArrowRight size={16} /></a> : !identity?.demoAvailable && <div className={styles.availabilityNote}>Customer sign-in is not connected in this installation yet.</div>}
+          {quizLink && !unverifiedReturn && <p>Sign in to check whether this quiz is available to you.</p>}
+          {identity?.loginAvailable ? <a className={styles.primaryButton} onClick={() => rememberQuizLink(unverifiedReturn || adminRetry ? "" : quizLink)} href={unverifiedReturn ? `/api/customer/login?purchase_id=${returnHint}` : adminRetry ? "/api/customer/login?return=admin" : "/api/customer/login"}>Continue securely <ArrowRight size={16} /></a> : !identity?.demoAvailable && <div className={styles.availabilityNote}>Customer sign-in is not connected in this installation yet.</div>}
           {identity?.demoAvailable && <>
             {identity.loginAvailable && <div className={styles.divider}><span>EXPLORE THE LOCAL DEMO</span></div>}
             <div className={styles.personas}>
@@ -1894,7 +1974,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </div>
             </section>}
             {(!stoppedBuild || restoredPilot) && pilotNotice}
-            {firstApp && !setupHeld && !quizOnly && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
+            {firstApp && (!linkedQuiz || showCredits) && !setupHeld && !quizOnly && !restoredPilot && !restricted && !workspace.credential?.expired && <div className={styles.onboardingRail}><OnboardingProgress step={!workspace.provisioned ? 1 : funding === "ready" && pilotBuildAllowed ? 3 : 2} demo={demo} /></div>}
             {workspace.provisioned && workspace.credential?.expired ? <div className={styles.onboarding}>
               <span className={styles.cardIcon}><ShieldCheck size={24}/></span>
               <h1>Renew workspace access</h1>
@@ -2178,6 +2258,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                     </div>}
               </div></div>
             </div> : <div className={styles.dashboard}>
+              {linkedQuiz}
               {firstApp && canGenerate && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. Overskill checks the balance again when you submit."}</span></div>}
               {pilotBuildUsed ? <><h1 className={styles.visuallyHidden}>Your workspace</h1>{savedApps}</> : <>
               {restoredPilot ? <>

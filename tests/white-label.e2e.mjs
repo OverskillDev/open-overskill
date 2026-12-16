@@ -1311,6 +1311,27 @@ async function verifyPilotPayment(page,state,restart) {
   assert.equal(pending.purchaseStatus,"pending");
   assert.equal(pending.checkoutUrl,"https://whop.com/checkout/fixture");
   assert.deepEqual(await limits(),{checkout:"used",build:"closed"});
+  // A once-valid link must be checked again at handoff. Both an older
+  // catalog and a temporary outage must preserve the receipt without a link.
+  const workspaceUrl=page.url();
+  for(const fault of ["olderCore","buildUnavailable"]){
+    state[fault]=true;
+    await button(page,"Continue on Whop").click();
+    await receiptCard(page).getByRole("heading",{name:"Checkout on hold"}).waitFor();
+    assert.equal(page.url(),workspaceUrl);
+    assert.equal(await button(page,"Continue on Whop").count(),0);
+    const held=await payment();
+    assert.equal(held.receiptId,pending.receiptId);
+    assert.equal(held.checkoutUrl,null);
+    assert.equal(held.readAvailable,true);
+    state[fault]=false;
+    await button(page,"Refresh purchase").click();
+    await button(page,"Continue on Whop").waitFor();
+    const recovered=await payment();
+    assert.equal(recovered.receiptId,pending.receiptId);
+    assert.equal(recovered.checkoutUrl,pending.checkoutUrl);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  }
   const origin=new URL(page.url()).origin;
   await page.goto(origin+"/workspace?purchase_id="+pending.receiptId);
   await verifyWaitingForPayment(page,state);
@@ -4318,6 +4339,176 @@ async function verifyTemplateRecovery(owner,_,origin) {
 test("saved apps check a finished demo build and recover a missed status without another build",t=>run(t,{scenario:verifyListProgress}));
 test("agency preserves the original quiz in a full library and stops on a newer or withdrawn version",t=>run(t,{scenario:verifyTemplateRecovery}));
 
+test("hosted agency quiz link selects one version after sign-in without granting access, replacing a draft or hiding a payment return",t=>
+  run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifyQuizLink}));
+async function verifyQuizLink(owner,buyer,origin,open,state) {
+  state.status="active";
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  await button(owner,"Creators").click();
+  await button(owner,"Invite Northwind").click();
+  await button(owner,"Invite Cedar").click();
+  await button(owner,"Templates").click();
+  const calendar="First appointment", funnel="Funnel health check";
+  for(const title of [calendar,funnel]) {
+    await button(owner,"Customize "+title).click();
+    if(title===calendar) await owner.getByLabel("All active creators").check();
+    else {
+      await owner.getByLabel("Selected creators").check();
+      await owner.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/}).check();
+    }
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit "+title).waitFor();
+  }
+  await owner.setViewportSize({width:375,height:812});
+  const library=async()=> (await browserRead(owner,"/api/operator")).templates;
+  async function copy(title,blocked=false) {
+    const {id,version}=(await library()).find(item=>item.title===title);
+    const link=origin+"/workspace#quiz="+id+"."+version;
+    await owner.evaluate(deny=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+      value:{writeText:async value=>{if(deny) throw Error();window.quizUrl=value;}}}),blocked);
+    const control=button(owner,"Copy quiz link for "+title);
+    await control.press("Enter");
+    if(blocked) {
+      const fallback=owner.getByLabel("Quiz link for "+title,{exact:true});
+      assert.equal(await fallback.inputValue(),link);
+      await fallback.focus();
+      assert.equal(await fallback.evaluate(el=>el.selectionEnd-el.selectionStart),link.length);
+    } else {
+      await owner.getByText(/Quiz link copied/).first().waitFor();
+      assert.equal(await owner.evaluate(()=>window.quizUrl),link);
+    }
+    await owner.evaluate(()=>{delete navigator.clipboard;delete window.quizUrl;});
+    return link;
+  }
+  const first=await copy(calendar,true), second=await copy(funnel);
+  await snapshot(owner,"agency-quiz-link-copy");
+  const peer=await open(320), writes=[];
+  const card=page=>page.getByRole("region",{name:"Quiz from your agency"});
+  const action=page=>button(card(page),"Try this quiz");
+  const unavailable=page=>card(page).getByText("This quiz link is unavailable.",{exact:true}).waitFor();
+  for(const [page,subject] of [[buyer,"creator"],[peer,"second"]]) {
+    state.subject=subject;
+    page.on("request",r=>{
+      if(r.method()==="POST" && r.url().startsWith(origin+"/api/workspace/")) writes.push(new URL(r.url()).pathname);
+    });
+    await page.goto(second);
+    await page.getByText("Sign in to check whether this quiz is available to you.").waitFor();
+    assert.ok(!(await page.locator("body").innerText()).includes(funnel));
+    await page.getByRole("link",{name:"Continue securely"}).click();
+    await checkSetupNotice(page,false);
+    assert.equal(page.url(),second);
+    assert.equal(await card(page).count(),0);
+    await button(page,"Create workspace").click();
+    await card(page).waitFor();
+  }
+  await unavailable(peer);
+  assert.ok(!(await peer.locator("body").innerText()).includes(funnel));
+  assert.equal(await action(peer).count(),0);
+  await button(peer,"Use "+calendar).waitFor();
+  await snapshot(peer,"agency-quiz-link-other-client");
+  await action(buyer).waitFor();
+  assert.match(await card(buyer).innerText(),/Version 1.*Funnel health check/s);
+  await button(buyer,"Use "+calendar).waitFor();
+  await button(buyer,"Use "+funnel).waitFor();
+  assert.equal(await buyer.getByRole("dialog").count(),0);
+  assert.deepEqual(writes,["/api/workspace/provision","/api/workspace/provision"]);
+  const credits=async()=> (await browserRead(buyer,"/api/workspace/credits")).balance.credits;
+  const draft=async()=> (await browserRead(buyer,"/api/workspace")).quizDraft;
+  assert.equal(await credits(),0);
+  await snapshot(buyer,"agency-quiz-link-zero");
+  await action(buyer).press("Enter");
+  const question=buyer.getByLabel("Question",{exact:true});
+  assert.equal(await question.inputValue(),"Where do you lose the most people?");
+  await buyer.getByLabel("Business name").fill("Northwind Design");
+  await question.fill("Which funnel step should we fix?");
+  await button(buyer,"Save & review credits").click();
+  await button(buyer,"Checkout closed").waitFor();
+  const saved=await draft();
+  assert.equal(saved.title,funnel);
+  await buyer.goto(origin+"/workspace?purchase_id="+state.purchaseId+new URL(first).hash);
+  await buyer.locator("#purchase-return-warning").waitFor();
+  assert.equal(await card(buyer).count(),0);
+  await buyer.goto(first);
+  await action(buyer).click();
+  assert.equal(await question.inputValue(),"Where are you in the process?");
+  await button(buyer,"Cancel").click();
+  await button(buyer,"Resume quiz").click();
+  assert.equal(await question.inputValue(),"Which funnel step should we fix?");
+  await button(buyer,"Cancel").click();
+  assert.deepEqual(await draft(),saved);
+  // A replaced or withdrawn link must not silently choose another version.
+  await owner.reload();
+  await button(owner,"Templates").click();
+  await button(owner,"Edit "+funnel).click();
+  await owner.getByLabel("Question",{exact:true}).fill("Which step is losing signups?");
+  await button(owner,"Publish version 2").click();
+  await button(owner,"Edit "+funnel).waitFor();
+  await buyer.goto(second);
+  await unavailable(buyer);
+  assert.equal(await action(buyer).count(),0);
+  const latest=await copy(funnel);
+  await buyer.goto(latest);
+  await action(buyer).waitFor();
+  assert.match(await card(buyer).innerText(),/Version 2/);
+  assert.equal((await draft()).revision,saved.revision);
+  owner.once("dialog",dialog=>dialog.accept());
+  await button(owner,"Withdraw "+funnel).click();
+  await button(owner,"Edit "+funnel).waitFor({state:"detached"});
+  assert.equal(buyer.url(),latest);
+  await buyer.reload();
+  await unavailable(buyer);
+  assert.equal((await draft()).revision,saved.revision);
+  assert.equal(await credits(),0);
+  assert.deepEqual(writes.slice(2),["/api/workspace/quiz-draft","/api/workspace/quiz-draft"]);
+  assert.equal(state.builds+state.publishes,0);
+  assert.equal(state.paid,false);
+}
+
+test("WebKit demo quiz link arrives at the exact free editor without changing either role",t=>run(t,{engine:webkit,scenario:verifyDemoLink}));
+async function verifyDemoLink(owner,bob,origin,open,state) {
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  for(const title of ["First appointment","Funnel health check"]) {
+    await button(owner,"Customize "+title).click();
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit "+title).waitFor();
+  }
+  const {templates}=await browserRead(owner,"/api/operator");
+  const expected=templates.find(item=>item.title==="Funnel health check");
+  const url=origin+"/workspace#quiz="+expected.id+"."+expected.version;
+  const card=bob.getByRole("region",{name:"Quiz from your agency"});
+  const writes=[];
+  bob.on("request",r=>{if(r.method()==="POST"&&r.url().startsWith(origin+"/api/workspace/")) writes.push(new URL(r.url()).pathname);});
+  await bob.goto(url);
+  await bob.getByText("Continue as Bob",{exact:true}).click();
+  await button(bob,"Create demo workspace").click();
+  await button(card,"Try this quiz").waitFor();
+  assert.equal(bob.url(),url);
+  assert.match(await card.innerText(),/Funnel health check/);
+  await snapshot(bob,"agency-quiz-link-webkit");
+  await button(card,"Try this quiz").press("Enter");
+  assert.equal(await bob.getByLabel("Question",{exact:true}).inputValue(),expected.question);
+  await button(bob,"Cancel").click();
+  await button(bob,"Refresh templates").click();
+  await bob.getByText("2 templates available",{exact:true}).waitFor();
+  assert.equal(bob.url(),url);
+  await bob.reload();
+  await button(card,"Try this quiz").waitFor();
+  assert.equal(bob.url(),url);
+  assert.equal((await browserRead(bob,"/api/workspace")).quizDraft,undefined);
+  assert.equal((await browserRead(bob,"/api/workspace")).apps.length,0);
+  await button(bob,"Sign out").click();
+  await bob.getByText("Continue as Cara",{exact:true}).click();
+  await button(bob,"Create demo workspace").click();
+  await button(bob,"Use Funnel health check").waitFor();
+  assert.equal(await card.count(),0);
+  assert.equal(bob.url(),origin+"/workspace");
+  assert.deepEqual(writes,["/api/workspace/provision","/api/workspace/provision"]);
+  assert.equal(state.builds+state.publishes,0);
+}
+
 async function verifyAudienceExtension(owner,bob,origin,open) {
   const cara=await open(390);
   const title="First appointment", business="Cedar Fitness";
@@ -5983,7 +6174,13 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           const balance=state.reversal==="refunded"?0:state.reversal==="partially_refunded"?state.partialBalance:(state.paid || state.pilotBalance)?1000-state.builds:0;
           return send(second?{team_id:79,credits:{balance:0}}:{team_id:78,credits:{balance}});
         }
-        if(endpoint==="creator_credit_pack_checkouts/capabilities") return send({available:true,version:"creator-credit-packs-v1",packs:[{id:"fixture",name:"Sample pack",total_credits:1000,price_cents:state.newPrice??1000}]});
+        if(endpoint==="creator_credit_pack_checkouts/capabilities") {
+          assert.equal(url.search,agencyPilot?"?required_readiness=agency_build_v1":"");
+          if(state.buildUnavailable) return send({available:false,version:"creator-credit-packs-v1",packs:[]});
+          return send({available:true,version:"creator-credit-packs-v1",
+            ...(agencyPilot && !state.olderCore ? {readiness:{version:"agency_build_v1",ready:true,team_id:78,partner_team_id:45,return_origin:origin}} : {}),
+            packs:[{id:"fixture",name:"Sample pack",total_credits:1000,price_cents:state.newPrice??1000}]});
+        }
         if(endpoint.startsWith("creator_credit_pack_checkouts")) {
           if (state.orders) {
             const id=req.method==="POST"?randomUUID():endpoint.split("/").at(-1);
@@ -6008,7 +6205,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
               return send({error:"quote_changed",message:"The offer changed. Refresh your packs and choose again."},422);
             }
             assert.notEqual(req.headers["idempotency-key"],state.declinedQuoteKey);
-            assert.deepEqual(body,{pack_id:"fixture",expected_price_cents:1000,expected_total_credits:1000});
+            assert.deepEqual(body,{pack_id:"fixture",expected_price_cents:1000,expected_total_credits:1000,
+              ...(agencyPilot?{required_readiness:"agency_build_v1"}:{})});
           } else assert.ok(endpoint.endsWith("/"+purchaseId));
           if(state.unavailable) return send({},503);
           const status=state.delayedPayment || state.reversal || (state.processing?"processing":state.paid && !state.stalePayment?"completed":"pending");

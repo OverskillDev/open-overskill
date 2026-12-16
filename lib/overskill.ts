@@ -320,12 +320,16 @@ export async function getCreditPacks(session: PilotSession): Promise<OverskillRe
   return real("/api/v1/credit_packs", { key: creatorKey(session) });
 }
 
-export interface CreatorPackCapability { available: boolean; version: string; packs: Array<Record<string, unknown>> }
-export async function getCreatorPackCapability(session: PilotSession): Promise<OverskillResult<CreatorPackCapability>> {
-  return real("/api/v1/creator_credit_pack_checkouts/capabilities", { key: creatorKey(session) });
+export interface CreatorPackCapability {
+  available: boolean; version: string; packs: Array<Record<string, unknown>>;
+  readiness?: {version: string; ready: boolean; team_id: number; partner_team_id: number; return_origin: string};
 }
-export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string, price: number, credits: number): Promise<OverskillResult<{ purchase: unknown }>> {
-  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId, expected_price_cents: price, expected_total_credits: credits } });
+export async function getCreatorPackCapability(session: PilotSession, required?: "agency_build_v1"): Promise<OverskillResult<CreatorPackCapability>> {
+  const query = required ? "?required_readiness=" + required : "";
+  return real("/api/v1/creator_credit_pack_checkouts/capabilities" + query, { key: creatorKey(session) });
+}
+export async function createCreatorPackPurchase(session: PilotSession, packId: string, idempotencyKey: string, price: number, credits: number, required?: "agency_build_v1"): Promise<OverskillResult<{ purchase: unknown }>> {
+  return real("/api/v1/creator_credit_pack_checkouts", { method: "POST", key: creatorKey(session), idempotencyKey, body: { pack_id: packId, expected_price_cents: price, expected_total_credits: credits, ...(required ? {required_readiness: required} : {}) } });
 }
 export async function getCreatorPackPurchase(session: PilotSession, id: string, byKey = false): Promise<OverskillResult<{ purchase: unknown }>> {
   return real(`/api/v1/creator_credit_pack_checkouts/${byKey ? "by_key/" : ""}${encodeURIComponent(id)}`, { key: creatorKey(session) });
