@@ -795,6 +795,7 @@
 }
 .campaignDialog header span { color:var(--muted-foreground); font-size:12px; }
 .campaignDialog h2 { margin:4px 0 23px; font-size:24px; font-weight:500; letter-spacing:-.75px; line-height:1.2; }
+.updateIntro { margin:-12px 0 18px; color:var(--muted-foreground); font-size:13px; line-height:1.55; }
 .campaignColumns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:start; }
 .campaignFields { min-width:0; }
 .campaignFields > label, .swatches legend, .routeFields label { display:block; font-size:13px; font-weight:500; }
@@ -816,6 +817,12 @@
 .routeFields { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:4px 5px 17px 32px; }
 .routeFields label { color:var(--muted-foreground); font-size:12px; }
 .routeFields input { padding:10px; margin-top:5px; }
+.routeFields select { display:block; width:100%; min-width:0; min-height:44px; margin-top:5px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--background); color:var(--foreground); font-size:14px; text-overflow:ellipsis; }
+.routeFields select:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  .routeFields select { transition:border-color var(--duration-quick) ease-in-out; }
+  .routeFields select:focus-visible { border-color:var(--accent-strong); }
+}
 /* A collapsed invalid field needs its full scroll area when native validation moves focus. */
 .routePanel:focus-within { transition:none; }
 .swatches { display:flex; gap:2px; margin:19px 0; min-width:0; }
@@ -851,13 +858,14 @@
 @media (max-width:700px) {
   .campaignColumns { grid-template-columns:minmax(0,1fr); gap:18px; }
   .campaignDialog form, .compareQuiz { padding:20px 16px; }
-  .campaignFields > label input, .routeFields input { font-size:16px; }
+  .campaignFields > label input, .routeFields input, .routeFields select { font-size:16px; }
   .campaignDialog footer button { min-height:44px; padding-inline:12px; }
   .templateList button { gap:10px; padding:15px; }
   .templateList button > svg { display:none; }
   .campaignDialog h2 { font-size:21px; }
 }
 @media (prefers-reduced-motion:reduce) {
+  .campaignDialog[open] { animation:none; }
   .templateList button:not(:disabled):hover > span:last-child svg { transform:none; }
   .routeToggle svg, .routePanel { transition:none; }
 }

@@ -790,10 +790,22 @@ export class CustomerStore {
     }
     return { revision, campaign: decryptCustomerRecord<QuizDraft["campaign"]>(this.key, encrypted, draftScope(userId, revision)) };
   }
-  private checkQuizDraft(userId: string, expected: string | null, campaign: Personalization | null) {
+  assertQuizUpdateAllowed() {
+    if (this.restoredPilot) throw new PilotError(403, "pilot_restored", "Template updates are closed on this restored copy.");
+  }
+  private checkQuizDraft(userId: string, expected: string | null, campaign: Personalization | null, replace = false) {
     const saved = this.quizDraft(userId);
-    if ((saved?.revision ?? null) !== expected || (saved && campaign &&
-        (saved.campaign.id !== campaign.id || saved.campaign.version !== campaign.version))) throw draftChanged();
+    if ((saved?.revision ?? null) !== expected) throw draftChanged();
+    if (replace) {
+      // Only an explicit replacement may change versions. Repeat the review
+      // checks under the same lock as the write, including the audience below.
+      this.assertQuizUpdateAllowed();
+      if (!saved || !campaign || saved.campaign.id !== campaign.id) throw draftChanged();
+      if (campaign.version <= saved.campaign.version) {
+        throw new PilotError(409, "stale_template", "Choose a newer version of your saved quiz.");
+      }
+    } else if (saved && campaign &&
+        (saved.campaign.id !== campaign.id || saved.campaign.version !== campaign.version)) throw draftChanged();
     // A withdrawn quiz can still be discarded. Never copy the shared template
     // or its audience into the draft, or use an old version after reassignment.
     if (!campaign) return;
@@ -805,10 +817,10 @@ export class CustomerStore {
       throw new PilotError(400, "invalid_campaign", "Check the question and the links for each answer.");
     }
   }
-  changeQuizDraft(userId: string, expected: string | null, campaign: QuizDraft["campaign"] | null): QuizDraft | null {
+  changeQuizDraft(userId: string, expected: string | null, campaign: QuizDraft["campaign"] | null, replace = false): QuizDraft | null {
     return this.appTransaction(() => {
       this.assertActiveCreator(userId);
-      this.checkQuizDraft(userId, expected, campaign);
+      this.checkQuizDraft(userId, expected, campaign, replace);
       if (!campaign) {
         if (expected !== null) this.db.prepare("DELETE FROM customer_quiz_drafts WHERE user_id=? AND revision=?").run(userId, expected);
         return null;
