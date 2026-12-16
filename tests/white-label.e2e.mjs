@@ -1770,6 +1770,12 @@ async function verifySetupSupport(owner,client,origin,_open,state) {
   await owner.reload();
   await button(owner,"Creators").click();
   const invitation=owner.getByTestId("invitation-row").filter({hasText:initial.user.id});
+  await invitation.getByText("Sign-in allowed",{exact:true}).waitFor();
+  await owner.getByLabel("Account reference",{exact:true}).fill(initial.user.id);
+  await button(owner,"Find client").click();
+  await owner.getByText(/One match. Confirm the client/).waitFor();
+  assert.equal(await owner.getByTestId("creator-row").count(),1);
+  await owner.locator('[data-testid="creator-row"]:focus').waitFor();
   await invitation.getByText("Preview support message",{exact:true}).click();
   const reminder=await invitation.getByLabel("Message to client").inputValue();
   assert.match(reminder,/same verified account.*Check workspace status/);

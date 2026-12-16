@@ -82,6 +82,16 @@
 .creatorGuide { display:grid; grid-template-columns:1fr 1fr; gap:8px 26px; border-radius:12px; background:var(--background); padding:16px 18px; margin:22px 0 4px; }
 .creatorGuide p { margin:0; font-size:13px; color:var(--foreground); }
 .creatorRow { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.55fr) 100px; gap:14px 22px; align-items:center; border-bottom:1px solid var(--border); padding:22px 0; }
+.finder { margin:22px 0 16px; }
+.finder > div { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-top:7px; }
+.card .finder input { flex:1 1 22rem; min-width:0; max-width:32rem; margin:0; }
+.finder [role=alert] { color:var(--foreground); font-weight:600; }
+.finder :focus-visible,.creatorRow[tabindex] { outline:2px solid var(--accent-strong); outline-offset:3px; }
+.creatorRow[tabindex] { padding-inline:12px; border:0; border-radius:10px; }
+@media (prefers-reduced-motion:no-preference) {
+  .finder input { transition:border-color var(--duration-quick) var(--ease-smooth-out); }
+  .finder input:focus { border-color:var(--accent-strong); }
+}
 .creatorName h3 { font-size:16px; font-weight:600; letter-spacing:-.02em; }
 .creatorName span { color:var(--muted-foreground); font-size:13px; }
 .creatorName small,.invitationName small { font-size:11px; margin-top:4px; font-variant-numeric:tabular-nums; user-select:all; }

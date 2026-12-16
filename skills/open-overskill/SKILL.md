@@ -51,6 +51,8 @@ On an approved current installation, the owner can choose **Admin → Builder �
 
 For a supervised handoff, read **First installation only** in `HOSTED_PILOT.md` directly or via `read_agency_guide`. Explain the host’s reported `reason` and `nextAction` without executing hosted commands. Keep Pack review and Quiz only instructions separate. Both clients can save a quiz at zero credits. Never infer buying permission from an invitation or plan.
 
+For a pause or two clients with the same name, read **Find a client by account reference** in `WHITE_LABEL.md`. Explain **Admin → Creators → Find client**. Leave the private reference, identity check and any access change with the agency owner. Never take a real reference as input or operate the live console.
+
 For a client who can sign in but cannot create a workspace, read **Help a client finish workspace setup** in `WHITE_LABEL.md`. Explain the visible status. For **Workspace setup needs support**, direct the client to **Copy reference** and **Contact support** privately. Do not collect the reference, infer account history, retry setup or attempt recovery.
 
 For a billing question, read **Help a client after a payment reversal** in `WHITE_LABEL.md`. Explain how the client can share the matching order details privately with the agency through **Help**. Keep real client data out of AI chats and agent tools.

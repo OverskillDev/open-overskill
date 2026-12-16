@@ -13,6 +13,10 @@ import { creatorCredentialExpiry, PilotError } from "./pilot-security";
 import type { ChatMessage, StatusResponse } from "./types";
 import { decryptCustomerRecord, hostedConfiguration, hostedRoster, hostedVolumeSignature, operationReceiptScope, parseCustomerEncryptionKey, requiredCustomerTables } from "./customer-configuration";
 
+// The standalone host loads this store without any presentation modules.
+// Check its page size against the dashboard at compile time only.
+const accountsPerPage: typeof import("./white-label").accountsPerPage = 25;
+
 export interface CustomerRecord {
   id: string; issuer: string; subject: string; externalCreatorId: string;
   email?: string; emailVerified: boolean; name: string; mode: "demo" | "live"; createdAt: string;
@@ -449,6 +453,13 @@ export class CustomerStore {
     const row = this.db.prepare("SELECT revision,data FROM operator_settings WHERE singleton=1").get()!;
     return { revision: Number(row.revision), settings: row.data ? JSON.parse(String(row.data)) as Settings : null };
   }
+  accountPage(id: string) {
+    // Mirror the directory order, including sign-ins with identical timestamps.
+    const row = this.db.prepare(`SELECT (SELECT COUNT(*) FROM customers c
+      WHERE c.created_at > client.created_at OR (c.created_at = client.created_at AND c.id < client.id)
+      ) AS preceding FROM customers client WHERE client.id=?`).get(id);
+    return row ? Math.floor(Number(row.preceding) / accountsPerPage) : undefined;
+  }
   operatorReport(page: number) {
     const members = this.db.prepare(`SELECT c.id,c.name, COALESCE(b.builds,0) AS builds,
       p.user_id IS NOT NULL AS paused,COALESCE(w.state,'unprovisioned') AS state,
@@ -456,7 +467,7 @@ export class CustomerStore {
       FROM customers c LEFT JOIN paused_creators p ON p.user_id=c.id
       LEFT JOIN build_limits b ON b.user_id=c.id AND b.day=?
       LEFT JOIN customer_creators w ON w.user_id=c.id
-      ORDER BY c.created_at DESC,c.id LIMIT 25 OFFSET ?`).all(isoNow().slice(0,10),page*25) as Member[];
+      ORDER BY c.created_at DESC,c.id LIMIT ? OFFSET ?`).all(isoNow().slice(0,10),accountsPerPage,page*accountsPerPage) as Member[];
     const history = this.db.prepare("SELECT action,target,at FROM operator_changes ORDER BY id DESC LIMIT 10").all();
     const total = Number(this.db.prepare("SELECT COUNT(*) AS n FROM customers").get()!.n);
     return { members, history, total };

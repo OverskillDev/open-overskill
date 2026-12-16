@@ -53,7 +53,13 @@ export type ClientInvitation = {
   // A template selection only. This is never a credential or an account ID.
   pendingRecipient?: string;
 };
+// Account references are the full, canonical IDs created at first sign-in.
+export function isAccountReference(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+}
+export const accountsPerPage = 25;
 export type Dashboard = {
+  matchPage?: number;
   restoredPilot?: true;
   status: "active" | "approval_required" | "contact_sales" | "unavailable"; plan: "ultra" | "enterprise" | "demo" | null;
   teamId?: number; upgradeUrl?: string; revision: number; settings: Settings; templates: ManagedCampaign[];
