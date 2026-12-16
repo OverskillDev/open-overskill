@@ -1234,6 +1234,13 @@ function acceptOperation(req,res,state,kind,body,appId) {
     key_sha256:digest(key),payload_sha256:digest(JSON.stringify([kind,target,sortedBody(body)])),
     app_id:appId,job_id:kind==="deploy"?null:state.draft?.jobId ?? "job"+state.builds,
     message_id:kind==="deploy"?null:100+state.builds,deployment_id:kind==="deploy"?56:null};
+  if(kind==="deploy" && state.declinePublication) {
+    receipt.state="rejected";
+    receipt.deployment_id=null;
+    state.operations.set(kind,{key,receipt,reads:0,visible:false});
+    res.writeHead(422,{"Content-Type":"application/json","Cache-Control":"private, no-store"});
+    return res.end(JSON.stringify({error:"The publish request was not queued."}));
+  }
   state.operations.set(kind,{key,receipt,reads:0,visible:false});
   if(state.conflictingReply) {
     // Simulate a queue acknowledgement accompanied by a refusal. Sending
@@ -2825,7 +2832,35 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   const copyPublic=button(page,"Copy public link");
   assert.equal(await copyPublic.count(),0,"The reviewed private draft cannot be shared");
   state.releaseStatus="unconfirmed";
+  const support=page.getByTestId("publish-support");
+  assert.equal(await support.count(),0);
   const [sent]=await Promise.all([page.waitForResponse(r=>r.url()===origin+deployPath && r.request().method()==="POST"),confirm(true)]);
+  if(state.declinePublication) {
+    assert.equal(sent.status(),422);
+    assert.equal((await sent.json()).code,"publication_rejected");
+    const alert=page.getByRole("alert").filter({hasText:"Publication was declined."});
+    await button(alert,"Refresh state").click();
+    const checkSupport=async()=>{
+      await support.waitFor();
+      assert.match(await support.innerText(),/Publishing approval used.*Ask your agency.*Don’t pay or submit again/);
+      assert.equal(await support.getByRole("link",{name:"What to send your agency"}).getAttribute("href"),"/help#publish-support");
+      assert.equal(await copyPublic.count()+await button(page,"Open app").count()+await publish.count(),0);
+      const home=await readHome();
+      assert.equal(home.apps[0].jobId,updated.jobId);
+      assert.equal(home.apps[0].deployState,"idle");
+      assert.ok(!home.apps[0].publishedUrl && !home.apps[0].receiptCheck);
+      assert.equal(home.limits.supervised.continuation.state,"used");
+      assert.equal(state.publishes,1);
+    };
+    await alert.waitFor({state:"hidden"});
+    await checkSupport();
+    await reopen("publish",updated.jobId,"offer_stage_used");
+    await checkSupport();
+    await support.getByRole("link").click();
+    await page.locator("#publish-support:target").waitFor();
+    assert.equal(state.publishes,1);
+    return;
+  }
   assert.equal(sent.status(),202);
   assert.deepEqual(sent.request().postDataJSON(),{expectedJobId:updated.jobId,reviewRef});
   noReviewDetails([sent.headers(),await sent.json()]);
@@ -6207,7 +6242,7 @@ async function inviteFromPrivateQuiz(owner,origin) {
   }};
 }
 
-async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,scenario,engine=chromium}={}) {
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,scenario,engine=chromium}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
   async function stop() {
@@ -6224,7 +6259,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
   const env={PATH:process.env.PATH,HOME:dir,NEXT_TELEMETRY_DISABLED:"1",OPEN_OVERSKILL_ORIGIN:origin,
     OPEN_OVERSKILL_DATA_DIR:join(dir,"db"), OVERSKILL_LIVE_ENABLED:"0", OVERSKILL_MOCK:"1"};
   const state={calls:[],paid:false,created:0,builds:0,publishes:0, errors:[], status:"contact_sales",subject:"owner",
-    domainCalls:[],trackedReads:0,agencyPilot};
+    domainCalls:[],trackedReads:0,agencyPilot,declinePublication};
   if(fixture) {
     if(creatorUsage) state.meter={spent:0,held:250};
     if(operationReceipts) {
@@ -7210,7 +7245,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         else {
           await verifyPrivateDraft(page,state,origin,open);
           const releaseRef=await verifyPilotContinuation(page,state,origin,restart);
-          await verifyPublishedRestore({page,owner,state,origin,dir,env,command,stop,start,open,releaseRef});
+          if(!declinePublication) await verifyPublishedRestore({page,owner,state,origin,dir,env,command,stop,start,open,releaseRef});
         }
         assert.deepEqual(state.errors,[]);
         return;
@@ -7543,6 +7578,7 @@ test("separate OIDC agency and client, simulated pack, approved qualifier, build
 test("hosted agency behind loopback TLS, OIDC admission, simulated pack, publication, custom domains, restart and two isolated creators",t=>run(t,{fixture:true,campaign:true,hosted:true}));
 test("hosted agency private draft uses separate TLS origins and stops serving after sign-out, retries creator capacity refusals only on click",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true}));
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
+test("hosted agency declined publication keeps the private draft and support guidance after refresh and restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declinePublication:true}));
 test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
 test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));
 test("hosted agency signed restore before payment shows current credits without claiming an order",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"before-payment"}));

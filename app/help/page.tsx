@@ -96,6 +96,13 @@ export default function Help() {
       <p>Send your agency the app reference, the message you saw and the approximate time. To check the same request later, open <strong>Your apps</strong>, choose the app and select <strong>Check build status</strong>. This won’t start another build.</p>
       <a className={s.inline} href="/workspace"><ArrowLeft size={15}/> Return to your workspace</a>
     </section>
+    <section className={s.section} id="publish-support" tabIndex={-1}>
+      <h2>My publishing approval was used. What do I send my agency?</h2>
+      <p>Keep the saved app. A used approval alone can’t tell you whether the request went through. Don’t pay again, publish again or share a preview link.</p>
+      <p>Send your agency the app name, the approximate time and time zone, and the message you saw. Include the app or publication reference if you have it. Send those details privately. Leave out passwords, sign-in codes, payment details and private links.</p>
+      <p>If you see <strong>Check publication receipt</strong>, use it to look up the original request. It won’t publish again. Wait for <strong>Open app</strong>, then check the public link in a signed-out browser before sharing it.</p>
+      <a className={s.inline} href="/workspace"><ArrowLeft size={15}/> Return to your workspace</a>
+    </section>
     <section className={s.section} id="publication-unconfirmed" tabIndex={-1}>
       <h2>My publication is unconfirmed</h2>
       <p>This version may already be live. Keep the saved app. Don’t publish again or share a link yet. An older link could show a different version.</p>

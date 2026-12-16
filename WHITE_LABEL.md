@@ -305,6 +305,10 @@ Before initialization, the host sets `OPEN_OVERSKILL_CREATOR_SUBJECTS` privately
 4. Choose **Publish** only when ready for a public site. Share the confirmed published link. Pending, verifying and preview states are not confirmation. A terminal publication issue can be refreshed against the same receipt.
 5. In **Credits & account → Workspace limits**, check saved apps and today’s requests. Choose **Refresh limits** after your agency makes a change. Returning to the tab also checks your access. Check available credits separately. When only a balance is reported, detailed usage can be unavailable. Reserved or unavailable funds can prevent a new build. For a refund review, include the receipt reference and time. Never send card numbers, authentication cookies, private keys, passwords or login links.
 
+**My publishing approval was used. Can I try again?** Keep the saved app. A used approval alone does not tell you whether the request went through. If you see **Check publication receipt**, use it to check the original request. Hold off on paying again or publishing again. Wait for **Open app** and check the result in a signed-out browser before you share the public link.
+
+Choose **What to send your agency** for help. Send the app name, message, approximate time with time zone and any app or publication reference privately. Leave out private links, passwords, sign-in codes and payment details. The agency should check the original request before considering a new approval.
+
 ### Find a client by account reference
 
 Two clients can have the same name. Use this when someone reports a pause or needs help with a saved app.
