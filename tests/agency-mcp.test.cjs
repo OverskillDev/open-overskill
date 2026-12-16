@@ -154,6 +154,21 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.deepEqual(plan.settings, planBrand(input));
   });
 
+  test("agents route client lookups to the owner without handling references in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const section = "Find a client by account reference";
+    const index = await call("read_agency_guide", { guide:"SETUP_WITH_AN_AGENT.md", section:"Optional MCP server" });
+    assert.ok(index.includes("`WHITE_LABEL.md` | `" + section + "`"));
+    const skill = await call("read_agency_guide", { guide:"skills/open-overskill/SKILL.md" });
+    assert.ok(skill.includes(section));
+    assert.match(skill,/Never take a real reference as input or operate the live console/);
+    const guide = await call("read_agency_guide", { guide:"WHITE_LABEL.md", section });
+    assert.match(guide,/Admin → Creators.*Find client.*leaves access, credits and apps unchanged/);
+    assert.match(guide,/No match.*Never pick someone by name/);
+    assert.match(guide,/verify the client’s identity.*Resume.*Refresh limits/);
+    assert.match(guide,/Keep real references out of chat, prompts, URLs and tool calls/);
+  });
+
   test("agents distinguish setup support from interrupted setup in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const section = "Help a client finish workspace setup";

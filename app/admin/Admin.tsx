@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles,
 import { SalesDraft } from "@/components/AgencyInquiry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
-import { brandStyle, palettes, type CampaignContent, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
+import { accountsPerPage, brandStyle, isAccountReference, palettes, type CampaignContent, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
 import { TemplateEditor } from "./TemplateEditor";
 import { BrandTransfer } from "./BrandTransfer";
 import { LogoEditor, LogoPreview, type LogoDraft } from "./LogoEditor";
@@ -150,7 +150,7 @@ function ClientInvitations({invitations, members, disabled, onChange, onNotice, 
       const matchReference = active && !!role && (!account || !!members?.some(m=>m.id===account && !m.paused && m.state==="unprovisioned"));
       const returning = previouslyInvited || !!account;
       const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
-      const status = active ? (removalOnly || memberId ? "Access granted" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
+      const status = active ? (removalOnly || memberId ? "Sign-in allowed" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
       return <article key={ref} className={s.invitationRow} aria-label={label} data-testid="invitation-row">
         <div className={s.invitationName}>
           <strong>{label}</strong>
@@ -179,6 +179,7 @@ function ClientInvitations({invitations, members, disabled, onChange, onNotice, 
   </section>;
 }
 
+class MissingClient extends Error {}
 class InvalidTemplate extends Error {}
 class StaleTemplate extends Error {}
 class InvalidSettings extends Error {}
@@ -199,6 +200,9 @@ async function request(path: string, id?: string, data?: object) {
     body: data ? JSON.stringify(data) : undefined,
   });
   const body = await response.json();
+  if (response.status === 404 && body.code === "account_not_found" && data && "action" in data && data.action === "find_account") {
+    throw new MissingClient("No client matches that reference in this builder.");
+  }
   if (!response.ok && data && "action" in data && data.action === "settings") {
     // Only these explicit pre-write failures leave an editable form. Access
     // errors and uncertain responses must still clear the dashboard.
@@ -276,6 +280,33 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   // keep it mounted so the agency can finish editing this exact template.
   const [templateReset, setTemplateReset] = useState(0);
   const [page, setPage] = useState(0);
+  const referenceInput = useRef<HTMLInputElement>(null);
+  const matchRow = useRef<HTMLElement>(null);
+  // Editing or a failed search hides the last result and all its actions.
+  const [filter, setFilter] = useState<string>();
+  const [findError, setFindError] = useState("");
+  function clearFinder() {
+    setFilter(undefined); setFindError(""); setNotice("");
+    if (referenceInput.current) referenceInput.current.value = "";
+  }
+  function findClient() {
+    const target = referenceInput.current?.value.trim();
+    setNotice(""); setFilter("");
+    if (!isAccountReference(target)) {
+      setFindError("Paste the full account reference from Credits & account.");
+      referenceInput.current?.focus();
+      return;
+    }
+    setFindError("");
+    void refresh({action:"find_account",target},page,"");
+  }
+  useEffect(() => {
+    if (findError) referenceInput.current?.focus();
+    else if (filter && report?.matchPage !== undefined) {
+      matchRow.current?.focus({preventScroll:true});
+      matchRow.current?.scrollIntoView({block:"center", behavior:"instant"});
+    }
+  }, [filter, findError, report]);
   const [loadedAt, setLoadedAt] = useState<Date>();
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
@@ -348,7 +379,14 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             : "We kept the newer settings alongside your edits. Review the form before saving."});
         return;
       }
-      setReport(data); setDraft(data.settings); setPage(targetPage);
+      if (action && "action" in action && action.action === "find_account" && "target" in action) {
+        const target = action.target;
+        if (!isAccountReference(target) || !Number.isSafeInteger(data.matchPage) || !data.members?.some(m=>m.id===target)) {
+          throw new Error("Couldn’t verify the matching account. Reload and find the client again.");
+        }
+        setFilter(target);
+      }
+      setReport(data); setDraft(data.settings); setPage(data.matchPage ?? targetPage);
       setLoadedAt(new Date());
       setLogoChange(undefined);
       setTemplateDirty(false);
@@ -365,6 +403,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       }
       if (change || tab === "Creators") setNotice(message);
     } catch (e) {
+      if (e instanceof MissingClient) { setFindError(e.message); return; }
       if (e instanceof StaleTemplate) return {stale:true} as const;
       if (e instanceof InvalidTemplate) return e.message;
       setImportedQuiz(undefined);
@@ -473,7 +512,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             if (importedQuiz && label === "Templates" && report.templates.length < 25) return reviewQuiz(importedQuiz);
             if ((templateDirty || importedQuiz) && !window.confirm("Discard your unsaved template changes?")) return;
             setImportedQuiz(undefined);
-            setTemplateDirty(false); setTab(String(label)); setNotice("");
+            setTemplateDirty(false); setTab(String(label)); clearFinder();
           }}><Icon size={16}/>{String(label)}</button>)}</nav>
         <div role="status" className={s.feedback}>{checkingActivation ? "Checking operator access…" : busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
         {tab === "Builder" ? <form className={s.grid} onSubmit={e=>{
@@ -669,13 +708,32 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             <p>Build requests include edits and pending submissions. They reset at midnight UTC and count separately from credits. The saved app limit still allows edits. In supervised pilots, each edit needs separate approval.</p>
             <p>{report.restoredPilot ? "Confirm access with each client. Reinviting leaves existing pauses in place. Checkout, builds, edits and publishing remain closed here." : report.invitations ? "Pause blocks new purchases, builds and publishing. Clients can still sign in to review their work. Remove access signs them out. Reinviting keeps any pause in place." : "Pausing blocks new setup, purchases, builds and publishing. Open checkouts and pending work can continue. Creators keep their apps and credits."}</p>
           </div>
-          {report.members.map(member=>{
+          <form role="search" aria-label="Find a client" className={s.finder} onSubmit={event=>{
+            event.preventDefault();
+            if (!busy && !dirty) findClient();
+          }}>
+            <label htmlFor="account-reference">Account reference</label>
+            <div>
+              <input id="account-reference" ref={referenceInput} placeholder="Paste the full reference" autoComplete="off"
+                autoCapitalize="none" spellCheck={false} disabled={busy || dirty} aria-invalid={!!findError} aria-describedby="reference-help"
+                onChange={()=>{ setFilter(""); setNotice(""); setFindError(""); }}/>
+              <button className={s.secondary} disabled={busy || dirty}>Find client</button>
+              {filter !== undefined && <button type="button" className={s.inline} disabled={busy}
+                onClick={()=>{ clearFinder(); referenceInput.current?.focus(); }}>Show all</button>}
+            </div>
+            <small id="reference-help" role={findError ? "alert" : "status"}>{findError ||
+              (filter ? report.members.some(m=>m.id===filter) ? "One match. Confirm the client’s identity before changing access."
+                : "The list changed. Choose Find client again."
+              : "Ask the client to share their reference from Credits & account privately. Finding a client leaves access unchanged.")}</small>
+          </form>
+          {report.members.filter(member=>filter === undefined || member.id === filter).map(member=>{
             const self = member.id === identity?.user?.id;
             const client = report.invitations?.find(i=>i.memberId===member.id);
             const removed = report.invitations !== undefined && !client?.active;
             const name = report.invitations && !self ? client?.label ?? "Former client" : member.name;
             return <article key={member.id} className={s.creatorRow} data-testid={self ? "operator-row" : "creator-row"}
-              aria-labelledby={"member-"+member.id}>
+              ref={filter ? matchRow : undefined} tabIndex={filter ? -1 : undefined}
+              aria-describedby={filter ? "reference-"+member.id : undefined} aria-labelledby={"member-"+member.id}>
               <div className={s.creatorName}>
                 <h3 id={"member-"+member.id}>{name}</h3>
                 {report.invitations && !self && <span>Profile · <bdi>{member.name}</bdi></span>}
@@ -715,13 +773,13 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </>}
             </article>;
           })}
-          <div className={s.creatorPages}>
-            <small>Page {page+1} of {Math.max(1,Math.ceil(report.total/25))} · {report.total} {report.total===1 ? "account" : "accounts"} including you</small>
-            {report.total>25 && <div>
+          {filter === undefined && <div className={s.creatorPages}>
+            <small>Page {page+1} of {Math.max(1,Math.ceil(report.total/accountsPerPage))} · {report.total} {report.total===1 ? "account" : "accounts"} including you</small>
+            {report.total>accountsPerPage && <div>
               <button className={s.secondary} disabled={busy || dirty || !page} onClick={()=>void refresh(undefined,page-1,"Loaded page "+page+".")}>Previous</button>
-              <button className={s.secondary} disabled={busy || dirty || 25*(page+1)>=report.total} onClick={()=>void refresh(undefined,page+1,"Loaded page "+(page+2)+".")}>Next</button>
+              <button className={s.secondary} disabled={busy || dirty || accountsPerPage*(page+1)>=report.total} onClick={()=>void refresh(undefined,page+1,"Loaded page "+(page+2)+".")}>Next</button>
             </div>}
-          </div>
+          </div>}
         </section> : <section className={s.card}><h2>Latest 10 changes</h2>{!report.history.length && <p>No changes yet.</p>}{report.history.map((item,i)=><div key={i} className={s.member}><strong>{item.action} {item.target}</strong><small>{new Date(item.at).toLocaleString()}</small></div>)}</section>}
       </>}
     </div>

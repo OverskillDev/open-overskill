@@ -7,7 +7,7 @@ import { hostedSubjects, operatorAccessState } from "./customer-configuration";
 import { whiteLabelAccess, lookupCreator, recoverCreatorKey } from "./overskill";
 import { acceptCreatorProvision, creatorCredentialExpiry, requireCurrentCreatorCredential } from "./creator-provisioning";
 import type { PilotSession } from "./pilot-security";
-import { palettes, validBrandColor, type Settings } from "./white-label";
+import { isAccountReference, palettes, validBrandColor, type Settings } from "./white-label";
 import { templateChange } from "./campaigns";
 
 const defaults: Settings = {
@@ -192,10 +192,18 @@ export async function operatorRequest(req: Request) {
     const invitations = available.filter(slot => slot.active).map(({label,ref})=>({label,ref,active:true}));
     return {...result, ...recovery, revision:db.operatorSettings().revision, invitations};
   }
+  let matchPage: number | undefined;
   if (body && !removal) {
     const revision = body.revision;
     if (typeof revision !== "number" || !Number.isSafeInteger(revision)) throw new PilotError(400,"revision_required","Reload the latest settings.");
-    if (body.action === "settings") {
+    if (body.action === "find_account") {
+      // Use the protected request body so support references stay out of URLs.
+      if (!isAccountReference(body.target) || Object.keys(body).some(key=>!["action","target","revision"].includes(key))) {
+        throw new PilotError(400,"invalid_reference","Paste the full account reference from Credits & account.");
+      }
+      matchPage = body.target === user.id ? undefined : db.accountPage(body.target);
+      if (matchPage === undefined) throw new PilotError(404,"account_not_found","No client matches that reference in this builder.");
+    } else if (body.action === "settings") {
       const next = validate(body.settings);
       // Ordinary saves preserve the stored mark. Only an explicit null removes it.
       const logo = !Object.hasOwn(body, "logoPixels") ? currentSettings().logo :
@@ -212,7 +220,10 @@ export async function operatorRequest(req: Request) {
       db.updateOperator(user.id,revision,{target:body.target,paused:body.paused});
     } else throw new PilotError(400,"invalid_action","Unknown administration action.");
   }
-  const report = db.operatorReport(page);
+  const report = db.operatorReport(matchPage ?? page);
+  if (matchPage !== undefined && !report.members.some(member=>member.id===body?.target)) {
+    throw new PilotError(409,"directory_changed","Accounts changed. Reload and find the client again.");
+  }
   for (const member of report.members) {
     const creator = db.getCreator(member.id);
     const expiry = creatorCredentialExpiry(creator.provisioned);
@@ -224,6 +235,6 @@ export async function operatorRequest(req: Request) {
       member.recovery = creator.binding && !db.needsLookup(member.id) ? "recover" : "lookup";
   }
   const invitations = db.invitationReport();
-  return {...result,...recovery,...db.operatorSettings(),settings:currentSettings(),templates:db.templates(),...report,
+  return {...result,...recovery,...(matchPage === undefined ? {} : {matchPage}),...db.operatorSettings(),settings:currentSettings(),templates:db.templates(),...report,
     ...(invitations ? {invitations} : {})};
 }

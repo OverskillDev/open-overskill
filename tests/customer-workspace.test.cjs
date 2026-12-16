@@ -2291,6 +2291,58 @@ test("admin is an exact identity, excludes credentials and rejects stale and una
   await assert.rejects(admin(a.req,a.user,{revision:1,action:"access",target:a.user.id,paused:true}),e=>e.code==="invalid_member");
   assert.equal(operator.currentSettings().name,sample.name);
 });
+test("admin finds an exact account across tied pages without changing settings, history or access", async t => {
+  t.mock.timers.enable({apis:['Date'], now:Date.parse('2026-12-15T12:00:00Z')});
+  const route = workspaceRoute('../operator');
+  const db = persistence.getCustomerStore();
+  // Two newer profiles push the 24th identically named account onto the next page.
+  const tied = Array.from({length:50}, (_, i) => db.upsertIdentity({
+    issuer:'urn:open-overskill:local-demo', subject:'client-'+i, name:'Alex Lee', emailVerified:false,
+  }).id).sort();
+  t.mock.timers.tick(1000);
+  const client = await demo('bob');
+  t.mock.timers.tick(1000);
+  const owner = await demo('alice');
+  const target = tied[23];
+  await admin(owner.req,owner.user,{action:'access',revision:0,target,paused:true});
+  const headers = actor => ({origin,cookie:actor.cookie,'x-open-overskill-customer':actor.user.id,'content-type':'application/json'});
+  const pages = () => Promise.all([0,1,2].map(async page => {
+    const res = await route.GET(new Request(origin+'/api/operator?page='+page,{headers:headers(owner)}));
+    assert.equal(res.status,200);
+    return res.json();
+  }));
+  const before = await pages();
+  assert.deepEqual(before.map(p => p.members.length),[25,25,2]);
+  assert.deepEqual(before.flatMap(p => p.members.map(m => m.id)),[owner.user.id,client.user.id,...tied]);
+  assert.equal(before[0].revision,1);
+  assert.equal(before[0].history.length,1);
+  assert.ok(before[1].members[0].paused);
+  const find = (patch, actor = owner) => route.POST(new Request(origin+'/api/operator',{
+    method:'POST', headers:headers(actor), body:JSON.stringify({action:'find_account',revision:1,target,...patch}),
+  }));
+  for (const [id,matchPage] of [[tied[22],0],[target,1],[tied[47],1],[tied[48],2]]) {
+    const res = await find({target:id});
+    assert.equal(res.status,200);
+    assert.equal(res.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await res.json(),{...before[matchPage],matchPage});
+  }
+  const denied = async (patch,status,code,actor) => {
+    const res = await find(patch,actor);
+    assert.equal(res.status,status);
+    assert.equal((await res.json()).code,code);
+  };
+  const unknown = 'abcdef12-3456-4789-8123-456789abcdef';
+  for (const value of [undefined,null,1,[target],'','Alex Lee',target.slice(0,-1),' '+target,target+' ',
+    unknown.toUpperCase(),unknown.replace('-4789','-5789'),unknown.replace('-8123','-7123')]) {
+    await denied({target:value},400,'invalid_reference');
+  }
+  await denied({paused:false},400,'invalid_reference');
+  for (const revision of [undefined,'1',1.5]) await denied({revision},400,'revision_required');
+  for (const id of [unknown,owner.user.id]) await denied({target:id},404,'account_not_found');
+  await denied({},403,'operator_required',client);
+  assert.deepEqual(await pages(),before);
+  assert.throws(() => db.assertActiveCreator(target),{code:'creator_paused'});
+});
 test("pause respects in-flight work, protects saved apps, and limits count edits without blocking reads",async()=>{
   const a=await demo("alice"), b=await demo("bob");
   await admin(a.req,a.user,{revision:0,action:"settings",settings:sample});
