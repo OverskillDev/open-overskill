@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { get } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
-import { planBrand } from "./agency-brand.mjs";
+import { brandInputHint, planBrand } from "./agency-brand.mjs";
 
 const labels = {
   name: "Builder name", mark: "Initials", assistant: "Assistant name",
@@ -159,10 +159,10 @@ async function main() {
       ...(status === "preserve" && { error: "This installation has prior changes. Review the brand in Admin." }),
     }));
     if (status === "preserve") process.exitCode = 1;
-  } catch {
+  } catch (cause) {
     // Never print raw Playwright, schema or network errors. They may contain
     // form values, response bodies, request headers or local file paths.
-    console.log(JSON.stringify({ status: "error", error }));
+    console.log(JSON.stringify({ status: "error", error: brandInputHint(cause) ?? error }));
     process.exitCode = 1;
   }
 }

@@ -1,4 +1,36 @@
 import { z } from "zod";
+import { loadBrandCodec } from "./agent-quiz.mjs";
+
+const appearance = {
+  name: "Forma Studio",
+  mark: "FS",
+  assistant: "Fern",
+  welcome: "What would you like to help visitors choose?",
+  customColor: "#341c72",
+};
+const exportHint = key =>
+  `Check ${key} for brand export. Use one line of public text without @, links, markup or credentials.`;
+
+// The CLI and MCP both parse this schema. Check each raw field before Zod
+// trims it, so an agent can correct the one that would block Download brand.
+function portableLine(key, max) {
+  return z.string().max(max).refine(value => {
+    let profile;
+    try {
+      profile = loadBrandCodec();
+    } catch {
+      throw new Error("Check the starter files and install development dependencies.");
+    }
+    return profile.validProfileText(key, value);
+  }, exportHint(key)).trim();
+}
+
+// Never copy an arbitrary validation message or caller-supplied key to stdout.
+export function brandInputHint(error) {
+  if (!(error instanceof z.ZodError)) return;
+  const issue = error.issues.find(({path}) => Object.hasOwn(appearance, path[0]));
+  if (issue) return issue.path[0] === "customColor" ? "Use #RRGGBB for customColor." : exportHint(issue.path[0]);
+}
 
 // Catch common accidental pastes before displaying or saving public copy.
 // This cannot determine whether an arbitrary string is safe to publish.
@@ -13,10 +45,10 @@ function line(max) {
 }
 
 export const brandSettings = z.strictObject({
-  name: line(36).min(1).describe("Builder name"),
-  mark: line(3).describe("Initials, or an empty string for the builder icon"),
-  assistant: line(28).min(1).describe("Assistant name"),
-  welcome: line(80).min(1).describe("Sign-in headline"),
+  name: portableLine("name", 36).min(1).describe("Builder name"),
+  mark: portableLine("mark", 3).describe("Initials, or an empty string for the builder icon"),
+  assistant: portableLine("assistant", 28).min(1).describe("Assistant name"),
+  welcome: portableLine("welcome", 80).min(1).describe("Sign-in headline"),
   customColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB.").toLowerCase().describe("Brand hex color"),
   support: line(160).regex(/^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/, "Enter a support email.").describe("Public support email"),
   instructions: line(500).describe("Public design instructions sent with each build and edit"),
@@ -29,11 +61,8 @@ export const brandInput = brandSettings.partial();
 export function planBrand(input) {
   const values = brandInput.parse(input);
   return {
-    name: "Forma Studio",
-    mark: values.name && values.name !== "Forma Studio" ? "" : "FS",
-    assistant: "Fern",
-    welcome: "What would you like to help visitors choose?",
-    customColor: "#341c72",
+    ...appearance,
+    mark: values.name && values.name !== appearance.name ? "" : appearance.mark,
     support: "team@example.invalid",
     instructions: "Design a short quiz with a clear result and next step for each answer. Use fictional examples and accessible controls.",
     appLimit: 5,

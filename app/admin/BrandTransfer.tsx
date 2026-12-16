@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Download, Upload } from "lucide-react";
-import { decodeProfile, encodeProfile, maxProfileBytes, type AgencyProfile } from "@/lib/agency-brand-profile";
+import { decodeProfile, encodeProfile, maxProfileBytes, validProfileText, type AgencyProfile } from "@/lib/agency-brand-profile";
 import type { CampaignContent, Settings } from "@/lib/white-label";
 import { parseQuizFile, QUIZ_FILE_LIMIT } from "@/lib/quiz-template";
 import s from "./operator.module.css";
@@ -36,6 +36,12 @@ export function BrandTransfer({saved, disabled, allowPair, onOpen, onPreview, on
 
   function download() {
     setError(""); setMessage("");
+    const problem = fields.find(([key]) => key !== "color" && !validProfileText(key, saved[key]));
+    if (problem) {
+      const label = problem[0] === "assistant" ? "Assistant name" : problem[1];
+      setError(`Check ${label} before downloading. Use one line of public text without @, links or markup. Save your changes and try again.`);
+      return;
+    }
     try {
       const contents = encodeProfile(saved);
       const url = URL.createObjectURL(new Blob([contents], {type:"application/json"}));

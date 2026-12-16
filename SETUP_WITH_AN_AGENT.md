@@ -88,6 +88,8 @@ brand='{"name":"Summit Studio","mark":"SS","assistant":"Fern","customColor":"#34
 printf '%s' "$brand" | npm run --silent agent:brand
 ```
 
+**If you see “Check … for brand export”**, correct the named field with the owner before saving. The builder name (`name`), initials (`mark`), assistant name (`assistant`) and sign-in headline (`welcome`) travel in the brand file. Use one line of public text per field. Leave out @ signs, web addresses, markup and private information. A support email goes in `support` and stays with this installation. The CLI checks the text before contacting the demo. MCP can check it without a running demo. Ask for approved replacement wording without repeating the rejected text. Run the preview again.
+
 The dry run lists supplied field names and shows the proposed values for omitted fields under `defaultValues`. It keeps the values you entered out of the report. Check the proposed example support mailbox, assistant name and color before saving. Use `{}` to preview the full Forma Studio example. Optional fields are `name` (36 characters), `mark` (3), `assistant` (28), `welcome` (80), `customColor` (six-digit hex with #), `support` (public email), `instructions` (500), `appLimit` (1–100) and `dailyLimit` (1–1000). Design instructions can accompany a future build. Use single-line public text. Keep logos out of JSON. A public PNG or JPEG can be uploaded in Admin.
 
 When the user requested local setup and the plan is correct, save it once. The command uses Playwright Chromium and the same Admin form as Alice.

@@ -1573,13 +1573,19 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     disabled={busy || limitsLoading} aria-busy={limitsLoading}>
     <RefreshCw size={14} aria-hidden="true" className={limitsLoading ? styles.spinner : undefined} />{builderHeld ? "Refresh access" : "Refresh limits"}
   </button>;
+  // A full navigation would discard unsent ideas and edits, even from
+  // Credits & account. Keep the workspace open and the draft in this tab.
+  const helpProps = prompt || editDrafts.size || campaign ? {
+    target: "_blank", rel: "noopener noreferrer",
+    title: "Opens in a new tab so your draft stays here.",
+  } : {};
   const pilotNotice = restoredPilot ? <section id="supervised-pilot" className={styles.restriction} role="status">
     <ShieldCheck size={19} aria-hidden="true" />
     <div className={styles.heldRequest}>
       <h2>Restored pilot</h2>
       <p>This builder is running from a backup. New purchases, builds, edits and publishing are closed on this copy. Don’t pay again.</p>
       <p>Check saved work and receipts with your agency. Recent changes may be missing.</p>
-      <a href="/help#restored-pilot">Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
+      <a href="/help#restored-pilot" {...helpProps}>Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
     </div>
   </section> : supervised && !setupHeld && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
     <section id="supervised-pilot" className={styles.restriction} role="status">
@@ -1628,7 +1634,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             <RefreshCw size={14} aria-hidden="true" className={action === "reconcile" ? styles.spinner : undefined} />
             {action === "reconcile" ? "Checking receipt…" : `Check ${checkable} receipt`}
           </button>}
-        <a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+        <a href="/help" {...helpProps}>Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
       </div>
     </div>
   </section>;
@@ -1646,7 +1652,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           <RefreshCw size={14} aria-hidden="true" className={action === "receipt" ? styles.spinner : undefined} />
           {missingBuild ? (action === "receipt" ? "Checking receipt…" : "Check build receipt") : "Check publication"}
         </button>
-        <a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+        <a href="/help" {...helpProps}>Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
       </div>
     </div>
   </section>;
@@ -1661,7 +1667,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : workspace?.provisioned ? "You can review saved apps, credits and receipts. New builds, changes and purchases are paused." : "Workspace setup is paused."}</>
         : dailyFull ? <>Builds and edits reopen <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>. Buying credits won’t increase this limit.</>
         : "Open a saved app to edit it, or ask your administrator for more space. Buying credits won’t add app slots."}</p>
-      <div className={styles.limitActions}>{!onAccountPage && refreshButton}<a href="/help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a></div>
+      <div className={styles.limitActions}>{!onAccountPage && refreshButton}<a href="/help" {...helpProps}>Get help <ArrowUpRight size={13} aria-hidden="true" /></a></div>
     </div>
   </section>;
 
@@ -1678,7 +1684,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     </section> : <section id="purchase-return-warning" className={styles.purchaseCard} role="alert">
     <div className={styles.purchaseHeading}><CircleAlert size={19} aria-hidden="true"/><h2>Check your payment reference</h2></div>
     <p>We couldn’t match this return to the latest receipt in this workspace. Don’t pay again. Check the original account and contact support with your receipt and payment time.</p>
-    <div className={styles.purchaseActions}><a className={styles.secondaryButton} href="/workspace">Return to workspace</a><a className={styles.billingHelp} href="/help">Get billing help <ArrowUpRight size={14}/></a></div>
+    <div className={styles.purchaseActions}><a className={styles.secondaryButton} href="/workspace">Return to workspace</a><a className={styles.billingHelp} href="/help" {...helpProps}>Get billing help <ArrowUpRight size={14}/></a></div>
   </section>;
 
   function showAccount() {
@@ -1751,7 +1757,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           <span className={styles.headerLabel}>POWERED BY OVERSKILL</span>
         </span>
       </a>
-      <div className={styles.headerActions}>{workspace?.operator && <a href="/admin">Admin</a>}<a href="/help" className={styles.guideLink}>Help <ArrowUpRight size={14} /></a><ThemeToggle /></div>
+      <div className={styles.headerActions}>{workspace?.operator && <a href="/admin">Admin</a>}<a href="/help" {...helpProps} className={styles.guideLink}>Help <ArrowUpRight size={14} /></a><ThemeToggle /></div>
     </header>
 
     {loading ? <div className={styles.loading} id="workspace-main" role="status"><Loader2 size={22} className={styles.spinner} /><h1>Opening your workspace</h1><p>Finding your apps and account.</p></div>
@@ -1855,7 +1861,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   <button type="button" className={styles.refreshLimits} disabled={busy} onClick={showAccount}>
                     <Coins size={14} aria-hidden="true" /> Review credits
                   </button>
-                  <a href="/help#build-stopped-help">Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
+                  <a href="/help#build-stopped-help" {...helpProps}>Get help <ArrowUpRight size={13} aria-hidden="true" /></a>
                   <button type="button" className={styles.refreshLimits} disabled={busy} onClick={() => void openApp(stoppedBuild)}>
                     <RefreshCw size={14} aria-hidden="true" /> Check build status
                   </button>
@@ -1898,7 +1904,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               <button className={styles.primaryButton} onClick={() => void provision()} aria-describedby="workspace-setup-notice workspace-setup-credits" disabled={busy || actionsOnHold}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
               <small id="workspace-setup-credits">{demo ? "This creates local demo data with simulated credits only." : "New live workspaces start with 0 credits. Creating a workspace does not buy a pack."}</small>
             </div> : showCredits && !activeApp ? <div className={styles.accountPage}>
-              {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access expires {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help">How to renew</a></p>}
+              {workspace.credential?.expiresAt && <p className={styles.pageDescription}>Workspace access expires {new Date(workspace.credential.expiresAt).toLocaleDateString()}. <a href="/help" {...helpProps}>How to renew</a></p>}
               <span className={styles.eyebrow}>{onboarding ? "YOUR WORKSPACE IS READY" : "YOUR WORKSPACE"}</span>
               <h1>{accountHeading}</h1>
               {unverifiedReturn ? returnWarning : <p className={styles.pageDescription}>{
@@ -1925,7 +1931,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {funding === "negative" && !unverifiedReturn && !demo && <div className={styles.balanceReview} role="status">
                 <strong>Your workspace balance is below zero.</strong>
                 <p>{supervised ? "Builds are paused. Contact support to review any unexpected charges." : "Builds and edits are paused. Check unexpected charges with support before buying another pack."}</p>
-                <a href="/help#negative-balance">Review billing help</a>
+                <a href="/help#negative-balance" {...helpProps}>Review billing help</a>
               </div>}
               {funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
               <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails} aria-label="Workspace credits" ref={balancePanel} tabIndex={-1}>
@@ -1975,7 +1981,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                       balancePanel.current?.scrollIntoView({block:"start"});
                     }}>View balance</button>}
                   {!resumedOrder && purchaseRefresh}
-                  <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"}>Get billing help <ArrowUpRight size={14}/></a>
+                  <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"} {...helpProps}>Get billing help <ArrowUpRight size={14}/></a>
                 </div>
                 {purchase && !purchaseWriting && <BillingSupport key={workspace.user.id + purchase.id + purchase.receiptId}
                   accountId={workspace.user.id} order={purchase}/>}
@@ -2014,7 +2020,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <CircleAlert size={17} aria-hidden/>
                 <span role="alert">{appLoading ? "Checking publication…" : pollError && trackedPublication
                   ? `We couldn’t refresh the status. ${activeApp.deployIssue}` : pollError || activeApp.deployIssue}</span>
-                {trackedPublication && <a href={activeApp.publicationFailed ? "/help#publication-failed" : "/help#publication-unconfirmed"}>Publication help <ArrowUpRight size={14} aria-hidden="true"/></a>}
+                {trackedPublication && <a href={activeApp.publicationFailed ? "/help#publication-failed" : "/help#publication-unconfirmed"} {...helpProps}>Publication help <ArrowUpRight size={14} aria-hidden="true"/></a>}
                 <button ref={linkAction} type="button" className={styles.copyPublic} disabled={busy || appLoading}
                   onClick={() => { focusLinkFor.current = activeApp.id; void openApp(activeApp); }}>
                   <RefreshCw size={15} aria-hidden/> {activeApp.publicationFailed ? "Check request again" : "Check link again"}
@@ -2167,7 +2173,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
               {!restricted && !(quizOnly && firstApp) && savedApps}
               </>}
-              <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help">Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
+              <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help" {...helpProps}>Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
           </section>
           {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
