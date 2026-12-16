@@ -1518,6 +1518,54 @@ async function verifyPilotSpent(page,state,home,app,restored=false) {
   assert.equal(state.operations.get("build").receipt.schema,"creator_operation_v1");
 }
 
+async function checkSignedInAccount(page,{id,email},shot) {
+  const dialog=page.getByRole("dialog",{name:"Your signed-in account"});
+  const trigger=button(page,"Check account");
+  const writes=[];
+  const observe=r=>{if(r.method()!=="GET") writes.push(r.url());};
+  const sidebar=page.locator("aside").filter({has:trigger});
+  const checkClosed=async()=>{
+    await page.locator("#account-check-heading").waitFor({state:"detached"});
+    assert.ok(await trigger.evaluate(el=>document.activeElement===el));
+    const contents=await sidebar.textContent();
+    assert.ok(!contents.includes(email) && !contents.includes(id));
+  };
+  const before=page.url();
+  page.on("request",observe);
+  try {
+    await trigger.focus();
+    await checkClosed();
+    await trigger.press("Enter");
+    await dialog.waitFor();
+    await dialog.getByText(email,{exact:true}).waitFor();
+    await dialog.getByText(id,{exact:true}).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/Northwind|Cedar|parent-fixture|child-fixture/);
+    assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement) && el.scrollWidth<=el.clientWidth+1 &&
+      document.documentElement.scrollWidth<=innerWidth+1));
+    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+      value:{writeText:async text=>{window.copiedReference=text;}}}));
+    await button(dialog,"Copy reference").press("Enter");
+    await dialog.getByText(/Reference copied/).waitFor();
+    assert.equal(await page.evaluate(()=>window.copiedReference),id);
+    await snapshot(page,shot);
+    await page.keyboard.press("Escape");
+    await checkClosed();
+    await trigger.click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText(/Reference copied/).count(),0);
+    await page.mouse.click(3,3);
+    await checkClosed();
+    await trigger.click();
+    await button(dialog,"Close").click();
+    await checkClosed();
+    assert.equal(page.url(),before);
+    assert.deepEqual(writes,[]);
+  } finally {
+    page.off("request",observe);
+    await page.evaluate(()=>{delete navigator.clipboard;delete window.copiedReference;});
+  }
+}
+
 test("hosted agency matches two first sign-ins by reference before either workspace is created",t=>
   run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifyFirstInvitations}));
 async function verifyFirstInvitations(owner,first,origin,open,state) {
@@ -1538,6 +1586,7 @@ async function verifyFirstInvitations(owner,first,origin,open,state) {
     assert.ok((await row.innerText()).includes(role));
     const invitation=await row.getByLabel("Message to client").inputValue();
     assert.match(invitation,/Continue securely.*Copy reference.*privately.*confirm.*Create workspace/);
+    assert.match(invitation,/Already signed in.*Check account/);
     assert.doesNotMatch(invitation,/Alex Lee|Northwind|Cedar|creator@example|second@example/);
     assert.match(invitation,subject==="creator" ? /Review pack prices/ : /quiz-only account/);
     await row.getByText("Preview invitation",{exact:true}).click();
@@ -1588,9 +1637,32 @@ async function verifyFirstInvitations(owner,first,origin,open,state) {
   const ready=owner.getByTestId("invitation-row").filter({hasText:"Northwind"});
   await owner.getByTestId("creator-row").filter({hasText:"Northwind"}).getByText("Workspace · Ready").waitFor();
   await ready.getByText("Preview return message",{exact:true}).click();
-  assert.doesNotMatch(await ready.getByLabel("Message to client").inputValue(),/Copy reference|Create workspace/);
+  const reminder=await ready.getByLabel("Message to client").inputValue();
+  assert.doesNotMatch(reminder,/Copy reference|Create workspace/);
+  assert.match(reminder,/Already signed in.*Check account/);
   assert.doesNotMatch(await ready.innerText(),/Match this full reference/);
   assert.match(await owner.getByTestId("invitation-row").filter({hasText:"Cedar"}).innerText(),/Match this full reference/);
+  assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
+
+  // Both invitations point to the same workspace. Opening the first reminder in a
+  // browser already signed in as the other client must leave the current identity intact.
+  const second=clients[1].page;
+  await button(second,"Create workspace").click();
+  await button(second,"Your apps").waitFor();
+  await second.goto(reminder.split("\n\n")[1]);
+  await button(second,"Your apps").click();
+  const expected=label=>({id:references.get(label),email:(label==="Cedar"?"second":"creator")+"@example.invalid"});
+  await snapshot(second,"agency-return-private");
+  await checkSignedInAccount(second,expected("Cedar"),"agency-return-current");
+  assert.equal((await browserRead(second,"/api/workspace")).user.id,references.get("Cedar"));
+  await button(second,"Sign out").click();
+  state.subject="creator";
+  await second.getByRole("link",{name:"Continue securely"}).click();
+  await button(second,"Your apps").click();
+  await checkSignedInAccount(second,expected("Northwind"),"agency-return-original");
+  assert.equal((await browserRead(second,"/api/workspace")).user.id,references.get("Northwind"));
+  assert.equal(state.created,2);
+  assert.deepEqual(requests,[origin+"/api/workspace/provision",origin+"/api/workspace/provision"]);
   assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
 }
 
@@ -2170,6 +2242,9 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   await button(page,"View private draft").click();
   await frame.getByRole("heading",{name:"Private planner ready"}).waitFor();
   await page.locator("#edit-prompt").fill("Add a calendar");
+  await checkSignedInAccount(page,initial.user,"agency-return-edit");
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Add a calendar");
+  assert.equal(state.builds,1);
   await verifyBlockedPilotCredits(page,state,"edit");
   await snapshot(page,"one-approved-edit");
   await edit.click();

@@ -118,9 +118,25 @@
 .customer { display: flex; align-items: center; gap: 10px; margin: 0 8px 28px; min-width: 0; }
 .customerAvatar { width: 31px; height: 31px; border-radius: 50%; background: #c8dabc; color: #263b27; display: grid; place-items: center; font-size: 11px; font-weight: 600; flex-shrink: 0; }
 .customer > div { min-width: 0; }
-.customer strong { font-size: 12px; font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.customer div > span { display: block; color: var(--muted-foreground); font-size: 10px; margin-top: 5px; }
+.customer > div > strong { font-size: 12px; font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.customer > div > span { display: block; color: var(--muted-foreground); font-size: 10px; margin-top: 5px; }
 .newButton { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 11px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 12px; transition: background-color var(--duration-quick) ease-in-out; }
+.checkAccount { display: inline-flex; align-items: center; min-height: 28px; gap: 3px; padding: 0; border: 0; background: transparent; color: var(--accent-strong); font-size: 11px; font-weight: 600; }
+.checkAccount:focus-visible, .accountDialog button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; border-radius: 4px; }
+.accountDialog { margin: auto; width: min(400px, 92vw); max-width: none; max-height: 92dvh; padding: 0; border: 1px solid var(--border); border-radius: 16px; color: var(--foreground); background: var(--card); box-shadow: 0 20px 80px #0002; overscroll-behavior: contain; }
+.accountDialog::backdrop { background: #14182280; }
+.accountDialog > div { padding: clamp(16px, 5vw, 24px); }
+.accountDialog h2 { font-size: 21px; font-weight: 500; letter-spacing: -.6px; }
+.accountDialog p { font-size: 13px; line-height: 1.55; color: var(--muted-foreground); margin: 12px 0 16px; }
+.accountDialog .setupAccount { margin-bottom: 16px; }
+.accountDialog .setupAccount button { margin-block: 8px; }
+.accountDialog .secondaryButton { width: 100%; min-height: 44px; }
+@media (hover:hover) {
+  .checkAccount:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .accountDialog[open] { animation: campaignOpen var(--duration-fast) var(--ease-smooth-out) both; }
+}
 .navigation { display: grid; gap: 5px; margin-top: 20px; }
 .navigation button { display: flex; gap: 10px; align-items: center; text-align: left; font-size: 11px; background: transparent; color: var(--muted-foreground); padding: 12px 10px; border: 0; border-radius: 6px; transition: color var(--duration-quick) ease-in-out, background-color var(--duration-quick) ease-in-out; }
 .navigation button[aria-current="page"] { background: var(--muted); color: var(--foreground); }
@@ -601,7 +617,7 @@
   .layout { grid-template-columns: 1fr; }
   .sidebar { padding: 13px 22px; border-right: 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: row; align-items: center; gap: 15px; }
   .customer { margin: 0; }
-  .customer div > span { display: none; }
+  .customer > div > span { display: none; }
   .newButton { display: none; }
   .navigation { display: flex; gap: 4px; margin: 0; }
   .navigation button { padding: 9px; font-size: 10px; gap: 6px; }
@@ -632,7 +648,7 @@
   .demoTag { font-size: 7px; margin-top: 2px; }
   .sidebar { padding: 11px 15px; gap: 10px; flex-wrap: wrap; }
   .customer { gap: 7px; }
-  .customer strong { font-size: 11px; max-width: 105px; }
+  .customer > div > strong { font-size: 11px; max-width: 105px; }
   .customerAvatar { width: 26px; height: 26px; font-size: 10px; }
   .navigation { order: 3; width: 100%; border-top: 1px solid var(--border); padding-top: 8px; }
   .navigation button { flex: 1; justify-content: center; }
