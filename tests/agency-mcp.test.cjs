@@ -232,6 +232,8 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     const help = await read("SETUP_WITH_AN_AGENT.md", section);
     assert.match(help, /identifiers, receipts and credentials out of agent chats and tools/);
     assert.match(help, /Restored pilot.*pauses and outstanding payments.*before reinviting.*stay closed.*Recovery help/);
+    assert.match(help, /Check your original workspace.*privately with the owner.*out of agent prompts.*cannot create a workspace/);
+    assert.match(skill, /Reinviting cannot create a workspace.*Never accept an account reference/);
     assert.match(help, /Check your invitation.*same verified account.*fresh sign-in.*Continue securely/);
     assert.match(help, /Resume quiz.*payment alone does not approve a supervised build/);
     assert.match(help, /expected saved work.*Create workspace.*stop/);

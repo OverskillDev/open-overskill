@@ -973,7 +973,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   }
 
   async function provision() {
-    if (writePending.current || actionsOnHold || workspace?.setupStatus !== "new") return;
+    if (writePending.current || actionsOnHold || restoredPilot || workspace?.setupStatus !== "new") return;
     writePending.current = true; setAction("provision"); setError("");
     try { await request("/api/workspace/provision", {}, undefined, workspace?.user.id); await load(); }
     catch (error) {
@@ -1439,7 +1439,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   ].join(" · ");
   const limitsUnknown = limitsError || !limits;
   const actionsOnHold = paused || builderHeld || limitsUnknown;
-  const setupHeld = workspace && !workspace.provisioned && workspace.setupStatus !== "new";
+  const missingOnRestore = restoredPilot && workspace?.setupStatus === "new";
+  const setupHeld = workspace && !workspace.provisioned && (restoredPilot || workspace.setupStatus !== "new");
   const showWorkspaceTools = workspace?.provisioned && !workspace.credential?.expired;
   const dailyFull = !!limits && limits.builds >= limits.dailyLimit;
   const libraryFull = !!limits && limits.apps >= limits.appLimit;
@@ -1583,7 +1584,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <ShieldCheck size={19} aria-hidden="true" />
     <div className={styles.heldRequest}>
       <h2>Restored pilot</h2>
-      <p>This builder is running from a backup. New purchases, builds, edits and publishing are closed on this copy. Don’t pay again.</p>
+      <p>This builder is running from a backup. New workspaces, purchases, builds, edits and publishing are closed on this copy. Don’t pay again.</p>
       <p>Check saved work and receipts with your agency. Recent changes may be missing.</p>
       <a href="/help#restored-pilot" {...helpProps}>Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
     </div>
@@ -1766,7 +1767,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           <span className={styles.eyebrow}><span /> YOUR BUILDER. YOUR WORKSPACE.</span>
           <h1>{brand.welcome}</h1>
           <p>{identity?.demoAvailable ? "Try building an app with a fictional account. You can save your edits and reopen them on this computer." :
-            hosted ? "Sign in to create your workspace or return to your saved apps. Your agency controls when you can buy credits, build and publish." :
+            hosted ? "Sign in to check your workspace or return to your saved apps. Your agency controls when you can buy credits, build and publish." :
             "Start with your own workspace. Add Overskill credits when you’re ready, then build, edit and publish your apps here."}</p>
           <OnboardingProgress step={0} demo={Boolean(identity?.demoAvailable && !identity?.loginAvailable)} />
           <div className={styles.productSketch} aria-hidden="true">
@@ -1888,11 +1889,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 : <a className={styles.primaryButton} href={`/api/customer/login?return=renew${unverifiedReturn ? "&purchase_id=" + returnHint : ""}`}>Verify your account <ArrowRight size={16}/></a>)}
               <small>Need help? <a href="/help">Contact support</a> with account reference {workspace.user.id}.</small>
             </div> : !workspace.provisioned && unverifiedReturn ? <div className={styles.accountPage}>{returnWarning}</div>
-              : setupHeld ? <div className={styles.onboarding} data-setup="held" role="region" aria-labelledby="setup-heading">
+              : setupHeld ? <div className={styles.onboarding} data-setup={missingOnRestore ? "restored" : "held"} role="region" aria-labelledby="setup-heading">
               <span className={styles.cardIcon}><ShieldCheck size={24} /></span>
-              <h1 id="setup-heading">{workspace.setupStatus === "pending" ? "Checking workspace setup" :
+              <h1 id="setup-heading">{missingOnRestore ? "Check your original workspace" :
+                workspace.setupStatus === "pending" ? "Checking workspace setup" :
                 workspace.setupStatus === "failed" ? "Workspace setup needs support" : "Workspace setup needs review"}</h1>
-              <p>{workspace.setupStatus === "pending" ? "Your request may still be processing. Wait a moment, then check its status here." :
+              <p>{missingOnRestore ? "This backup has no workspace for your account. It may have been saved before setup. Share the account reference below privately with your agency so they can check your original account." :
+                workspace.setupStatus === "pending" ? "Your request may still be processing. Wait a moment, then check its status here." :
                 workspace.setupStatus === "failed" ? "We couldn’t finish setup. Send your account reference privately to your agency through Help. Keep this account and check back after they reply." :
                 "Ask your administrator to locate your original workspace. Send them the account reference below, then check here once they confirm access."}</p>
               <SetupAccount key={workspace.user.id} id={workspace.user.id}/>
@@ -1900,7 +1903,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 {workspace.setupStatus === "failed" && <a className={styles.primaryButton} href="/help#setup-support">Contact support <ArrowRight size={16} aria-hidden/></a>}
                 <button className={workspace.setupStatus === "failed" ? styles.secondaryButton : styles.primaryButton} disabled={busy} onClick={()=>void load()}><RefreshCw size={16}/> Check workspace status</button>
               </div>
-              <small>{workspace.setupStatus === "failed" ? "Checking status won’t restart setup or buy credits." : <>Keep using this account. Setup never purchases credits. <a href="/help">Contact support</a></>}</small>
+              <small>{missingOnRestore ? "Checking status won’t create a workspace. Keep this account and don’t pay again." :
+                workspace.setupStatus === "failed" ? "Checking status won’t restart setup or buy credits." : <>Keep using this account. Setup never purchases credits. <a href="/help">Contact support</a></>}</small>
             </div>
               : !workspace.provisioned ? <div className={styles.onboarding} data-setup={demo ? undefined : "new"}>
               <span className={styles.cardIcon}><Folder size={24} /></span><span className={styles.eyebrow}>YOUR ACCOUNT IS READY</span>
