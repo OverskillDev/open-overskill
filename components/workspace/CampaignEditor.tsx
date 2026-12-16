@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, PanelsTopLeft, RefreshCw } from "lucide-react";
 import type { WorkspaceFundingState } from "@/lib/credit-account";
-import { validButtonText, validCampaignLink } from "@/lib/quiz-template";
+import { compareQuizAddress, validButtonText, validCampaignLink, type AddressResult } from "@/lib/quiz-template";
 import { appointmentQuiz } from "@/lib/quiz-starters";
 import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
@@ -60,10 +60,21 @@ export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, 
   </section>;
 }
 
-// Compare public button destinations only. Never visit a pasted address or put
-// it into chat, a form submission, app state, a receipt or a sharing link.
-function ButtonAddressCheck({ copy, demo }: { copy: CampaignCopy; demo: boolean }) {
-  const [open, setOpen] = useState(false);
+type Version = "preview" | "published";
+type Checks = Partial<Record<number, AddressResult>>;
+function outcome(result?: AddressResult) {
+  if (!result) return "Unchecked";
+  if (result === "match") return "Address matches";
+  if (result === "practice") return "Practice only";
+  return result === "invalid" ? "Check format" : "Check address";
+}
+
+// The input lives only in this form. Changing answer or version or closing the
+// panel discards it. Only the last outcome for each answer survives a collapse.
+function ButtonAddressCheck({ copy, demo, version, checks, record }: {
+  copy: CampaignCopy; demo: boolean; version: Version; checks: Checks;
+  record: (choice: number, result: AddressResult) => void;
+}) {
   const [choice, setChoice] = useState(0);
   const [message, setMessage] = useState("");
   const address = useRef<HTMLInputElement>(null);
@@ -72,81 +83,132 @@ function ButtonAddressCheck({ copy, demo }: { copy: CampaignCopy; demo: boolean 
     if (message) result.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [message]);
   const route = copy.routes?.[choice] ?? copy;
+  const source = version === "preview" ? "preview" : demo ? "published demo" : "published app";
+  const next = copy.choices.findIndex((_, i) => !checks[i]);
+  const retry = copy.choices.findIndex((_, i) => {
+    const state = checks[i];
+    return state === "invalid" || state === "different" || state === "swapped";
+  });
+  function goTo(index: number) {
+    // Let the new description render before focus moves from the button.
+    flushSync(() => choose(index));
+    address.current?.focus();
+  }
+  function choose(index: number) {
+    if (address.current) address.current.value = "";
+    setChoice(index);
+    setMessage("");
+  }
   function compare(event: FormEvent) {
     event.preventDefault();
     const field = address.current;
     if (!field) return;
-    const value = field.value.trim();
+    const { result, other } = compareQuizAddress(copy, choice, field.value.trim());
     field.value = "";
-    if (!validCampaignLink(value)) {
-      setMessage("Use a public HTTPS address without extra parameters or a fragment. Leave out private links.");
-      return;
+    record(choice, result);
+    switch (result) {
+      case "invalid": setMessage("Use a public HTTPS address without extra parameters or a fragment. Leave out private links."); break;
+      case "different": setMessage("Different address. Check the client and the version you opened before sharing."); break;
+      case "swapped": setMessage(other === undefined ? "That address belongs to other answers. Check which button you copied."
+        : "That address belongs to another answer, “" + copy.choices[other].label + "”. Check both buttons before sharing."); break;
+      case "practice": setMessage("Matches the saved address for this answer. This is an example address. Replace it before sharing."); break;
+      case "match": setMessage("Matches the saved address for this answer. This check didn’t open the site. Test the button separately."); break;
     }
-    const matches = (i: number) => {
-      const saved = (copy.routes?.[i] ?? copy).destination;
-      return validCampaignLink(saved) && new URL(value).href === new URL(saved).href;
-    };
-    if (matches(choice)) {
-      setMessage(isExampleAddress(value)
-        ? "Matches the saved address for this answer. This is an example address. Replace it with your own link before sharing."
-        : "Matches the saved address for this answer. This check didn’t open the site. Test the button before sharing.");
-      return;
-    }
-    const other = copy.choices.findIndex((_, i) => matches(i));
-    setMessage(other < 0
-      ? "Different address. Check the client and the latest preview before sharing."
-      : "That address belongs to another answer, “" + copy.choices[other].label + "”. Check both buttons before sharing.");
   }
-
-  return <div className={styles.addressCheck}>
-    <button type="button" className={styles.routeToggle} aria-expanded={open}
-      aria-controls="quiz-address-check" onClick={() => { setOpen(!open); setMessage(""); }}>
-      Check a button address <ChevronDown size={16} aria-hidden="true" />
-    </button>
-    <div id="quiz-address-check" hidden={!open}>
-      {open && <form aria-label="Check a button address" onSubmit={compare} autoComplete="off">
-        <label>Quiz answer
-          <span className={styles.answerPicker}>
-            <select value={choice} onChange={event => { setChoice(Number(event.target.value)); setMessage(""); }}>
-              {copy.choices.map(({ label }, i) => <option key={i} value={i}>{label}</option>)}
-            </select>
-            <ChevronDown size={18} aria-hidden="true" />
-          </span>
-        </label>
-        <p>Saved for “{route.cta}”<code dir="ltr">{route.destination}</code></p>
-        <p id="quiz-address-hint">{demo
-          ? "Choose that answer in the demo preview. Open its button and copy the address shown."
-          : "Choose that answer in the preview. Right-click or long-press its button and copy the link address."} Use public links only. This check stays in your browser.</p>
-        <label>Address from preview
-          <input key={choice} ref={address} dir="ltr" type="text" inputMode="url" autoComplete="off"
-            autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby="quiz-address-hint"
-            placeholder="https://…" required onChange={() => setMessage("")} />
-        </label>
-        <button type="submit" className={styles.secondaryButton}>Compare address</button>
-        <p ref={result} role="status">{message}</p>
-      </form>}
-    </div>
-  </div>;
+  return <form aria-label="Check a button address" onSubmit={compare} autoComplete="off">
+    <label>Quiz answer
+      <span className={styles.answerPicker}>
+        <select value={choice} onChange={event => choose(Number(event.target.value))}>
+          {copy.choices.map(({ label }, i) => <option key={i} value={i}>{label}</option>)}
+        </select>
+        <ChevronDown size={18} aria-hidden="true" />
+      </span>
+    </label>
+    <p><span id="quiz-button-name">{copy.choices[choice].label} · {route.cta}</span><code dir="ltr">{route.destination}</code></p>
+    <p id="quiz-address-hint">{demo
+      ? (version === "published" ? "Use Open demo. " : "Use the demo preview. ") + "Choose that answer, open its button and copy the address shown."
+      : (version === "published" ? "Use Copy public link and open it in a signed-out browser. " : "Use the current preview. ") +
+        "Choose that answer. Copy the button’s link, never the page address."} Public links only. This check stays in your browser.</p>
+    <label>Address from {source}
+      <input ref={address} dir="ltr" type="text" inputMode="url" autoComplete="off" maxLength={2048}
+        autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby="quiz-button-name quiz-address-hint"
+        placeholder="https://…" required onChange={() => setMessage("")} />
+    </label>
+    <button type="submit" className={styles.secondaryButton}>Compare address</button>
+    <p ref={result} role="status">{message}</p>
+    {next >= 0 && next !== choice && <button type="button" className={styles.routeToggle}
+      onClick={() => goTo(next)}>Next unchecked answer <ArrowRight size={14} aria-hidden="true" /></button>}
+    {next < 0 && retry >= 0 && retry !== choice && <button type="button" className={styles.routeToggle}
+      onClick={() => goTo(retry)}>Recheck flagged answer <ArrowRight size={14} aria-hidden="true" /></button>}
+  </form>;
 }
 
-// This is the creator's saved copy, even after their agency withdraws the
-// template. Opening it does not inspect the draft or count as a preview.
-export function CampaignReview({ copy, demo }: { copy: CampaignCopy; demo: boolean }) {
+// These are the creator's saved settings. The builder never reads the contents
+// of a generated page. Comparing a link grants no publication or billing rights.
+export function CampaignReview({ copy, demo, preview, published, older }: {
+  copy: CampaignCopy; demo: boolean; preview: boolean; published: boolean; older: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [version, setVersion] = useState<Version>(preview ? "preview" : "published");
+  const [history, setHistory] = useState<Record<Version, Checks>>({ preview: {}, published: {} });
+  const mode = preview && published ? version : preview ? "preview" : "published";
+  const checks = history[mode];
+  const outcomes = Object.values(checks);
+  const matches = outcomes.filter(result => result === "match").length;
+  const practice = outcomes.filter(result => result === "practice").length;
+  const review = outcomes.length - matches - practice;
+  const label = demo ? "Published demo" : "Published app";
+  const available = preview || published;
+  const guidance = review ? "Check the answer and copy its button address again. A new check replaces the previous result."
+    : outcomes.length < copy.choices.length ? "Checks stay in this tab. Leaving the app, refreshing, editing or publishing resets them."
+    : demo ? "These links stay in the demo. No lead or booking was created."
+    : practice ? "Replace example addresses before sharing. Check each new button separately."
+    : mode === "published" ? "Test each button signed out. Confirm leads or bookings in the correct client account."
+    : "Try each destination. Check the published version separately.";
   return <section className={styles.quizReview}>
     <button type="button" className={styles.routeToggle} aria-controls="saved-quiz-links"
-      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      aria-expanded={expanded} onClick={() => { setExpanded(!expanded); setOpen(false); }}>
       Review quiz links <span aria-hidden="true">{copy.choices.length} answers</span>
       <ChevronDown size={16} aria-hidden="true" />
     </button>
     <div className={styles.routePanel} inert={!expanded}>
       <div>
         <div id="saved-quiz-links" className={styles.reviewContents}>
-          {expanded && <ButtonAddressCheck copy={copy} demo={demo} />}
+          {expanded && available && <div className={styles.addressCheck}>
+            <button type="button" className={styles.routeToggle} aria-expanded={open}
+              aria-controls="quiz-address-check" onClick={() => setOpen(!open)}>
+              Check a button address <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            <div id="quiz-address-check" hidden={!open}>
+              {open && <>
+                {preview && published && <div role="group" aria-label="Version to compare" className={styles.versionPicker}>
+                  <button type="button" aria-pressed={mode === "preview"} onClick={() => setVersion("preview")}>Preview</button>
+                  <button type="button" aria-pressed={mode === "published"} onClick={() => setVersion("published")}>{label}</button>
+                </div>}
+                <div role="region" aria-label="Link comparison progress" className={styles.linkProgress}>
+                  <header aria-live="polite" aria-atomic="true">
+                    <strong>{mode === "preview" ? "Preview" : label} · {outcomes.length} of {copy.choices.length} checked</strong>
+                    <div>
+                      <span>{matches} matched</span>
+                      <span>{review} {review === 1 ? "needs" : "need"} review</span>
+                      <span>{practice} practice</span>
+                    </div>
+                  </header>
+                  {copy.choices.map(({label}, i) => <div key={i}><span>{label}</span><span data-result={checks[i]}>{outcome(checks[i])}</span></div>)}
+                  {older && <p>{demo ? "The demo link still shows an older version." : "An older version may still be live."} These settings apply to the new preview only.</p>}
+                  <p>{guidance}</p>
+                </div>
+                <ButtonAddressCheck key={mode} copy={copy} demo={demo} version={mode} checks={checks}
+                  record={(i, result) => setHistory(previous => ({...previous, [mode]: {...previous[mode], [i]: result}}))} />
+              </>}
+            </div>
+          </div>}
           <section aria-label="Saved quiz links" tabIndex={0}>
             <p>{demo
-              ? "Compare these saved settings with each answer in the demo preview. The buttons stay in the demo."
-              : "Compare these saved settings with each answer in the app preview. Chat edits can change the app without updating these settings."}</p>
+              ? "Compare these saved settings with each answer in the demo. The buttons stay in the demo."
+              : "Compare these saved settings with each answer in the app. Chat edits can change the app without updating these settings."}</p>
+            <p>These settings are from this tab. If someone edited or published elsewhere, choose Refresh app and check again.</p>
             <strong>{copy.question}</strong>
             <ol>
               {copy.choices.map(({label, result}, i) => {

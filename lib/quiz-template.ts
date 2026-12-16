@@ -1,6 +1,6 @@
 // This module is shared by the browser editor and the server. The file is
 // a copy of the public quiz text, never a publish request or an identity.
-import { validDestination, type CampaignContent } from "./white-label";
+import { isExampleAddress, validDestination, type CampaignContent, type CampaignCopy } from "./white-label";
 
 export const QUIZ_FILE_LIMIT = 16_384;
 const format = "open-overskill-quiz";
@@ -31,6 +31,24 @@ export function unsafeCampaignText(s: string) {
 
 export function validCampaignLink(s: string): boolean {
   return validDestination(s) && !resemblesCredential(s);
+}
+
+export type AddressResult = "match" | "practice" | "invalid" | "different" | "swapped";
+
+// Return only the outcome and (when unambiguous) a choice index. Never retain
+// the submitted value. Several answers can intentionally share one button.
+export function compareQuizAddress(copy: CampaignCopy, choice: number, address: string):
+  { result: AddressResult; other?: number } {
+  if (!Number.isInteger(choice) || !copy.choices[choice] || !validCampaignLink(address)) return { result: "invalid" };
+  const href = new URL(address).href;
+  const matches = (index: number) => {
+    const saved = (copy.routes?.[index] ?? copy).destination;
+    return validCampaignLink(saved) && new URL(saved).href === href;
+  };
+  if (matches(choice)) return { result: isExampleAddress(address) ? "practice" : "match" };
+  const others = copy.choices.map((_, i) => i).filter(matches);
+  if (others.length === 1) return { result: "swapped", other: others[0] };
+  return { result: others.length ? "swapped" : "different" };
 }
 
 export function validButtonText(s: string): boolean {

@@ -925,6 +925,29 @@
 .quizReview { flex: 0 0 100%; min-width: 0; }
 .quizReview .addressCheck { margin-top: 8px; }
 .quizReview .addressCheck .routeToggle { justify-content: space-between; color: var(--accent-strong); }
+.addressCheck .versionPicker {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--muted); border-radius: 10px;
+}
+.versionPicker button {
+  min-height: 44px; padding: 6px; background: transparent; border: 1px solid transparent;
+  font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--muted-foreground); border-radius: 7px;
+}
+.versionPicker button[aria-pressed="true"] { background: var(--background); border-color: var(--border); color: var(--accent-strong); }
+.linkProgress { margin: 10px 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.linkProgress header { padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.linkProgress header div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.linkProgress header span { white-space: nowrap; color: var(--muted-foreground); font-weight: 500; }
+.linkProgress strong { margin: 0 0 5px; line-height: 1.5; }
+.linkProgress > div { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 5px 0; align-items: baseline; }
+.linkProgress span { color: var(--foreground); font-size: 12px; }
+.linkProgress span:last-child { color: var(--muted-foreground); font-weight: 500; }
+.linkProgress span[data-result] { font-weight: 600; color: var(--foreground); }
+.linkProgress span[data-result="match"] { color: var(--accent-strong); }
+.linkProgress p { border-top: 1px solid var(--border); padding-top: 8px; margin: 5px 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .versionPicker button { transition: background-color var(--duration-quick) ease-in-out, color var(--duration-quick) ease-in-out; }
+  .addressCheck [role="status"]:not(:empty) { animation: publicationText var(--duration-quick) ease-in-out both; }
+}
 .addressCheck form { display: grid; gap: 10px; padding: 4px 2px 14px; }
 .addressCheck label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 600; }
 .addressCheck input, .addressCheck select {

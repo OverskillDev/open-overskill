@@ -6034,3 +6034,22 @@ test('the practice picker distinguishes exact samples, example links and custome
     assert.equal(practiceDestination(s),undefined);
   }
 });
+
+test('quiz link comparison returns only an outcome for one answer, even with shared and practice routes',()=>{
+  const {compareQuizAddress}=require(path.join(out,'quiz-template.js'));
+  const main="https://book.juniper.agency/start";
+  const offer="https://go.juniper.agency/Offer";
+  const copy={choices:[{},{},{},{}],destination:main,routes:[{destination:offer},null,null,{destination:"https://sample.example/intake"}]};
+  assert.deepEqual(compareQuizAddress(copy,0,offer),{result:"match"});
+  assert.deepEqual(compareQuizAddress(copy,0,offer.toLowerCase()),{result:"different"});
+  assert.deepEqual(compareQuizAddress(copy,0,main),{result:"swapped"});
+  assert.deepEqual(compareQuizAddress(copy,1,offer),{result:"swapped",other:0});
+  for(const i of [1,2]) assert.deepEqual(compareQuizAddress(copy,i,main.replace("book","BOOK")),{result:"match"});
+  assert.deepEqual(compareQuizAddress(copy,2,main+"/"),{result:"different"});
+  assert.deepEqual(compareQuizAddress(copy,3,copy.routes[3].destination),{result:"practice"});
+  for(const address of [main+"?source=partner",main+"#times",main+"/../start","http://example.org",""]) {
+    assert.deepEqual(compareQuizAddress(copy,1,address),{result:"invalid"});
+  }
+  for(const i of [-1,0.4,4]) assert.deepEqual(compareQuizAddress(copy,i,offer),{result:"invalid"});
+  assert.deepEqual(compareQuizAddress({...copy,routes:undefined},0,main),{result:"match"});
+});
