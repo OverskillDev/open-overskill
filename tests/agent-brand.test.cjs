@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { once } = require("node:events");
 const { execFile } = require("node:child_process");
+const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const script = join(__dirname, "../scripts/agent-brand.mjs");
@@ -18,15 +19,20 @@ const websiteBody = {
   stop: { quiz: "unsaved", audience: "none", publish: false },
 };
 
-async function run(args, input, code) {
+async function invoke(args, input, code) {
   const { error, stdout, stderr } = await new Promise(resolve => {
     const child = execFile(process.execPath, [script, ...args], { timeout: 15_000, env: {} },
       (error, stdout, stderr) => resolve({ error, stdout, stderr }));
     child.stdin.end(input);
   });
   assert.ok(!(stdout + stderr).includes(canary));
-  assert.equal(stderr, "");
   assert.equal(error?.code ?? 0, code);
+  return { stdout, stderr };
+}
+
+async function run(args, input, code) {
+  const { stdout, stderr } = await invoke(args, input, code);
+  assert.equal(stderr, "");
   return JSON.parse(stdout);
 }
 
@@ -47,6 +53,54 @@ async function localProbe(t) {
   probe.port = String(server.address().port);
   return probe;
 }
+
+test("offline brand export is byte-identical to Admin and round-trips without a demo", async () => {
+  const { loadBrandCodec } = await import("../scripts/agent-quiz.mjs");
+  const { planBrand } = await import("../scripts/agency-brand.mjs");
+  const { decodeProfile, encodeProfile } = loadBrandCodec();
+  const fixture = readFileSync(join(__dirname, "fixtures/builder-brand.json"), "utf8");
+  for (const input of [
+    { name: "Juniper Studio", mark: "JS", assistant: "Fern", welcome: "What shall we build today?", customColor: "#341C72" },
+    { name: "Orchard and Finch" }, { name: "Forma Studio" },
+    { name: 'Studio "Nord": Oslo', assistant: "Fleur", welcome: "Choose your class 🌱" },
+  ]) {
+    const { stdout, stderr } = await invoke(["--export"], JSON.stringify(input), 0);
+    assert.equal(stderr, "");
+    const saved = { ...planBrand(input), color: "iris" };
+    assert.equal(stdout, encodeProfile(saved));
+    if (input.name === "Juniper Studio") assert.equal(stdout, fixture);
+    assert.equal(decodeProfile(stdout).name, input.name);
+    assert.deepEqual(Object.keys(JSON.parse(stdout)), ["format","version","name","mark","assistant","welcome","color","customColor"]);
+  }
+});
+
+test("offline brand export rejects mixed modes and ambiguous or installation fields without a partial file", async t => {
+  const probe = await localProbe(t);
+  const ok = JSON.stringify({ name: canary });
+  const port = ["--port", probe.port];
+  for (const args of [
+    ["--apply", "--export"], ["--export", ...port], [...port, "--export"],
+    ["--export", "--workflow", "website"], ["--export", "--export"], ["--export", "--other"],
+  ]) {
+    const { stdout, stderr } = await invoke(args, ok, 1);
+    assert.equal(stdout, "");
+    assert.match(stderr, /--export/);
+  }
+  for (const input of [
+    "{}", "null", "[]", ok.slice(0,-1), Buffer.from([0xff]), canary.repeat(600),
+    '{"name":"First","name":"Second"}', '{"name":"First","n\\u0061me":"Second"}',
+    '{"name":"First","mark":"A","mark":"B"}',
+    ...[{ name: " " }, { name: "@" + canary }, { mark: "ABCD" }, { customColor: "#abc" },
+      { support: "mail@example.invalid" }, { logo: canary }, { instructions: canary }, { color: "iris" },
+      { appLimit: 3 }, { dailyLimit: 4 }, { [canary]: true },
+    ].map(extra => JSON.stringify({ name: canary, ...extra })),
+  ]) {
+    const { stdout, stderr } = await invoke(["--export"], input, 1);
+    assert.equal(stdout, "");
+    assert.match(stderr, /brand export|^Use #RRGGBB for customColor\./);
+  }
+  assert.deepEqual(probe.calls, []);
+});
 
 test("brand plan displays only the values of omitted demo fields", async t => {
   const probe = await localProbe(t);

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { brandInput, brandSettings, planBrand } from "./agency-brand.mjs";
+import { brandInput, brandSettings, planBrand, prepareBrand, profileInput, profileOutput } from "./agency-brand.mjs";
 import { prepareQuiz } from "./agent-quiz.mjs";
 
 const quizInput = z.strictObject({
@@ -77,10 +77,18 @@ serveStdio(() => {
     }),
   }, () => result({
     guides: guideNames,
-    localDemo: ["Save a builder brand in Admin", "Prepare a quiz file with prepare_agency_quiz", "Share a quiz with selected creators", "Reopen saved apps in separate demo workspaces"],
+    localDemo: ["Prepare a brand file with prepare_agency_brand", "Save a builder brand in Admin", "Prepare a quiz file with prepare_agency_quiz", "Share a quiz with selected creators", "Reopen saved apps in separate demo workspaces"],
     simulated: ["Generation and edits", "Credit usage", "Publication and custom domains"],
-    limits: "This server reads guides, plans setup and prepares quiz text. It cannot run commands, inspect configuration, save files or settings, share a quiz or contact services. Hosted activation requires separate approval.",
+    limits: "This server reads guides, plans setup and prepares brand and quiz files. It cannot run commands, inspect configuration, save files or settings, share a quiz or contact services. Hosted activation requires separate approval.",
   }));
+
+  server.registerTool("prepare_agency_brand", {
+    title: "Prepare a brand for Admin",
+    description: "Return a portable brand from a public builder name and optional appearance fields. Omitted fields use demo defaults. Save only structuredContent as a new builder-brand.json. The owner can import it with a quiz in Admin. This does not inspect or change a builder.",
+    annotations,
+    inputSchema: profileInput,
+    outputSchema: profileOutput,
+  }, input => result(JSON.parse(prepareBrand(input))));
 
   server.registerTool("prepare_agency_quiz", {
     title: "Prepare a quiz for Admin",

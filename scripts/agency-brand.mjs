@@ -58,6 +58,25 @@ export const brandSettings = z.strictObject({
 
 export const brandInput = brandSettings.partial();
 
+// The portable file matches Download brand after a fresh local save. Only
+// appearance fields may cross installations, even when a plan has other data.
+export const demoPalette = "iris";
+const profileFields = brandSettings.pick({
+  name: true, mark: true, assistant: true, welcome: true, customColor: true,
+});
+export const profileInput = profileFields.partial({
+  mark: true, assistant: true, welcome: true, customColor: true,
+});
+export const profileOutput = z.strictObject({
+  format: z.literal("open-overskill-brand"), version: z.literal(1),
+  ...profileFields.shape, color: z.literal(demoPalette),
+});
+
+export function prepareBrand(input) {
+  const settings = planBrand(profileInput.parse(input));
+  return loadBrandCodec().encodeProfile({ ...settings, color: demoPalette });
+}
+
 export function planBrand(input) {
   const values = brandInput.parse(input);
   return {

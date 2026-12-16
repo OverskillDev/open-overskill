@@ -3496,6 +3496,41 @@ async function verifyPairedImport(owner,_,origin,_open,state) {
   assert.equal(writes.length,1);
   assert.equal(new URL(writes[0].url()).pathname,"/api/operator");
   assert.deepEqual(writes[0].postDataJSON(),{action:"settings",revision:initial.revision,settings:saved.settings});
+  // The owner checks access before inviting anyone. A successful read
+  // must keep the two-file handoff in this tab, with no implicit writes.
+  async function checkActivation() {
+    const [res]=await Promise.all([
+      owner.waitForResponse(r=>r.request().method()==="GET" && new URL(r.url()).pathname==="/api/operator"),
+      button(owner,"Check activation").click(),
+    ]);
+    assert.equal(res.status(),200);
+    await owner.locator("button:enabled").filter({hasText:"Check activation"}).waitFor();
+  }
+  // Keep the draft visible but disabled while the real read is pending.
+  let resume, observed;
+  const held=new Promise(resolve=>{resume=resolve});
+  const started=new Promise(resolve=>{observed=resolve});
+  await owner.route("**/api/operator?*",async route=>{
+    observed();
+    await held;
+    await route.continue();
+  },{times:1});
+  const checking=checkActivation();
+  try {
+    await started;
+    await owner.getByText("Checking operator access…",{exact:true}).waitFor();
+    assert.equal(await button(owner,"Review quiz").isDisabled(),true);
+    assert.equal(await owner.getByText(/Save your brand to continue/).count(),0);
+  } finally {
+    resume();
+    await checking;
+  }
+  assert.equal(await button(owner,"Review quiz").count(),1,"An activation check lost the unassigned quiz");
+  await owner.locator("#quiz-handoff:focus").waitFor();
+  await snapshot(owner,"paired-activation");
+  await checkActivation();
+  assert.equal(writes.length,1);
+  assert.equal((await read()).revision,saved.revision);
   async function checkDraft(source,title) {
     await button(source,"Review quiz").click();
     await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
@@ -3526,6 +3561,25 @@ async function verifyPairedImport(owner,_,origin,_open,state) {
   assert.equal(after.revision,published.revision);
   assert.deepEqual(after.templates,published.templates);
   assert.equal(writes.length,2);
+
+  // Approval can change between saving a brand and reviewing its quiz.
+  // A subsequent activation must not bring that discarded draft back.
+  await button(owner,"Builder").click();
+  await choose([quiz,json("new-brand.json",{...profile,name:"Second Studio"})]);
+  await button(review,"Use in preview").click();
+  await save.click();
+  await button(owner,"Review quiz").waitFor();
+  state.status="approval_required";
+  await checkActivation();
+  await owner.getByText(/Activation is pending/).waitFor();
+  state.status="active";
+  await checkActivation();
+  await name.waitFor();
+  assert.equal(await button(owner,"Review quiz").count(),0);
+  assert.equal(await name.inputValue(),"Second Studio");
+  assert.deepEqual((await read()).templates,published.templates);
+  assert.equal(writes.length,3);
+  assert.equal(writes[2].postDataJSON().action,"settings");
 }
 
 test("agency keeps unsaved branding through validation and concurrent saves without replaying writes",t=>run(t,{scenario:verifyBrandRecovery}));

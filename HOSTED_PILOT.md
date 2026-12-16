@@ -74,6 +74,8 @@ The SQLite backup includes the resized logo, accent and support address. Keep or
 
 **If you have explicit approval for the supervised private agency pilot**, follow the host’s private configuration instructions first. Confirm the two clients, designated buyer and operator workspace with the owner. Leave the offer unset. Managed invitations control access. They do not establish supervision. Keep service traffic closed.
 
+Either client can pass the basic checks. The host must compare the service settings with the independently approved buyer and installation plan **before `agency:verify` and again before `agency:init`**. Stop if either comparison is missing or fails. Initialization records the buyer on the volume.
+
 1. The host runs `npm run agency:doctor` to inspect the settings locally. Expect `ready` to be true.
 2. Run `npm run agency:verify` to check the workspace and active operator access with Overskill. Expect `operatorVerified` to be true.
 3. Only on the approved empty volume, run `npm run agency:init` once. It repeats the remote verification before creating storage. Expect `operatorVerified` to be true again.

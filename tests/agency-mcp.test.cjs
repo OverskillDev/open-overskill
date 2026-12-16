@@ -36,7 +36,9 @@ async function connect(t, mode, directory = root) {
   assert.equal(client.getServerVersion().name, "open-overskill");
   assert.equal(client.getNegotiatedProtocolVersion(), mode === "legacy" ? "2025-11-25" : mode.pin);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["agency_capabilities", "plan_agency_setup", "prepare_agency_quiz", "read_agency_guide"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    "agency_capabilities", "plan_agency_setup", "prepare_agency_brand", "prepare_agency_quiz", "read_agency_guide",
+  ]);
   for (const tool of tools) {
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.equal(tool.annotations.openWorldHint, false);
@@ -110,6 +112,31 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
 });
 
 for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("prepare_agency_brand returns only the portable CLI file in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const info = await call("agency_capabilities");
+    assert.ok(info.localDemo.some(step => step.includes("prepare_agency_brand")));
+    const input = { name: "Café Studio", mark: "CS", assistant: "Leaf", welcome: "What will you build?", customColor: "#ABc345" };
+    const packet = await call("prepare_agency_brand", input);
+    assert.deepEqual(packet, { format: "open-overskill-brand", version: 1, ...input, color: "iris", customColor: "#abc345" });
+    const cli = execFileSync(process.execPath, [join(root, "scripts/agent-brand.mjs"), "--export"], {
+      cwd: tmpdir(), input: JSON.stringify(input), encoding: "utf8", env: {},
+    });
+    assert.equal(cli, JSON.stringify(packet, null, 2) + "\n");
+    const minimal = await call("prepare_agency_brand", { name: input.name });
+    assert.equal(minimal.mark, "");
+    assert.equal(minimal.customColor, "#341c72");
+    assert.equal(minimal.assistant, "Fern");
+    await call("prepare_agency_brand", {}, true);
+    for (const invalid of [
+      { name: " " }, { name: "@" + marker }, { assistant: "a".repeat(29) }, { mark: "abcd" },
+      { welcome: "https://example.invalid/" + marker }, { customColor: "#abc" },
+      { support: "help@example.invalid" }, { instructions: marker }, { logo: marker },
+      { appLimit: 2 }, { dailyLimit: 4 }, { color: "iris" }, { apply: true },
+    ]) await call("prepare_agency_brand", { ...input, ...invalid }, true);
+    assert.deepEqual(await call("prepare_agency_brand", input), packet);
+  });
+
   test("brand export errors stay private and an agent can correct the plan in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     for (const [field, value] of [
