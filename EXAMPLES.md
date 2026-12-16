@@ -21,12 +21,8 @@ If your file is `cedar-fitness-first-appointment.html`, you already have the gym
 7. Return to Alice’s Admin tab. Choose **Continue to Templates → Import quiz** and open your original HTML download. In **Review imported quiz**, check the template name and headline against your file. For Northwind, look for *Find your first consultation*. Remove any private details in the wording. The draft has no audience. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**. **All active creators** would include future clients.
 8. As Alice, choose **Copy quiz link** next to the published template. In Bob’s browser, open that link in a new tab. In **Shared quiz**, check the title and version, then choose **Try this quiz**. If the link was shortened, choose **Your apps → Refresh templates** and find **First appointment** or the name Alice saved under **Campaign templates**. Use the matching example below. To save before you have a calendar, enter the business name, leave the main link blank and choose **Save for later**. When **Quiz saved** appears, sign out. Return as Bob and choose **Resume quiz**.
 
-   | Business name | Sample booking or funnel URL |
-   | --- | --- |
-   | Cedar Fitness | `https://book.example.com/cedar` |
-   | Northwind Design | `https://book.example.com/northwind` |
-
-   Enter the sample link in **Booking or funnel URL**, choose **Build from template**, try the quiz and choose **Publish demo**. Reopen the saved app from **Your apps**. In a separate profile, create Cara’s demo workspace and confirm she cannot see the template or open Bob’s app.
+9. Enter *Northwind Design* or *Cedar Fitness* as the business. In **Sample destination**, choose **Appointment calendar**. This fills **Booking or funnel URL** with a practice address. Choose **Build from template**, pick an answer, open the button and choose a sample time. No appointment is made. If you started with **Funnel health check**, choose **Funnel checklist** instead. Confirm that all three steps appear.
+10. Choose **Publish demo → Open demo**. Reopen the saved app from **Your apps**. In a separate profile, create Cara’s demo workspace and confirm she cannot see the template or open Bob’s app.
 
 **Which file works where?** You can play the original file from **Download offline quiz** and use that same file in **Admin → Templates → Import quiz** in this version. Check the name first. Use `cedar-fitness-first-appointment.html` for Cedar or `northwind-design-first-appointment.html` for Northwind. If an older builder asks for JSON, open **Edit this client’s quiz**. Choose **Need a JSON file?** in the local demo or **Developer export · Quiz JSON** on the preview site, then **Download quiz data (JSON)**. Northwind’s file is `consultation-first-appointment.quiz.json` and Cedar’s is `fitness-first-appointment.quiz.json`. Both local and hosted Admin accept quiz JSON, including files downloaded from the template library.
 
@@ -74,6 +70,23 @@ Use a local build that includes the **Templates** tab. Use three browser profile
 8. **As Bob**, choose **Custom domains** on the published demo, enter `quiz.northwind.test`, confirm **I manage this domain** and choose **Connect domain**. Inspect the sample CNAME, select **Simulate verification** and then **Make primary**. Reopen the app after signing in again. The demo models one address per client workspace. It never creates a public hostname. To free the example slot, select **Remove domain**, type the exact name and confirm. Cara’s workspace has its own independent slot.
 
 If someone joins while the template editor is open, choose **Refresh accounts**. If a build is refused after a template or campaign changed, refresh the workspace or app, check the current version and link, then decide whether to submit again. Live generation uses credits. [See the operator handbook](WHITE_LABEL.md#share-agency-templates) for scope and recovery.
+
+### Practice a lead handoff without connecting accounts
+
+In the free local demo, use the **First appointment** template as a starting point for *Funnel review*. As Alice, choose **Customize First appointment**. Set **Template name** to *Funnel review* and **Button text** to *Check appointment times*. Set the headline to *Find your next step* and ask *How can we help with your funnel?* Prepare these answers and results. Publish the template to your sample client.
+
+| Answer | Result | Client’s button | Sample destination |
+| --- | --- | --- | --- |
+| I need help deciding | Tell us what you want to achieve. | Tell us about your project | Lead intake |
+| I want a consultation | Choose a time to talk about your goals. | Check appointment times | Appointment calendar |
+| I have a funnel | Start with a review of your existing funnel. | Review the intro session | Offer page |
+
+1. In Bob’s workspace, choose **Funnel review**. Enter *Northwind Design*. Pick **Appointment calendar** as the main **Sample destination**.
+2. Open **Links by answer**. Check the first and last answers and give each the button and sample destination in the table. Leave the middle answer unchecked so it uses the main button.
+3. Choose **Build from template**. Try each answer in the preview, then choose **Publish demo → Open demo**. Check the fictional contact, sample appointment times and sample order. No data goes to HighLevel or ClickFunnels. No checkout runs.
+4. Choose **Edit campaign**. Under **Links by answer**, change the last button to *Get the funnel checklist* and select **Funnel checklist**. Choose **Apply changes**. Confirm that the new preview shows three steps and the previous demo still shows the offer. Publish the demo again, sign out, return as Bob and check **Your apps → Open demo**.
+
+Each sample is part of the local preview. To send real visitors to your client’s own form, calendar or funnel, [replace the sample links and verify the destination](WHITE_LABEL.md#verify-where-leads-arrive).
 
 ## Baking school walkthrough
 

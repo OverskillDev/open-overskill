@@ -1,10 +1,37 @@
-import { palettes, type CampaignCopy } from "./white-label";
+import { isExampleAddress, palettes, practiceDestination, type CampaignCopy } from "./white-label";
+import { sampleChecklist, sampleTimes } from "./quiz-starters";
 
 // The preview runs under the same scriptless sandbox as the other local examples.
 // Keep user content in text nodes, including the destination. Never construct a link.
 function escapeText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+// Practice choices are explicit. A client URL or a quiz title can never
+// select a service by inference. These examples have no forms or links.
+function practiceStep(address: string, index: number): string {
+  switch (practiceDestination(address)?.id) {
+    case "calendar":
+      return `<div class="practice"><strong>Sample calendar</strong>Try a time without booking.
+        ${sampleTimes.map(time => `<details name="slot-${index}"><summary>${escapeText(time)}</summary>
+          <div>You chose ${escapeText(time)}. Nothing was booked.</div></details>`).join("")}</div>`;
+    case "intake":
+      return `<div class="practice"><strong>Sample intake</strong>See what a fictional lead could request.
+        <details><summary>Review sample contact</summary>
+          <div>Jordan Lee · Interested in an introduction · Prefers email. No contact was created.</div>
+        </details></div>`;
+    case "offer":
+      return `<div class="practice"><strong>Sample offer</strong>Intro session with a personal follow-up plan.
+        <details><summary>Review sample order</summary>
+          <div>One introductory session. No payment was taken.</div>
+        </details></div>`;
+    case "checklist":
+      return `<div class="practice"><strong>Sample checklist</strong>
+        <ol>${sampleChecklist.map(step => `<li>${escapeText(step)}</li>`).join("")}</ol></div>`;
+    default:
+      return isExampleAddress(address) ? "<div>Example address. Replace it before sharing with visitors.</div>" : "";
+  }
 }
 
 export function campaignPreview(campaign: CampaignCopy, builder?: string): string {
@@ -16,11 +43,13 @@ export function campaignPreview(campaign: CampaignCopy, builder?: string): strin
     `<p id="result-${index}">${escapeText(result)}</p>`).join("");
   const showSelected = choices.map((_, index) =>
     `fieldset:has(#answer-${index}:checked) + section :is(#result-${index},#route-${index}){display:block}`).join("\n");
-  const button = (values: Pick<CampaignCopy, "cta" | "destination">, id = "") =>
-    `<details${id}><summary>${escapeText(values.cta)}</summary>
+  const button = (values: Pick<CampaignCopy, "cta" | "destination">, index = -1) =>
+    `<details${index < 0 ? "" : ` id="route-${index}"`}><summary>${escapeText(values.cta)}</summary>
+        ${practiceStep(values.destination, index)}
         <div>Preview only. No link was opened.<code>${escapeText(values.destination)}</code></div>
       </details>`;
-  const buttons = routes ? choices.map((_, i) => button(routes[i] ?? campaign, ` id="route-${i}"`)).join("") : button(campaign);
+  const buttons = routes || practiceDestination(campaign.destination)
+    ? choices.map((_, i) => button(routes?.[i] ?? campaign, i)).join("") : button(campaign);
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -53,8 +82,13 @@ export function campaignPreview(campaign: CampaignCopy, builder?: string): strin
   summary{background:var(--ink);color:white;justify-content:space-between;list-style:none}
   summary::-webkit-details-marker{display:none}
   summary::after{content:"";width:8px;height:8px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform 250ms cubic-bezier(.22,1,.36,1)}
-  details[open] summary::after{transform:rotate(225deg)}
+  details[open]>summary::after{transform:rotate(225deg)}
   details div{margin-top:10px;font-size:13px;animation:reveal 150ms ease-in-out}
+  .practice{background:var(--wash);border-radius:14px;padding:14px}
+  .practice strong{display:block;font-size:16px;letter-spacing:-.025em;margin-bottom:4px}
+  .practice ol{margin:8px 0 0;padding-left:20px}
+  .practice li+li{margin-top:6px}
+  .practice summary{margin-top:10px;background:white;color:var(--ink);border:1px solid var(--ink)}
   code{display:block;color:var(--ink);margin-top:4px;direction:ltr;unicode-bidi:isolate}
   footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:16px 2px 0;font-size:12px;color:#46534e}
   @keyframes reveal{from{opacity:0;transform:translateY(4px)}}

@@ -9,7 +9,7 @@ import { buildBrief, campaignRequestText, personalization, quizDraftPersonalizat
 import { campaignPreview } from "./campaign-preview";
 import { draftFile, type DraftRevision, type PublicationWindow } from "./draft-origin";
 import { consistentRefusal, generationBody, matchesBinding, payloadHash, receiptsEnabled, resolveOperation, trackedDeployBody, type DeploymentBody, type OperationKind, type ReceiptIntent } from "./operation-receipt";
-import type { CampaignTemplate, Settings } from "./white-label";
+import { isPracticeAddress, type CampaignTemplate, type Settings } from "./white-label";
 import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, livePartnerSlug, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
 import { config, getApp, getOperationReceipt, deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator, renewalSupported, renewExpiredKey } from "./overskill";
@@ -611,6 +611,15 @@ async function verifyAgencyDraft(req: Request, user: CustomerRecord, session: Pi
   }
 }
 
+// Keep free drafts editable. Reject a demo destination before any live
+// payment check, reservation, generation or publication. Check every route.
+function checkPracticeLinks(user: CustomerRecord, campaign?: Pick<Personalization,"destination"|"routes">) {
+  if (user.mode !== "live" || !campaign) return;
+  if (isPracticeAddress(campaign.destination) || campaign.routes?.some(route => route && isPracticeAddress(route.destination))) {
+    throw new PilotError(400, "invalid_destination", "Replace the demo links in the campaign with your own public links first.");
+  }
+}
+
 export async function generateWorkspaceApp(req: Request, user: CustomerRecord, input: Record<string, unknown>) {
   const custom = "campaign" in input ? personalization(input.campaign) : undefined;
   const allowed = custom ? ["appId","campaign","expectedJobId","requestId","draftRevision"] : ["appId","prompt","expectedJobId","requestId"];
@@ -651,6 +660,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   if (existing && (existing.submissionState !== "confirmed" || ["queued", "processing"].includes(existing.status?.status || "queued"))) {
     throw new PilotError(409, "build_in_progress", "Wait for this build to finish, or refresh its current state before editing.");
   }
+  checkPracticeLinks(user, custom ?? existing?.campaign);
   const session = workspaceSession(user);
   if (db.supervised) {
     // An earlier confirmation may have been refunded. Refresh that exact
@@ -777,6 +787,7 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
   }
   if (app.status?.status !== "completed") throw new PilotError(409, "build_not_complete", "Finish the build before publishing.");
   if (app.deployState !== "idle") return publicWorkspaceApp(app);
+  checkPracticeLinks(user, app.campaign);
   const session = workspaceSession(user);
   let body:DeploymentBody = trackedDeployBody;
   const preview = db.boundedAgency ? await import("./agency-preview") : undefined;

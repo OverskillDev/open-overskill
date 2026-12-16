@@ -7345,3 +7345,144 @@ test("hosted agency private draft pilot checks a settled receipt for a Lite buil
 test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
 test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));
 test("hosted agency signed restore before payment shows current credits without claiming an order",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"before-payment"}));
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name()+" demo sample destinations follow each quiz answer through edit, publish and sign-in",t=>
+    run(t,{engine,scenario:verifySampleDestinations}));
+}
+
+async function verifySampleDestinations(owner,page,origin,open) {
+  const template="Funnel review", business="Northwind Design";
+  const answers=["I need help deciding","I want a consultation","I have a funnel"];
+  const labels={calendar:"Check appointment times", intake:"Tell us about your project",
+    offer:"Review the intro session", checklist:"Get the funnel checklist"};
+  const address=kind=>"https://sample.example/"+kind;
+  const peer=await open(390), external=[];
+  for (const tab of [owner,page,peer]) tab.context().on("request",request=>{
+    const url=new URL(request.url());
+    if (/^https?:$/.test(url.protocol) && url.origin!==origin) external.push(url.href);
+  });
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize First appointment").click();
+  await owner.getByLabel("Template name").fill(template);
+  await owner.getByLabel("Headline",{exact:true}).fill("Find your next step");
+  await owner.getByLabel("Question",{exact:true}).fill("How can we help with your funnel?");
+  const results=["Tell us what you want to achieve.","Choose a time to talk about your goals.","Start with a review of your existing funnel."];
+  for(const [i,answer] of answers.entries()){
+    await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(answer);
+    await owner.getByRole("textbox",{name:"Result "+(i+1),exact:true}).fill(results[i]);
+  }
+  await owner.getByLabel("Button text",{exact:true}).fill(labels.calendar);
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+template).waitFor();
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+template).click();
+  const modal=page.getByRole("dialog");
+  const picker=(suffix="")=>modal.getByRole("combobox",{name:"Sample destination"+suffix,exact:true});
+  async function override(index,kind) {
+    const answer=answers[index];
+    await modal.getByRole("checkbox",{name:"Custom link for "+answer,exact:true}).check();
+    await picker(" for "+answer).selectOption(kind);
+    assert.equal(await modal.getByLabel("URL for "+answer,{exact:true}).inputValue(),address(kind));
+    await modal.getByLabel("Button text for "+answer,{exact:true}).fill(labels[kind]);
+  }
+  await modal.getByLabel("Business name").fill(business);
+  const main=modal.getByLabel("Booking or funnel URL",{exact:true});
+  const message=modal.getByRole("status").filter({hasText:"For practice only."});
+  await main.fill("https://book.example.com/demo");
+  await message.waitFor();
+  await main.fill("https://northwind.agency/consult");
+  await message.waitFor({state:"hidden"});
+  await main.fill("");
+  await picker().selectOption("calendar");
+  assert.equal(await modal.getByLabel("Booking or funnel URL",{exact:true}).inputValue(),address("calendar"));
+  await button(modal,"Links by answer").click();
+  await override(0,"intake");
+  await override(2,"offer");
+  await main.fill("https://northwind.agency/consult");
+  assert.match(await message.innerText(),/I need help deciding.*I have a funnel/);
+  assert.doesNotMatch(await message.innerText(),/main link|I want a consultation/);
+  await main.fill("");
+  await picker().selectOption("calendar");
+  const browserName=page.context().browser().browserType().name();
+  await button(modal,"Links by answer").click();
+  await modal.getByLabel("Business name").focus();
+  await snapshot(page,"sample-editor-"+browserName);
+  await button(modal,"Build from template").click();
+  await modal.waitFor({state:"hidden"});
+
+  // Change answers without closing the previous result. Only the selected
+  // route may be visible, and each sample must finish inside this document.
+  async function tryAnswers(view,last) {
+    const markers={calendar:"Tuesday at 10 am", intake:"Sample intake", offer:"Sample offer", checklist:"Sample checklist"};
+    for (const [index,kind] of ["intake","calendar",last].entries()) {
+      await view.getByRole("radio",{name:answers[index],exact:true}).check();
+      await view.getByText(results[index],{exact:true}).waitFor();
+      await view.getByText(labels[kind],{exact:true}).click();
+      assert.deepEqual(await view.locator("code:visible").allInnerTexts(),[address(kind)]);
+      const text=await view.locator("body").innerText();
+      for (const [key,marker] of Object.entries(markers)) assert.equal(text.includes(marker),key===kind,kind+" · "+marker);
+      if (kind==="checklist") {
+        assert.equal(await view.locator("li:visible").count(),3);
+      } else {
+        const [action,result]={
+          calendar:[markers.calendar,"Nothing was booked"],
+          intake:["Review sample contact","No contact was created"],
+          offer:["Review sample order","No payment was taken"],
+        }[kind];
+        await view.getByText(action,{exact:true}).click();
+        assert.ok((await view.locator("body").innerText()).includes(result));
+      }
+      assert.equal(await view.locator("a[href], form, script, iframe, [src]").count(),0);
+      if(view!==preview) {
+        assert.ok(await view.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await snapshot(view,"sample-"+kind+"-"+browserName);
+      }
+    }
+  }
+  const preview=page.frameLocator('iframe[title="App preview"]');
+  const publish=button(page,"Publish demo"), link=page.getByRole("link",{name:"Open demo",exact:true});
+  async function visit(last) {
+    const [visitor]=await Promise.all([page.waitForEvent("popup",{timeout:12000}),link.click()]);
+    visitor.setDefaultTimeout(12000);
+    await visitor.setViewportSize({width:375,height:812});
+    await tryAnswers(visitor,last);
+    const url=visitor.url();
+    await visitor.close();
+    return url;
+  }
+  await tryAnswers(preview,"offer");
+  await publish.click();
+  const published=await visit("offer");
+  await button(page,"Edit campaign").click();
+  const toggle=button(modal,"Links by answer");
+  if (await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
+  await override(2,"checklist");
+  await button(modal,"Apply changes").click();
+  await modal.waitFor({state:"hidden"});
+  await tryAnswers(preview,"checklist");
+  const previous=await page.request.get(published);
+  assert.equal(previous.status(),200);
+  const html=await previous.text();
+  assert.ok(html.includes(address("offer")) && !html.includes(address("checklist")));
+  await publish.click();
+  await link.waitFor();
+  await button(page,"Sign out").click();
+  await page.getByText("Continue as Bob").click();
+  await page.getByRole("heading",{name:business+" · "+template,exact:true}).click();
+  assert.equal(await visit("checklist"),published);
+
+  await peer.goto(origin+"/workspace");
+  await peer.getByText("Continue as Cara").click();
+  await button(peer,"Create demo workspace").click();
+  await button(peer,"Use "+template).waitFor();
+  const home=await browserRead(peer,"/api/workspace");
+  assert.equal(home.apps.length,0);
+  assert.doesNotMatch(JSON.stringify(home.templates),/Northwind Design|sample\.example|routes/);
+  assert.equal((await peer.request.get(published)).status(),404);
+  assert.deepEqual(external,[]);
+}
