@@ -14,7 +14,7 @@ This guide is for an agency and its host preparing a separate installation with 
 
 ## What the agency should decide
 
-- Choose one approved operator workspace, one administrator and one or two test creators. Each creator needs a distinct verified identity. A matching email cannot claim a previous workspace.
+- Choose one approved operator workspace, a separate administrator and one or two test creators. The supervised pilot requires two creators. Each creator needs a distinct verified identity. A matching email cannot claim a previous workspace.
 - Choose the builder address and support mailbox. The builder hosts sign-in and the client workspace. A published app has its own address. The invitation site cannot receive customer sign-ins or checkout returns.
 - Decide who handles account access, missing payments and refunds. Record who can stop new work. Keep real payments, generation, domain changes and publication off until separately approved.
 - Confirm the active workspace in Overskill Billing. If a link names another workspace, asks you to create one or shows a different offer, stop and contact Sales. Never substitute a generic checkout link.
@@ -48,7 +48,7 @@ The test uses temporary loopback services, a locally signed identity, sample cre
 3. Register an OIDC web client with authorization code flow, PKCE, scopes `openid profile email`, verified email, and the exact redirect `https://build.agency.example/api/customer/callback`. Replace the example host throughout. Get each subject from that issuer for that client. Restrict the provider app to the approved test accounts as well. Test fresh authentication before relying on credential renewal.
 4. Have the service owner confirm the exact operator, enrollment, creator limit and approved preview and checkout return origin in core. A local preview setting cannot register a checkout return. Keep the builder itself outside iframes.
 5. Use the [server settings](WHITE_LABEL.md#3-connect-the-installation) only at runtime through the host’s secret manager. For an approved service, use `NODE_ENV=production`, `OPEN_OVERSKILL_HOSTED=1`, `OVERSKILL_MOCK=0`, `OVERSKILL_LIVE_ENABLED=1` and `OVERSKILL_API_BASE=https://www.overskill.com`. Set both `OPEN_OVERSKILL_ORIGIN` and `OVERSKILL_PARTNER_EMBED_ORIGINS` to the exact builder origin without a trailing slash. Keep private values out of client code, build outputs, logs, tickets and command arguments.
-6. Use the [managed invitation format](CUSTOMER_AUTH.md#invite-the-first-agency-clients) for `OPEN_OVERSKILL_CREATOR_SUBJECTS`. Use one or two named entries and a separate administrator. Plain subject strings on legacy installations allow direct access without an owner invitation. Do not change access modes on an existing volume.
+6. Use the [managed invitation format](CUSTOMER_AUTH.md#invite-the-first-agency-clients) for `OPEN_OVERSKILL_CREATOR_SUBJECTS`. Use one or two named clients for ordinary managed invitations. The supervised pilot requires two. Keep the administrator separate. Plain subject strings on legacy installations allow direct access without an owner invitation. Do not change access modes on an existing volume.
 
 ### Private drafts for static apps
 
@@ -71,6 +71,10 @@ Allow JSON bodies up to 99,384 bytes on `POST /api/operator` for logo saves. A 1
 The SQLite backup includes the resized logo, accent and support address. Keep original artwork separately. After a restore, check the brand and the email link on `/help` before reopening access.
 
 ### First installation only
+
+**Confirm the people before creating storage.** For a supervised pilot, [enroll one administrator and both clients](CUSTOMER_AUTH.md#invite-the-first-agency-clients) with the agency’s sign-in provider. Each person verifies their email. The provider administrator privately confirms the stable subject for each account in this exact application. If the subject is assigned on first login, complete that step with the provider first. The host and owner confirm the two client records and which one may review packs. A successful provider metadata check cannot identify those people.
+
+**Already installed?** Keep the original disk and settings. Replacing either client subject or changing the buyer blocks startup on a supervised volume. Use [the owner’s invitation controls](WHITE_LABEL.md#invite-or-remove-a-client) to remove or restore access. If the account itself must change, stop and have the host and support review a migration.
 
 **If you have explicit approval for the supervised private agency pilot**, follow the host’s private configuration instructions first. Confirm the two clients, designated buyer and operator workspace with the owner. Leave the offer unset. Managed invitations control access. They do not establish supervision. Keep service traffic closed.
 

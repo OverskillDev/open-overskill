@@ -151,6 +151,21 @@ If the host reports `agency_signin_unavailable`, `agency_signin_mismatch` or `ag
 
 If the host reports a failed plan check, ask only for `reason` and `nextAction`. Use the [first installation table](HOSTED_PILOT.md#first-installation-only) to explain who can resolve it. Stop there. Never retry a purchase or assume an agency plan funds a client. For approved pilots, prepare separate instructions for **Pack review** and **Quiz only**. Both can save a quiz for free. Only the named buyer can review prices. Leave invitations, verification and paid actions to people.
 
+### Help a verified client sign in
+
+**“I verified my email. Why can’t I get in?”** The agency still controls access. Ask which message the person sees. Keep identifiers, email links and credentials out of chat and tool calls.
+
+- **Verify your email** — Finish the verification with the provider. If the email opens on another device, finish there. If the provider stops at **Account updated**, reopen the original private link and sign in again with the same account.
+- **Check your invitation** — Confirm the agency’s address and account privately. Ask the owner to check the invitation in Admin. If the provider selects the wrong account automatically, use a private window. Skip creating another account.
+- **Create workspace** — Sign-in worked. The client can now request their own workspace. If they expected to see an existing app, stop here and check the original account first.
+
+**Who handles each step in the supervised pilot?**
+
+1. **Before installation**, the administrator and both pilot clients enroll with the agency’s provider and verify their email. The provider administrator privately confirms each account’s subject for this exact application. The host checks the approved accounts and buyer before creating storage. The installer can check the provider without checking individual accounts.
+2. **After installation**, the owner grants access in **Admin → Creators → Client invitations** and sends the workspace link privately. A client who started signing in before the invitation must start again with **Continue securely** using the same verified account.
+3. **On first entry**, the client chooses **Copy reference**. The owner selects **Refresh creators**. Compare the full references privately with each other, never with the agent. If they match, the client can choose **Create workspace** to request a separate workspace with zero starting credits. If they differ, stop and check the invited account. A returning client uses the same sign-in to reopen saved work.
+4. **If you need to replace a client or switch buyers**, stop. A supervised installation keeps the original two client identities and buyer. Changing one blocks startup. Leave the original volume and settings with the host. The owner can remove access or reinvite the same client. See [When access changes](CUSTOMER_AUTH.md#when-access-changes) for label corrections, ordinary managed lists and migration help.
+
 ### Optional MCP server
 
 Run `npm run --silent mcp` from the starter folder for local stdio, or replace the absolute path below. No key, remote service or subscription needed.
@@ -180,6 +195,8 @@ Read these files directly, or use `agency_capabilities` to list guides and `read
 | --- | --- | --- |
 | Test the quiz with two sample clients | `EXAMPLES.md` | `Run an agency with two clients` |
 | Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
+| Explain why a verified client still needs an invitation | `SETUP_WITH_AN_AGENT.md` | `Help a verified client sign in` |
+| Explain a new invitation, label correction or change of identity | `CUSTOMER_AUTH.md` | `When access changes` |
 | Walk an owner through a private account lookup without collecting the reference or changing access | `WHITE_LABEL.md` | `Find a client by account reference` |
 | Explain a setup hold without asking for an email, account reference or login | `WHITE_LABEL.md` | `Help a client finish workspace setup` |
 | Explain how to get billing help without putting client data in chats or tools | `WHITE_LABEL.md` | `Help a client after a payment reversal` |

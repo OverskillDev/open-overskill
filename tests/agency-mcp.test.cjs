@@ -173,6 +173,34 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.match(guide,/Keep real references out of chat, prompts, URLs and tool calls/);
   });
 
+  test("agents distinguish verified enrollment, invitation and a fixed pilot roster in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const guide = (guide, section) => call("read_agency_guide", { guide, section });
+    const skill = await guide("skills/open-overskill/SKILL.md");
+    assert.match(skill, /Invite the first agency clients.*When access changes/);
+    assert.match(skill, /Never ask for identity values or email links/);
+    const section = "Help a verified client sign in";
+    assert.ok(skill.includes(section));
+    const index = await guide("SETUP_WITH_AN_AGENT.md", "Optional MCP server");
+    assert.ok(index.includes("`SETUP_WITH_AN_AGENT.md` | `" + section + "`"));
+    const help = await guide("SETUP_WITH_AN_AGENT.md", section);
+    assert.match(help, /Verify your email.*another device.*Account updated.*same account/);
+    assert.match(help, /Check your invitation.*owner.*private window/);
+    assert.match(help, /Create workspace.*existing app.*stop here/);
+    assert.match(help, /before the invitation.*Continue securely/);
+    assert.match(help, /Copy reference.*Refresh creators.*never with the agent.*If they differ, stop/);
+    const enrollment = await guide("CUSTOMER_AUTH.md", "Invite the first agency clients");
+    assert.match(enrollment, /this specific OIDC application/);
+    assert.match(enrollment, /fresh sign-in.*Continue securely/);
+    const change = await guide("CUSTOMER_AUTH.md", "When access changes");
+    assert.match(change, /Ordinary managed installation.*add a second client/);
+    assert.match(change, /Supervised pilot.*both client subjects and the buyer.*blocks startup/);
+    assert.match(change, /keep the original volume and settings/);
+    const operator = await guide("WHITE_LABEL.md", "Invite or remove a client");
+    assert.match(operator, /label correction requires a fresh invitation/);
+    assert.match(operator, /Changing either subject or the buyer blocks startup/);
+  });
+
   test("agents distinguish setup support from interrupted setup in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const section = "Help a client finish workspace setup";
