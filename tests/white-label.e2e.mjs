@@ -2110,6 +2110,7 @@ async function verifyPrivateDraft(page,state,origin,open) {
   if(state.agencyPilot) {
     assert.equal(other.provisioned,true);
     assert.equal(other.quizOnly,true);
+    state.pilotPeer=other.user.id;
     assert.deepEqual(other.limits.supervised,{checkout:"closed",build:"closed"});
     assert.equal((await browserRead(second,"/api/workspace/purchases")).purchase,null);
     await pilotRefusal(second,other.user.id,"purchases",{packId:"fixture",credits:1000,priceCents:1000,previousPurchaseId:null},"purchase");
@@ -2892,6 +2893,168 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   assert.deepEqual([...state.operations.keys()],["build","edit","deploy"]);
   assert.ok(state.trackedReads>0);
   assert.deepEqual(state.domainCalls,[]);
+  return releaseRef;
+}
+
+// Keep the original buyer and a provisioned quiz-only peer through a signed,
+// read-only recovery. The published destination is a local browser fixture.
+async function verifyPublishedRestore({page,owner,state,origin,dir,env,command,stop,start,open,releaseRef}) {
+  const before=await browserRead(page,"/api/workspace");
+  const original=(await browserRead(page,"/api/workspace/purchases")).purchase;
+  const [app]=before.apps;
+  const destination="https://published.example.invalid/";
+  assert.equal(before.apps.length,1);
+  assert.equal(app.deployState,"published");
+  assert.equal(app.publishedUrl,destination);
+  assert.equal(app.publicationRef,releaseRef);
+  assert.equal(original.receiptId,state.purchaseId);
+  assert.equal(original.creditsGranted,true);
+  assert.notEqual(state.pilotPeer,before.user.id);
+  await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
+  await stop();
+  state.restoreWrites=[];
+  const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[...command,...args],{env,encoding:"utf8"}));
+  const {archive,saved}=signedPilotBackup(command,env,dir);
+  assert.equal(saved.counts.verifiedCreators,2);
+  assert.ok(saved.counts.activeSessions>=2);
+  env.OPEN_OVERSKILL_DATA_DIR=join(dir,"restored");
+  const restored=cli("restore",archive);
+  assert.equal(restored.sha256,saved.sha256);
+  assert.equal(restored.counts.activeSessions,0);
+  assert.equal(restored.counts.writeLocks,saved.counts.writeLocks+1);
+  assert.equal(cli("check").ok,true);
+  checkPilotOffer(command,env,"offer_restored");
+  await start();
+
+  await Promise.all([owner.goto(origin+"/admin"),page.goto(origin+"/workspace")]);
+  for(const tab of [owner,page]) assert.equal((await browserRead(tab,"/api/customer/me")).authenticated,false);
+  state.subject="owner";
+  await owner.getByText("Sign in securely").click();
+  await owner.getByRole("heading",{name:"Restored pilot",exact:true}).waitFor();
+  await button(owner,"Creators").click();
+  for(const label of ["Northwind","Cedar"]) {
+    await button(owner,"Reinvite "+label).click();
+    await button(owner,"Remove access for "+label).waitFor();
+  }
+  await owner.goto("about:blank");
+  async function signIn(subject,width,id) {
+    state.subject=subject;
+    const tab=await open(width);
+    await tab.goto(origin+"/workspace");
+    await tab.getByRole("link",{name:"Continue securely"}).click();
+    const notice=tab.locator("#supervised-pilot");
+    await notice.getByRole("heading",{name:"Restored pilot",exact:true}).waitFor();
+    assert.match(await notice.innerText(),/New workspaces, purchases, builds, edits and publishing are closed on this copy. Don’t pay again./);
+    assert.equal(await notice.getByRole("link",{name:"Recovery help"}).getAttribute("href"),"/help#restored-pilot");
+    const home=await browserRead(tab,"/api/workspace");
+    assert.equal(home.user.id,id);
+    assert.equal(home.provisioned,true);
+    assert.equal(home.limits.supervised.restored,true);
+    assert.equal(await button(tab,"New app").count(),0);
+    return {tab,home};
+  }
+  const {tab:peer,home:other}=await signIn("second",1360,state.pilotPeer);
+  await peer.getByRole("button",{name:/^Your apps/}).click();
+  await peer.getByRole("heading",{name:"No saved apps in this backup"}).waitFor();
+  assert.deepEqual(other.apps,[]);
+  assert.equal((await browserRead(peer,"/api/workspace/purchases")).purchase,null);
+  const path="/api/workspace/apps/"+app.id;
+  const confirmation=path+"?view=publication&release="+releaseRef;
+  await browserRead(peer,path,404);
+  await browserRead(peer,confirmation,404);
+  assert.equal(await peer.getByRole("button",{name:/^(Open app|Copy public link)$/}).count(),0);
+  await snapshot(peer,"published-restore-peer");
+  const {tab:client,home}=await signIn("creator",390,before.user.id);
+  assert.deepEqual(home.apps,before.apps);
+  await button(client,"Credits & account").click();
+  await receiptCard(client).getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  const ready=client.locator('button[aria-busy="false"]').filter({hasText:"Refresh purchase"});
+  await ready.waitFor();
+  const [refresh]=await Promise.all([
+    client.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases"),
+    button(client,"Refresh purchase").click(),
+  ]);
+  const {purchase,supervised}=await refresh.json();
+  assert.equal(supervised.restored,true);
+  assert.equal(purchase.id,original.id);
+  assert.equal(purchase.receiptId,original.receiptId);
+  assert.equal(purchase.creditsGranted,true);
+  await ready.waitFor();
+  await client.getByRole("region",{name:"Workspace credits"}).filter({hasText:/998/}).waitFor();
+  assert.equal(await whopLinks(client).count(),0);
+  assert.equal(await button(client,"Buy existing pack").count(),0);
+  await button(client,"Your apps").first().click();
+  await client.getByRole("heading",{name:app.name,exact:true}).click();
+  assert.equal(await checkOpenAction(client),releaseRef);
+  const destinations=[];
+  // Playwright does not route the second hop of a redirect. Chromium maps
+  // this fictional host to NOTFOUND. Observe the requested destination and
+  // exercise the copied address separately in a new, signed-out context.
+  client.context().on("request",r=>{
+    if(r.isNavigationRequest() && r.url().startsWith(destination)) destinations.push(r.url());
+  });
+  async function openPublished(status) {
+    const reads=state.trackedReads;
+    const [tab,response]=await Promise.all([
+      client.waitForEvent("popup"),
+      client.context().waitForEvent("response",r=>r.url()===origin+path+"?view=open&release="+releaseRef),
+      button(client,"Open app").click(),
+    ]);
+    assert.equal(response.status(),status);
+    assert.equal(response.headers().location,status===303 ? destination : undefined);
+    assert.equal(response.headers()["cache-control"],"no-store");
+    assert.equal(await tab.evaluate(()=>window.opener),null);
+    assert.equal(state.trackedReads,reads+1);
+    return tab;
+  }
+  state.releaseStatus="unavailable";
+  const blocked=await openPublished(409);
+  await blocked.getByRole("heading",{name:"We couldn’t confirm this public link"}).waitFor();
+  assert.match(await blocked.locator("body").innerText(),/Close this tab and reopen the saved app.*Wait for a confirmed link before sharing. You don’t need to publish again./s);
+  await snapshot(blocked,"published-restore-unavailable");
+  await blocked.close();
+  assert.deepEqual(destinations,[]);
+  await button(client,"Copy public link").click();
+  await client.getByText(/couldn’t confirm this public link.*nothing was copied/i).waitFor();
+  const retry=button(client,"Check link again");
+  await retry.waitFor();
+  assert.equal(await client.getByRole("button",{name:/^(Open app|Copy public link|Publish publicly|Send app changes)$/}).count(),0);
+  await snapshot(client,"published-restore-retry");
+  state.releaseStatus="deployed";
+  await retry.click();
+  assert.equal(await checkOpenAction(client),releaseRef);
+  await snapshot(client,"published-restore-recovered");
+  await client.getByText("Your app is published.",{exact:true}).waitFor();
+  assert.equal(await client.getByRole("button",{name:/^(Publish publicly|Send app changes)$/}).count(),0);
+  const redirect=await openPublished(303);
+  assert.deepEqual(destinations,[destination]);
+  await redirect.close();
+  await client.evaluate(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async url=>{window.copiedLink=url;}}});
+  });
+  await button(client,"Copy public link").click();
+  await client.getByText("Public link copied.",{exact:true}).waitFor();
+  const copied=await client.evaluate(()=>window.copiedLink);
+  assert.equal(copied,destination);
+  const visitor=await open(390);
+  await visitor.route(destination+"**",r=>r.fulfill({contentType:"text/html",body:"<h1>Published planner fixture</h1>"}));
+  await visitor.goto(copied);
+  await visitor.getByRole("heading",{name:"Published planner fixture"}).waitFor();
+  assert.equal(visitor.url(),destination);
+  await visitor.context().close();
+  const latest=await browserRead(client,"/api/workspace");
+  assert.equal(latest.apps.length,1);
+  assert.equal(latest.apps[0].id,app.id);
+  assert.equal(latest.apps[0].jobId,app.jobId);
+  assert.equal(latest.apps[0].publicationRef,releaseRef);
+  assert.deepEqual((await browserRead(peer,"/api/workspace")).apps,[]);
+  assert.equal(state.created,2);
+  assert.equal(state.publishes,1);
+  assert.equal(state.builds,2);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.deepEqual([...state.operations.keys()],["build","edit","deploy"]);
+  assert.deepEqual(state.domainCalls,[]);
+  assert.deepEqual(state.restoreWrites,[],"Recovery must not send any new writes to Core");
 }
 
 async function verifyOperationReceipts(page,state,origin,open) {
@@ -5421,6 +5584,11 @@ async function verifyAnswerLinks(owner,page,origin,open) {
   const preview=page.frameLocator('iframe[title="App preview"]');
   for(const i of [0,1,2]) await verifyChoice(preview,i,routes[i]??booking);
   async function reviewLinks(expected,shot) {
+    // Paste what the client can actually see, including after reopening or editing.
+    await verifyChoice(preview,0,expected[0]??booking);
+    const firstAddress=await preview.locator("code:visible").innerText();
+    await verifyChoice(preview,2,expected[2]??booking);
+    const lastAddress=await preview.locator("code:visible").innerText();
     const toggle=button(page,"Review quiz links");
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"),"false");
@@ -5440,6 +5608,71 @@ async function verifyAnswerLinks(owner,page,origin,open) {
       assert.equal(await row.locator("p").innerText(),copy.choices[i].result);
       assert.ok((await row.innerText()).includes(route.cta));
       assert.equal(await row.locator("code").innerText(),route.destination);
+    }
+    const compareToggle=button(page,"Check a button address");
+    await compareToggle.click();
+    const form=page.getByRole("form",{name:"Check a button address"});
+    const answer=form.getByLabel("Quiz answer");
+    const address=form.getByLabel("Address from preview");
+    const status=form.getByRole("status");
+    const marker="cedar-client-review";
+    const requests=[];
+    const track=req=>requests.push({url:req.url(),body:req.postData(),method:req.method()});
+    page.on("request",track);
+    async function check(value,pattern) {
+      await address.fill(value);
+      await address.press("Enter");
+      await status.getByText(pattern).waitFor();
+      assert.equal(await address.inputValue(),"");
+      assert.equal(await form.locator("a").count(),0);
+    }
+    try {
+      assert.equal(await answer.inputValue(),"0");
+      for(const control of [answer,address,button(form,"Compare address")]) {
+        assert.ok(await control.evaluate(el=>el.getBoundingClientRect().height>=44),"Comparison control too short");
+      }
+      await check(firstAddress,/Matches the saved address/);
+      await answer.selectOption({label:answers[1]});
+      assert.equal(await status.innerText(),"");
+      await check(firstAddress,expected[0]?/another answer/:/Matches the saved address/);
+      if (!expected[0]) await check(funnel.destination,/Different address/);
+      if(expected[0])assert.ok((await status.innerText()).includes(answers[0]));
+      await check("https://book.example.com/"+marker,/Different address/);
+      assert.equal((await form.innerText()).includes(marker),false);
+      await check(booking.destination+"?source="+marker,/public HTTPS address/);
+      await check(booking.destination+"#"+marker,/public HTTPS address/);
+      await check(booking.destination+"/",/Different address/);
+      await check(booking.destination.replace("book.","BOOK."),/Matches the saved address/);
+      await address.fill("https://book.example.com/"+marker);
+      await answer.selectOption({label:answers[2]});
+      assert.equal(await address.inputValue(),"");
+      assert.equal(await status.innerText(),"");
+      await address.fill(lastAddress);
+      await button(form,"Compare address").click();
+      await status.getByText(/Matches the saved address/).waitFor();
+      assert.equal(await address.inputValue(),"");
+      assert.ok(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await page.waitForFunction(el=>{
+        const r=el.getBoundingClientRect(), panel=el.closest("#saved-quiz-links").getBoundingClientRect();
+        return r.top>=Math.max(0,panel.top)-1 && r.bottom<=Math.min(innerHeight,panel.bottom)+1;
+      },await status.elementHandle(),{timeout:3000});
+      await form.evaluate(el=>el.scrollIntoView({block:"center"}));
+      await snapshot(page,shot+"-address-"+page.context().browser().browserType().name());
+      await compareToggle.click();
+      await compareToggle.click();
+      assert.equal(await status.innerText(),"");
+      await address.fill("https://book.example.com/"+marker);
+      await toggle.click();
+      assert.equal(await page.locator("#quiz-address-check input").count(),0);
+      await toggle.click();
+      await compareToggle.click();
+      assert.equal(await address.inputValue(),"");
+      assert.equal(await answer.inputValue(),"0");
+      await compareToggle.click();
+      assert.equal(await page.evaluate(key=>[localStorage,sessionStorage].some(storage=>JSON.stringify(storage).includes(key)),marker),false);
+      assert.equal(requests.some(req=>req.method!=="GET" || req.url.includes(marker) || new URL(req.url).origin!==origin),false);
+    } finally {
+      page.off("request",track);
     }
     await toggle.evaluate(el=>el.scrollIntoView({block:"start"}));
     await snapshot(page,shot);
@@ -5654,6 +5887,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           return send({access_token:"test",token_type:"Bearer",expires_in:300,id_token:base+"."+sign("RSA-SHA256",Buffer.from(base),privateKey).toString("base64url")});
         }
         const endpoint=path.replace(/^\/api\/v1\//,"");
+        if(state.restoreWrites && !["GET","HEAD","OPTIONS"].includes(req.method)) state.restoreWrites.push([req.method,endpoint]);
         if(operationReceipts && endpoint.startsWith("creator_operation_receipts/")) {
           const kind=endpoint.slice("creator_operation_receipts/".length);
           assert.ok(["build","edit","deploy"].includes(kind));
@@ -6576,7 +6810,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
           await verifyPrivateDraft(page,state,origin,open);
-          await verifyPilotContinuation(page,state,origin,restart);
+          const releaseRef=await verifyPilotContinuation(page,state,origin,restart);
+          await verifyPublishedRestore({page,owner,state,origin,dir,env,command,stop,start,open,releaseRef});
         }
         assert.deepEqual(state.errors,[]);
         return;
@@ -6900,6 +7135,7 @@ test("local freeform edit keeps the stale tab's prompt until the client reviews 
 test("local agency quiz keeps the published copy until the client reviews and republishes the new draft across tabs",t=>run(t,{scenario:verifyAgencyRepublish}));
 test("WebKit returns focus after domain and site checks and reopens the republished quiz from the workspace",t=>run(t,{scenario:verifyAgencyRepublish,engine:webkit}));
 test("local agency quiz routes by answer, keeps client links isolated and republishes cleared links after withdrawal",t=>run(t,{scenario:verifyAnswerLinks}));
+test("WebKit checks saved addresses by answer and clears them on close",t=>run(t,{scenario:verifyAnswerLinks,engine:webkit}));
 test("loopback OIDC, simulated plan and pack confirmation, creator-funded build and exact publish",t=>run(t,{fixture:true}));
 test("loopback creator meter protects campaign drafts, refreshes settled holds on reopen and stops at zero",t=>run(t,{fixture:true,campaign:true,creatorUsage:true}));
 test("loopback Core receipts recover a lost build, edit and tracked publication without repeating writes",t=>run(t,{fixture:true,operationReceipts:true}));
