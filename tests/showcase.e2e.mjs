@@ -613,6 +613,11 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     const gymFile = await downloadQuiz("Download quiz data (JSON)","fitness-first-appointment.quiz.json");
     assert.equal(JSON.parse(readFileSync(gymFile)).content.headline,"Which training session should you try?");
     await agency.getByLabel("Starting template").selectOption({label:"Funnel health check"});
+    await button(visitor,"At checkout").click();
+    await button(visitor,"Get the funnel checklist").click();
+    assert.equal(await visitor.getByRole("list",{name:"Funnel checklist"}).getByRole("listitem").count(),3);
+    assert.match(await visitor.innerText(),/This checklist helps Cedar Fitness/);
+    assert.doesNotMatch(await visitor.innerText(),/calendar|appointment|sample times|live quiz could link/i);
     await button(agency,"Northwind Design").click();
     assert.equal(await agency.getByLabel("Starting template").locator("option:checked").innerText(),"First appointment");
     const jsonPath = await downloadQuiz("Download quiz data (JSON)","consultation-first-appointment.quiz.json");

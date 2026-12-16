@@ -269,7 +269,7 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
             </div>}
             <div className={s.byline}>Built with {display} <span>·</span> Powered by Overskill</div>
           </div>
-          <p className={s.context}>{!installed && preset === 1
+          <p className={s.context}>{preset === 1
             ? <>This checklist helps {account.name}’s team review its own funnel. It doesn’t read or change anything in {account.service}.</>
             : <>A live quiz could link to {account.name}’s {account.service} {account.destination.toLowerCase()}. This demo sends no data.</>}</p>
         </div>
