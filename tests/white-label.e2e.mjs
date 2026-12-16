@@ -858,6 +858,8 @@ async function verifyCreatorMeter(page,state) {
         const guidance=tab.locator("#negative-balance");
         await guidance.getByRole("heading",{name:"Why is my balance below zero?"}).waitFor();
         assert.match(await guidance.innerText(),/pending holds.*spendable balance.*before buying another pack/s);
+        assert.match(await guidance.innerText(),/New builds and edits pause.*saved apps and receipts.*published app offline/s);
+        assert.match(await guidance.innerText(),/Don’t pay again.*original purchase.*agency privately.*below zero reduces the credits available from a later pack/s);
       } finally { await tab.close(); }
       meter.otherCredits=1000; // Separate funding leaves the original receipt reversed.
     }

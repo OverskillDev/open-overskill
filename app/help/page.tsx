@@ -86,8 +86,9 @@ export default function Help() {
     <section className={s.section} id="negative-balance" tabIndex={-1}>
       <h2>Why is my balance below zero?</h2>
       <p>Open <strong>Credits &amp; account</strong>. Expand <strong>Usage and billing details</strong> if shown, then choose <strong>Refresh usage and credits</strong>. Compare your spendable balance with pending holds. A hold can temporarily put the available amount below zero.</p>
-      <p>If your spendable balance is negative, a build may have cost more than its hold, or a payment may have been reversed after you used credits. Builds and edits pause. You can still review your saved apps and receipts.</p>
-      <p>Refresh the original purchase. If anything looks wrong, send support the account and receipt references privately before buying another pack. Support can check what happened to the payment. The credit balance alone cannot tell you whether money returned to the payer.</p>
+      <p>If your spendable balance is negative, a build may have cost more than its hold, or a payment may have been reversed after you used credits. New builds and edits pause. You can still open saved apps and receipts. A negative balance alone doesn’t take a published app offline.</p>
+      <p>Don’t pay again. Refresh the original purchase. If anything looks wrong, contact your agency privately with the account and receipt references before buying another pack. The balance alone cannot tell you whether a payment was refunded.</p>
+      <p>Any amount still below zero reduces the credits available from a later pack. Ask your agency to check unexpected usage first.</p>
     </section>
     <section className={s.section} id="build-stopped-help" tabIndex={-1}>
       <h2>My build failed or was cancelled</h2>
