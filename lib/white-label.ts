@@ -36,6 +36,29 @@ export type CampaignCopy = CampaignTemplate & {
   routes?: ({ cta: string; destination: string } | null)[];
 };
 
+// Reserved practice addresses store a choice in the demo’s existing route
+// field. The demo renders only local HTML. No service owns these addresses.
+export const practiceDestinations = [
+  {id:"calendar", label:"Appointment calendar", url:"https://sample.example/calendar"},
+  {id:"intake", label:"Lead intake", url:"https://sample.example/intake"},
+  {id:"offer", label:"Offer page", url:"https://sample.example/offer"},
+  {id:"checklist", label:"Funnel checklist", url:"https://sample.example/checklist"},
+] as const;
+
+export function practiceDestination(value: string) {
+  return practiceDestinations.find(option => option.url === value);
+}
+
+export function isPracticeAddress(value: string) {
+  return validDestination(value) && /(^|\.)sample\.example$/.test(new URL(value).hostname);
+}
+
+// These common documentation and test names cannot prove a client handoff.
+// Other domains still need a visitor test. This check never fetches a URL.
+export function isExampleAddress(value: string) {
+  return validDestination(value) && /(^|\.)(example\.(com|net|org)|example|test|invalid)$/.test(new URL(value).hostname);
+}
+
 // A public booking or funnel link, never an endpoint for this server to fetch.
 // Keep credentials, query strings, fragments and ambiguous URL encodings out.
 export function validDestination(value: string): boolean {

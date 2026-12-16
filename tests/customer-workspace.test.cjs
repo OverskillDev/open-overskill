@@ -5876,3 +5876,97 @@ for(const stage of ['edit','publish']){
     assert.equal(writes.length,prior+1);
   });
 }
+
+async function refusedDemoDestination(response) {
+  const data=await response.json();
+  assert.equal(response.status,400,JSON.stringify(data));
+  assert.equal(data.code,'invalid_destination');
+}
+
+test('sample.example can stay in a free draft but cannot enter a live build or spend its request ID',async t=>{
+  const client=liveQuiz(t), {db,user,campaign}=client;
+  const sample={...campaign,destination:'https://SaMpLe.Example/start'};
+  const routed={...campaign,routes:[null,{cta:'Book now',destination:'https://go.BOOK.sample.EXAMPLE/offer'}]};
+  const limits=db.workspaceLimits(user.id);
+  const calls=[t.mock.method(provider,'getCreatorUsage'),t.mock.method(provider,'getUsage'),t.mock.method(db,'reserveBuild')];
+  provider.generate=t.mock.fn(async()=>({ok:true,status:202,json:{app_id:'quiz',job_id:'first'}}));
+  const {draft}=await (await postQuizDraft(client,{action:'save',revision:null,campaign:sample})).json();
+  assert.deepEqual(draft.campaign,sample);
+  const requestId=crypto.randomUUID(), submit=campaign=>postBuild(client,{requestId,campaign,draftRevision:draft.revision});
+  await refusedDemoDestination(await submit(sample));
+  await refusedDemoDestination(await submit(routed));
+  assert.deepEqual(await (await postQuizDraft(client,{action:'resume',revision:draft.revision})).json(),{draft});
+  assert.deepEqual(db.workspaceLimits(user.id),limits);
+  assert.deepEqual(db.listApps(user.id),[]);
+  for(const spy of [...calls,provider.generate]) assert.equal(spy.mock.callCount(),0);
+  const corrected={...campaign,destination:'https://notsample.example/sample.example',
+    routes:[null,{cta:'Book now',destination:'https://sample.example.com/offer'}]};
+  assert.equal((await submit(corrected)).status,202);
+  assert.equal(provider.generate.mock.callCount(),1);
+  assert.equal(db.quizDraft(user.id),null);
+});
+
+test('live edits and publication reject saved demo destinations until the creator replaces them',async t=>{
+  const client=liveQuiz(t), {db,user,req,campaign}=client;
+  const app=readyApp(db,user,{campaign:{...quiz,...campaign}});
+  const edit=patch=>postBuild(client,{appId:app.id,expectedJobId:app.jobId,...patch});
+  const publish=()=>stageDeploy.POST(new Request(origin+'/api/workspace/apps/'+app.id+'/deploy',{
+    method:'POST',headers:receiptRequest(req,user).headers,body:JSON.stringify({expectedJobId:app.jobId}),
+  }),{params:Promise.resolve({id:app.id})});
+  const limits=db.workspaceLimits(user.id);
+  const calls=[t.mock.method(provider,'getCreatorUsage'),t.mock.method(provider,'getUsage'),
+    t.mock.method(db,'reserveBuild'),t.mock.method(db,'reserveDeployment')];
+  provider.getDeploymentStatus=t.mock.fn();
+  provider.deployTracked=t.mock.fn();
+  provider.generate=t.mock.fn(async()=>({ok:true,status:202,json:{app_id:app.appId,job_id:'corrected'}}));
+  for(const invalid of [{...campaign,destination:'https://sample.example'},
+    {...campaign,routes:[{cta:'Choose',destination:'https://quiz.sample.example/next'},null]}]){
+    db.saveApp(user.id,app);
+    await refusedDemoDestination(await edit({campaign:invalid}));
+    const legacy={...app,campaign:{...quiz,...invalid}};
+    db.saveApp(user.id,legacy);
+    await refusedDemoDestination(await edit({prompt:'Make the title larger'}));
+    await refusedDemoDestination(await publish());
+    assert.deepEqual(db.getApp(user.id,app.id),legacy);
+  }
+  assert.deepEqual(db.workspaceLimits(user.id),limits);
+  for(const spy of [...calls,provider.getDeploymentStatus,provider.deployTracked,provider.generate]) assert.equal(spy.mock.callCount(),0);
+  assert.equal((await edit({campaign})).status,202);
+  assert.equal(provider.generate.mock.callCount(),1);
+});
+
+test('the local demo can build and simulate publishing with sample.example links',async()=>{
+  const owner=await demo('alice'), client=await demo('bob');
+  const [template]=(await admin(owner.req,owner.user,publishQuiz(0,[client.user.id]))).templates;
+  const campaign=params(template,{destination:'https://sample.example/book',
+    routes:[null,{cta:'Review',destination:'https://quiz.sample.example/offer'}]});
+  const app=await workspace.generateWorkspaceApp(client.req,client.user,{campaign});
+  await complete(client.user,app.id);
+  const published=await workspace.deployWorkspaceApp(client.req,client.user,app.id,app.jobId);
+  assert.equal(published.deployState,'demo');
+  assert.equal(published.simulated,true);
+});
+
+test('the practice picker distinguishes exact samples, example links and customer addresses without fetching them',()=>{
+  const {practiceDestination,practiceDestinations,isPracticeAddress,isExampleAddress}=require(path.join(out,'white-label.js'));
+  assert.deepEqual(practiceDestinations.map(item=>item.id),['calendar','intake','offer','checklist']);
+  for (const item of practiceDestinations) {
+    assert.equal(practiceDestination(item.url),item);
+    assert.equal(isPracticeAddress(item.url),true);
+    assert.equal(isExampleAddress(item.url),true);
+  }
+  for (const s of ['https://SAMPLE.example/other','https://quiz.sample.example/offer']) {
+    assert.equal(isPracticeAddress(s),true);
+    assert.equal(practiceDestination(s),undefined);
+  }
+  for (const s of ['https://example.com','https://book.example.org/offer','https://funnel.example.net/next','https://offer.test','https://offers.invalid']) {
+    assert.equal(isExampleAddress(s),true);
+    assert.equal(isPracticeAddress(s),false);
+    assert.equal(practiceDestination(s),undefined);
+  }
+  for (const s of ['','not a link','https://myexample.com/calendar','https://sample.example.agency/offer','https://a.agency/sample.example/offer']) {
+    assert.equal(isExampleAddress(s),false);
+    assert.equal(isPracticeAddress(s),false);
+    assert.equal(practiceDestination(s),undefined);
+  }
+});

@@ -818,11 +818,13 @@
 .routeFields { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:4px 5px 17px 32px; }
 .routeFields label { color:var(--muted-foreground); font-size:12px; }
 .routeFields input { padding:10px; margin-top:5px; }
-.routeFields select { display:block; width:100%; min-width:0; min-height:44px; margin-top:5px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--background); color:var(--foreground); font-size:14px; text-overflow:ellipsis; }
-.routeFields select:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+.campaignFields > .practicePicker { margin-top:10px; }
+.campaignFields .sampleWarning { color:var(--foreground); padding:10px 12px; border-radius:10px; background:color-mix(in srgb,var(--accent-strong) 9%,var(--background)); overflow-wrap:anywhere; }
+.routeFields select, .practicePicker select { display:block; width:100%; min-width:0; min-height:44px; margin-top:5px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--background); color:var(--foreground); font-size:14px; text-overflow:ellipsis; }
+.routeFields select:focus-visible, .practicePicker select:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
-  .routeFields select { transition:border-color var(--duration-quick) ease-in-out; }
-  .routeFields select:focus-visible { border-color:var(--accent-strong); }
+  .routeFields select, .practicePicker select { transition:border-color var(--duration-quick) ease-in-out; }
+  .routeFields select:focus-visible, .practicePicker select:focus-visible { border-color:var(--accent-strong); }
 }
 /* A collapsed invalid field needs its full scroll area when native validation moves focus. */
 .routePanel:focus-within { transition:none; }
@@ -859,7 +861,7 @@
 @media (max-width:700px) {
   .campaignColumns { grid-template-columns:minmax(0,1fr); gap:18px; }
   .campaignDialog form, .compareQuiz { padding:20px 16px; }
-  .campaignFields > label input, .routeFields input, .routeFields select { font-size:16px; }
+  .campaignFields > label input, .routeFields input, .routeFields select, .practicePicker select { font-size:16px; }
   .campaignDialog footer button { min-height:44px; padding-inline:12px; }
   .templateList button { gap:10px; padding:15px; }
   .templateList button > svg { display:none; }

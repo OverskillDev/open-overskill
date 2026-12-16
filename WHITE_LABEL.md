@@ -185,6 +185,10 @@ This editor supports a single-question qualifier. It cannot import arbitrary app
 
 ### Verify where leads arrive
 
+**Practicing locally?** Use **Sample destination** for a calendar, lead intake, offer or funnel checklist. Set a main destination or pick a different one for any checked answer in **Links by answer**. Choosing a sample fills that URL field. Set the button text to match what visitors will see. [Try the three-answer walkthrough](EXAMPLES.md#practice-a-lead-handoff-without-connecting-accounts).
+
+**Preparing for real visitors?** Replace every example address, including the main link. The local practice pages use `sample.example`. A free draft can retain those links, but a live build, edit or publication will stop until you replace them. Other example addresses, including `book.example.com`, carry a reminder in the editor. A matching address proves only that the two URLs agree. It does not verify the page, its owner or form delivery.
+
 Have the client verify the booking page or form in the account they control. Keep a short checklist for each published version with the client, public address, answer, expected destination, test time and outcome. Check the main link as well as every override on desktop and phone. Verify the final business name and calendar after any redirects.
 
 The standard quiz sends visitors to the link. It does not collect contacts, sync answers to a CRM or count conversions. A successful publication or a click alone tells you nothing about a completed booking. [Check each answer’s destination](#send-each-answer-to-the-right-place) before running traffic. Arrange an approved test destination or suppress follow-up messages with the client before a test submission.

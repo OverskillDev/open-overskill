@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, PanelsTopLeft, RefreshCw } from "lucide-react";
 import type { WorkspaceFundingState } from "@/lib/credit-account";
 import { validButtonText, validCampaignLink } from "@/lib/quiz-template";
-import { palettes, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
+import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
 export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
@@ -64,7 +64,9 @@ function ButtonAddressCheck({ copy, demo }: { copy: CampaignCopy; demo: boolean 
       return validCampaignLink(saved) && new URL(value).href === new URL(saved).href;
     };
     if (matches(choice)) {
-      setMessage("Matches the saved address for this answer. This check didn’t open the site. Test the button before sharing.");
+      setMessage(isExampleAddress(value)
+        ? "Matches the saved address for this answer. This is an example address. Replace it with your own link before sharing."
+        : "Matches the saved address for this answer. This check didn’t open the site. Test the button before sharing.");
       return;
     }
     const other = copy.choices.findIndex((_, i) => matches(i));
@@ -131,6 +133,7 @@ export function CampaignReview({ copy, demo }: { copy: CampaignCopy; demo: boole
                   <p>{result}</p>
                   <span>Button</span> {cta}
                   <code dir="ltr">{destination}</code>
+                  {isExampleAddress(destination) && <small>Example address · Replace before sharing</small>}
                 </li>;
               })}
             </ol>
@@ -178,6 +181,26 @@ function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { 
   return changes;
 }
 
+// Only local sample accounts get these choices. Switching destination
+// never changes the agency’s wording or another answer’s saved link.
+function PracticePicker({ value, field, answer, change }: {
+  value:string; field:string; answer?:string; change:(link:string)=>void;
+}) {
+  const option = practiceDestination(value);
+  return <label className={styles.practicePicker}>Sample destination
+    <select aria-label={answer ? "Sample destination for "+answer : "Sample destination"}
+      value={option?.id ?? ""} onChange={event=>{
+        const selected = practiceDestinations.find(item=>item.id===event.currentTarget.value);
+        const input = event.currentTarget.form?.elements.namedItem(field);
+        if (input instanceof HTMLInputElement) input.setCustomValidity("");
+        change(selected?.url ?? "");
+      }}>
+      <option value="">{option ? "Clear sample link" : value ? "Use the URL above" : "Choose a sample or enter a URL"}</option>
+      {practiceDestinations.map(({id,label})=><option key={id} value={id}>{label}</option>)}
+    </select>
+  </label>;
+}
+
 export function CampaignEditor({ template, copy, saved, updating, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
   funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -203,7 +226,12 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
     copy.question === question.trim() && copy.color === color &&
     normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
   const needsLink = Boolean(onSave) && !link;
-  const disabled = updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
+  const examples = [
+    ...(isExampleAddress(link) ? ["main link"] : []),
+    ...template.choices.flatMap(({label},i) => isExampleAddress(normalized[i]?.destination ?? "") ? ["“"+label+"”"] : []),
+  ];
+  const practiceOnly = !demo && (isPracticeAddress(link) || normalized.some(route=>route && isPracticeAddress(route.destination)));
+  const disabled = practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
   const checkCredits = !updating && !quizOnly && !stale && funding && funding !== "ready";
 
   useEffect(() => {
@@ -323,8 +351,14 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
               spellCheck={false} aria-describedby="destination-hint"
               onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
           </label>
-          <p id="destination-hint">{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
+          {demo && <PracticePicker value={link} field="destination" change={url=>{setDestination(url);setChoice(null);}}/>}
+          <p id="destination-hint">{demo && <>A sample fills the URL above. Try the button in your demo. It sends nothing. </>}{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
             Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
+          {!!examples.length && <p className={styles.sampleWarning} role="status">
+            <strong>{practiceOnly ? "Replace demo links to build." : "For practice only."}</strong>{" "}
+            Example {examples.length === 1 ? "address" : "addresses"} for {examples.join(", ")}.
+            {" "}Use your own public calendar, intake or funnel links before sharing.
+          </p>}
           <button type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
             aria-label="Links by answer" aria-describedby="route-count" onClick={() => setExpanded(!expanded)}>
             Links by answer
@@ -371,6 +405,8 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
                           updateRoute(index, { ...route, destination: e.currentTarget.value });
                         }} />
                     </label>
+                    {demo && <PracticePicker value={route.destination.trim()} field={"link-"+index} answer={label}
+                      change={url=>updateRoute(index,{...route,destination:url})}/>}
                   </div>}
                 </div>;
               })}
@@ -390,6 +426,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
             {choice !== null && <p>{template.choices[choice].result}</p>}
             <strong>{selected ? validButtonText(selected.cta) ? selected.cta : "Your button text" : template.cta}</strong>
             <small>{validCampaignLink(previewLink) ? previewLink : "Your booking or funnel link"}</small>
+            {demo && practiceDestination(previewLink) && <small>Demo · {practiceDestination(previewLink)?.label}</small>}
           </div>
         </section>
       </div>
