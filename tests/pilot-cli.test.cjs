@@ -259,16 +259,22 @@ test('hosted doctor explains direct and managed admission without exposing accou
   assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
 });
 
-test('agency doctor distinguishes a two-client first install from ordinary invitations and an existing offer', () => {
-  const directory = fixture();
+const agencyFlags = ['--customer','--production','--agency-pilot'];
+function agencyService() {
   const roster = [{subject:'buyer-private',label:'Cedar'}, {subject:'peer-private',label:'Northwind'}];
-  const env = customerLive(directory, {
+  return customerLive(fs.realpathSync(fixture()), {
     OPEN_OVERSKILL_CREATOR_SUBJECTS: JSON.stringify(roster),
+    OPEN_OVERSKILL_AGENCY_PILOT_BUYER: roster[0].subject,
     OPEN_OVERSKILL_LITE_PILOT:'1', OPEN_OVERSKILL_OPERATION_RECEIPTS:'1',
     OPEN_OVERSKILL_DRAFT_ZONE:'preview.example.invalid',
   });
-  const flags = ['--customer','--production','--agency-pilot'];
-  const inspect = (settings, success, args = flags) => {
+}
+
+test('agency doctor distinguishes a two-client first install from ordinary invitations and an existing offer', () => {
+  const directory = fixture({'.env.example':live()});
+  const agency = agencyService();
+  const env = {...agency, OPEN_OVERSKILL_AGENCY_PILOT_BUYER:undefined};
+  const inspect = (settings, success, args = agencyFlags) => {
     const result = run('doctor', directory, settings, args);
     assert.equal(result.status, success ? 0 : 1);
     const report = JSON.parse(result.stdout);
@@ -278,8 +284,7 @@ test('agency doctor distinguishes a two-client first install from ordinary invit
     assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
     return report;
   };
-  const agency = {...env,OPEN_OVERSKILL_AGENCY_PILOT_BUYER:roster[0].subject};
-  const regular = inspect(env, true, flags.slice(0,2));
+  const regular = inspect(env, true, agencyFlags.slice(0,2));
   assert.equal(regular.agencyPilot, undefined);
   assert.match(regular.hints.join(' '), /npm run agency:doctor/);
   assert.deepEqual(inspect(env,false).invalid, ['agency_pilot_required']);
@@ -293,6 +298,59 @@ test('agency doctor distinguishes a two-client first install from ordinary invit
   assert.equal(valid.agencyPilot,true);
   assert.equal(valid.offerConfigured,false);
   assert.match(valid.hints.join(' '), /Managed invitations/);
+  assert.match(valid.hints.join(' '), /compare.*agency:verify.*separate approval.*agency:init/i);
+  assert.doesNotMatch(valid.hints.join(' '), /Open Admin|hosted:check|Next environment precedence/);
+});
+
+test('agency doctor requires clean service settings and never imports local demo files', () => {
+  const env = agencyService();
+  for (const [file, overrides, code] of [
+    ...['.env', '.env.local', '.env.production', '.env.production.local'].map(name => [name, {}, 'clean_environment_required']),
+    [null, {OPEN_OVERSKILL_BUILD_DIR:'private-build-dir'}, 'clean_environment_required'],
+    [null, {OPEN_OVERSKILL_BUILD_DIR:''}, 'clean_environment_required'],
+    [null, {NODE_ENV:'development'}, 'production_environment_required'],
+  ]) {
+    const content = file === '.env' ? 'OVERSKILL_MOCK=1\n' : 'OPEN_OVERSKILL_AGENCY_PILOT_OFFER=private-demo-value\n';
+    const directory = fixture(file ? {[file]:content} : {});
+    const result = run('doctor', directory, {...env,...overrides}, agencyFlags);
+    noCustomerSecrets(result, [env.OPEN_OVERSKILL_DATA_DIR,'buyer-private','private-demo-value','private-build-dir']);
+    const report = JSON.parse(result.stdout);
+    assert.equal(result.status, 1);
+    assert.equal(report.ready, false);
+    assert.deepEqual(report.invalid, [code]);
+    assert.match(report.hints.join(' '), /service environment/i);
+    assert.deepEqual(fs.readdirSync(directory), file ? [file] : []);
+    if (file) assert.equal(fs.readFileSync(path.join(directory, file), 'utf8'), content);
+    assert.deepEqual(fs.readdirSync(env.OPEN_OVERSKILL_DATA_DIR), []);
+  }
+});
+
+test('agency doctor stops on existing data or storage inside the installation without changing ordinary checks', () => {
+  const env = agencyService();
+  const directory = fixture();
+  const volume = env.OPEN_OVERSKILL_DATA_DIR;
+  const internal = path.join(fs.realpathSync(directory), 'private-test-data');
+  fs.mkdirSync(internal, {mode:0o700});
+  const marker = path.join(volume, '.keep-private');
+  fs.writeFileSync(marker, 'preserve-this-file');
+  const before = fs.statSync(marker);
+  for (const [location, code] of [[volume,'first_install_needs_empty_volume'], [internal,'OPEN_OVERSKILL_DATA_DIR']]) {
+    const settings = {...env,OPEN_OVERSKILL_DATA_DIR:location};
+    const result = run('doctor', directory, settings, agencyFlags);
+    noCustomerSecrets(result, [location,'buyer-private','.keep-private','preserve-this-file']);
+    const report = JSON.parse(result.stdout);
+    assert.equal(result.status, 1);
+    assert.equal(report.ready, false);
+    assert.deepEqual(report.invalid, [code]);
+    assert.match(report.hints.join(' '), /preserve.*host/i);
+    const ordinary = run('doctor', directory, settings, agencyFlags.slice(0,2));
+    assert.equal(ordinary.status, 0);
+    assert.equal(JSON.parse(ordinary.stdout).ready, true);
+  }
+  assert.deepEqual(fs.readdirSync(internal), []);
+  assert.deepEqual(fs.readdirSync(volume), ['.keep-private']);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'preserve-this-file');
+  assert.equal(fs.statSync(marker).mtimeMs, before.mtimeMs);
 });
 
 test('hosted doctor requires an explicit operator label and never echoes it', () => {
@@ -482,6 +540,13 @@ test('customer doctor completes under write, SQLite and network sentinels and le
   assert.equal(fs.statSync(env.OPEN_OVERSKILL_DATA_DIR).mtimeMs, before.mtimeMs);
   assert.equal(fs.statSync(env.OPEN_OVERSKILL_DATA_DIR).mode, before.mode);
   noCustomerSecrets(result, [env.OPEN_OVERSKILL_DATA_DIR]);
+
+  const agency = agencyService();
+  const first = run('doctor', directory, { ...agency, NODE_OPTIONS: `--require=${path.join(directory, 'readonly.cjs')}` }, agencyFlags);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(first.stderr, '');
+  assert.deepEqual(fs.readdirSync(agency.OPEN_OVERSKILL_DATA_DIR), []);
+  noCustomerSecrets(first, [agency.OPEN_OVERSKILL_DATA_DIR, 'buyer-private', 'peer-private']);
 });
 
 test('customer doctor validates the runtime and keeps local demo read-only', () => {

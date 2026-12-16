@@ -65,6 +65,11 @@
 .code pre { font:13px/1.95 var(--mono); color:var(--green); padding:22px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .steps.agent {margin-top:0;row-gap:16px}
 .agent h2 {margin-top:0;text-wrap:balance}
+.promptChoice {display:grid;grid-template-columns:1fr 1fr;max-width:360px;gap:4px;padding:4px;margin:0 0 16px;background:var(--lift);border:1px solid var(--line);border-radius:14px}
+.promptChoice button {min-height:44px;padding:6px;border-radius:10px;color:var(--faint);line-height:1.3;font-family:inherit;cursor:pointer;font-size:14px;font-weight:600}
+.promptChoice button[aria-pressed="true"] {background:var(--ink);color:var(--paper)}
+.promptChoice button[aria-pressed="false"]:hover {color:var(--green)}
+.promptChoice button:focus-visible {outline:2px solid var(--green);outline-offset:2px}
 .agent code {display:inline-block;max-width:100%;font:14px var(--mono);color:var(--ink)}
 .agent blockquote {padding:clamp(16px,2vw,22px);line-height:1.6}
 .agent .copy button {min-height:44px;justify-content:center;min-width:114px}
@@ -80,6 +85,7 @@
 }
 @media(prefers-reduced-motion:no-preference){
   .agentLinks a,.agent .copy button {transition:color var(--duration-quick) var(--ease-smooth-out)}
+  .promptChoice button {transition:background-color var(--duration-quick) var(--ease-smooth-out),color var(--duration-quick) var(--ease-smooth-out)}
 }
 .details details { border-top:1px solid var(--line); padding:19px 0; }
 .details summary { font-size:18px; font-weight:550; letter-spacing:-.015em; cursor:pointer; }
