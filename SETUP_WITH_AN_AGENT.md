@@ -166,6 +166,18 @@ If the host reports a failed plan check, ask only for `reason` and `nextAction`.
 3. **On first entry**, the client chooses **Copy reference**. The owner selects **Refresh creators**. Compare the full references privately with each other, never with the agent. If they match, the client can choose **Create workspace** to request a separate workspace with zero starting credits. If they differ, stop and check the invited account. A returning client uses the same sign-in to reopen saved work.
 4. **If you need to replace a client or switch buyers**, stop. A supervised installation keeps the original two client identities and buyer. Changing one blocks startup. Leave the original volume and settings with the host. The owner can remove access or reinvite the same client. See [When access changes](CUSTOMER_AUTH.md#when-access-changes) for label corrections, ordinary managed lists and migration help.
 
+### Help a paying client return
+
+Ask only which message is on screen. Keep emails, identifiers, receipts and credentials out of agent chats and tools.
+
+- **Restored pilot** — Follow [Before reopening](HOSTED_PILOT.md#before-reopening) first. A prepared restore clears managed invitations. The owner checks current approvals, pauses and outstanding payments with support before reinviting anyone. Purchases, builds, edits and publishing stay closed on this copy, even with a positive balance. Choose **Recovery help** for missing records.
+- **Check your invitation** — Return with the same verified account. Ask the agency to check its invitation. After the owner restores access, start a fresh sign-in with **Continue securely**.
+- **Sign-in removed** — After removal or a label correction, the owner verifies the [original account](CUSTOMER_AUTH.md#when-access-changes) privately. With an active plan, find **Access removed** in **Admin → Creators → Client invitations**. Choose **Reinvite**, then **Preview return message → Copy message** and send it privately.
+- **Paused** — The client can still sign in and review receipts. Reinviting leaves a pause in place. Only the owner decides whether to **Resume**. If the agency plan is inactive, resolve it separately before reinviting.
+- **Back in the builder** — Sign in again with the original account or choose **Check account** in an open workspace. Check **Your apps** and **Credits & account**. If the client paid before building, look for **Resume quiz** and check the saved answers. A payment alone does not approve a supervised build. Use **Refresh purchase** for the current order or [Previous purchases → Check status](WHITE_LABEL.md#review-activity-or-find-an-earlier-payment) for an earlier receipt.
+
+If the client expected saved work but sees **Create workspace**, stop and check the original account with the agency. A missing receipt doesn’t prove payment failed. Don’t pay again or create a replacement workspace. Keep the confirmation and contact the agency privately through **Help**. For **Payment reversed** or a [refund question](WHITE_LABEL.md#help-a-client-after-a-payment-reversal), have billing support confirm the outcome.
+
 ### Optional MCP server
 
 Run `npm run --silent mcp` from the starter folder for local stdio, or replace the absolute path below. No key, remote service or subscription needed.
@@ -197,6 +209,9 @@ Read these files directly, or use `agency_capabilities` to list guides and `read
 | Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
 | Explain why a verified client still needs an invitation | `SETUP_WITH_AN_AGENT.md` | `Help a verified client sign in` |
 | Explain a new invitation, label correction or change of identity | `CUSTOMER_AUTH.md` | `When access changes` |
+| Help a returning buyer check existing work and receipts | `SETUP_WITH_AN_AGENT.md` | `Help a paying client return` |
+| Check what must stay closed after a restore | `HOSTED_PILOT.md` | `Before reopening` |
+| Find a current or earlier order without paying again | `WHITE_LABEL.md` | `Review activity or find an earlier payment` |
 | Walk an owner through a private account lookup without collecting the reference or changing access | `WHITE_LABEL.md` | `Find a client by account reference` |
 | Explain a setup hold without asking for an email, account reference or login | `WHITE_LABEL.md` | `Help a client finish workspace setup` |
 | Explain how to get billing help without putting client data in chats or tools | `WHITE_LABEL.md` | `Help a client after a payment reversal` |

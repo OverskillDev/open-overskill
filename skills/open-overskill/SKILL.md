@@ -57,6 +57,8 @@ For a pause or two clients with the same name, read **Find a client by account r
 
 For a client who can sign in but cannot create a workspace, read **Help a client finish workspace setup** in `WHITE_LABEL.md`. Explain the visible status. For **Workspace setup needs support**, direct the client to **Copy reference** and **Contact support** privately. Do not collect the reference, infer account history, retry setup or attempt recovery.
 
-For a billing question, read **Help a client after a payment reversal** in `WHITE_LABEL.md`. Explain how the client can share the matching order details privately with the agency through **Help**. Keep real client data out of AI chats and agent tools.
+For a returning buyer, read **Help a paying client return** in `SETUP_WITH_AN_AGENT.md`. For **Restored pilot**, start with **Before reopening** in `HOSTED_PILOT.md`. Reinviting cannot reopen spending on a restored copy. For missing orders, read **Review activity or find an earlier payment** in `WHITE_LABEL.md`. Never suggest another purchase or a replacement workspace.
+
+For **Payment reversed** or a refund question, read **Help a client after a payment reversal** in `WHITE_LABEL.md`. Explain how the client can share the matching order details privately with the agency through **Help**. Keep real client data out of AI chats and agent tools.
 
 Return the local URLs, restart command, brand saved or preserved, quiz result, and evidence for both clients. Separate working offline features from simulated identity, AI and publication. Never enroll, connect accounts, charge, send messages, change DNS or launch. The paid pilot is closed.

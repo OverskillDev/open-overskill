@@ -216,6 +216,35 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.doesNotMatch(guide,/creator_account_link_required|### I left the editor/);
   });
 
+  test("agents distinguish returning buyers, restored pilots and payment reversals in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const read = (guide, section) => call("read_agency_guide", { guide, section });
+    const skill = await read("skills/open-overskill/SKILL.md");
+    const index = await read("SETUP_WITH_AN_AGENT.md", "Optional MCP server");
+    const section = "Help a paying client return";
+    const payments = "Review activity or find an earlier payment";
+    for (const [guide, heading] of [
+      ["SETUP_WITH_AN_AGENT.md", section], ["WHITE_LABEL.md", payments], ["HOSTED_PILOT.md", "Before reopening"],
+    ]) {
+      assert.ok(skill.includes(heading));
+      assert.ok(index.includes("`" + guide + "` | `" + heading + "`"));
+    }
+    const help = await read("SETUP_WITH_AN_AGENT.md", section);
+    assert.match(help, /identifiers, receipts and credentials out of agent chats and tools/);
+    assert.match(help, /Restored pilot.*pauses and outstanding payments.*before reinviting.*stay closed.*Recovery help/);
+    assert.match(help, /Check your invitation.*same verified account.*fresh sign-in.*Continue securely/);
+    assert.match(help, /Resume quiz.*payment alone does not approve a supervised build/);
+    assert.match(help, /expected saved work.*Create workspace.*stop/);
+    assert.match(help, /Sign-in removed.*label correction.*active plan.*Access removed.*Reinvite.*Preview return message/);
+    assert.match(help, /Paused.*review receipts.*pause in place.*Resume.*plan is inactive/);
+    assert.match(help, /original account.*Check account.*Your apps.*Credits & account.*Refresh purchase.*Previous purchases → Check status/);
+    assert.match(help, /missing receipt.*Don’t pay again or create a replacement workspace.*Payment reversed/);
+    assert.match(await read("WHITE_LABEL.md", payments), /Refresh purchase.*Previous purchases.*Check status/);
+    if ((await call("agency_capabilities")).guides.includes("HOSTED_PILOT.md")) {
+      assert.match(await read("HOSTED_PILOT.md", "Before reopening"), /Restored pilot.*Recovery help/);
+    }
+  });
+
   test("agents can explain billing support without collecting client data in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const section = "Help a client after a payment reversal";
