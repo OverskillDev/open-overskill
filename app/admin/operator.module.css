@@ -58,6 +58,8 @@
 .invitationCheck .inviteLink { vertical-align:middle; color:var(--accent-strong); }
 .invitationRow { display:grid; align-items:center; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 150px; gap:12px; padding:10px 0; border-top:1px solid var(--border); }
 .invitationRow strong { font-weight:550; }
+.invitationRow .referenceCheck { grid-column:1 / -1; margin:4px 0; color:var(--foreground); font-size:14px; }
+.referenceCheck small { font-size:13px; color:var(--foreground); font-variant-numeric:tabular-nums; user-select:all; }
 .invitationStatus,.removedStatus { color:var(--muted-foreground); font-weight:550; font-size:13px; }
 .invitationStatus[data-active=true] { color:var(--success); }
 .shell .invitations button { min-height:44px; padding:8px 14px; justify-self:end; }

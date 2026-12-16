@@ -1594,7 +1594,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         <h2>Supervised pilot</h2>
         <p>{quizOnly ? workspace?.provisioned
           ? "Checkout and building are closed. You can try a quiz and save it here for free."
-          : "Create your free workspace to try a quiz. There’s nothing to buy."
+          : "You can try a quiz for free after setup. There’s nothing to buy."
           : publishedUrl ? "Open the public link in a signed-out browser. Check the content and every destination before sharing it."
           : awaitingPublish ? "Publication is pending. Wait for the public link before sharing anything."
           : dailyFull && (supervised.build === "one" || (stage?.state === "one" && stage.stage === "edit")) ?
@@ -1897,8 +1897,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               : !workspace.provisioned ? <div className={styles.onboarding} data-setup={demo ? undefined : "new"}>
               <span className={styles.cardIcon}><Folder size={24} /></span><span className={styles.eyebrow}>YOUR ACCOUNT IS READY</span>
               <h1>Create your app workspace.</h1>
-              <p id="workspace-setup-notice">{demo ? "Return here to manage your apps, build conversations and credits." :
-                "Creating a workspace sends Overskill your verified email, a workspace name based on your profile name and a stable creator ID."}</p>
+              <p id="workspace-setup-notice">
+                {supervised && !restoredPilot && !actionsOnHold && <span className={styles.referenceCheck}>
+                  Choose <strong>Copy reference</strong> and share it privately with your agency. Once they confirm it matches, choose <strong>Create workspace</strong>.
+                </span>}
+                {demo ? "Return here to manage your apps, build conversations and credits." :
+                  "Creating a workspace sends Overskill your verified email, a workspace name based on your profile name and a stable creator ID."}
+              </p>
               {demo ? <div className={styles.verifiedAccount}><ShieldCheck size={16} /><span>Fictional demo account<strong>{workspace.user.email}</strong></span></div>
                 : <SetupAccount key={workspace.user.id} id={workspace.user.id} email={workspace.user.email}/>}
               <button className={styles.primaryButton} onClick={() => void provision()} aria-describedby="workspace-setup-notice workspace-setup-credits" disabled={busy || actionsOnHold}>{action === "provision" ? <Loader2 size={17} className={styles.spinner} /> : <Plus size={17} />} {action === "provision" ? "Creating workspace…" : `Create ${demo ? "demo " : ""}workspace`}</button>
