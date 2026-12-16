@@ -76,10 +76,12 @@ The SQLite backup includes the resized logo, accent and support address. Keep or
 
 Either client can pass the basic checks. The host must compare the service settings with the independently approved buyer and installation plan **before `agency:verify` and again before `agency:init`**. Stop if either comparison is missing or fails. Initialization records the buyer on the volume.
 
-1. The host runs `npm run agency:doctor` to inspect the settings locally. Expect `ready` to be true.
+1. The host runs `npm run agency:doctor` to check the service environment and empty volume locally. Expect `ready` to be true. This check never loads dotenv files.
 2. Run `npm run agency:verify` to check the workspace and active operator access with Overskill. Expect `operatorVerified` to be true.
 3. Only on the approved empty volume, run `npm run agency:init` once. It repeats the remote verification before creating storage. Expect `operatorVerified` to be true again.
 4. Run `npm run agency:check` to check the original volume locally, then continue with [startup](#each-start-and-restart).
+
+If the first check reports `clean_environment_required` or `production_environment_required`, ask the host to confirm a clean hosted package, production settings and no build directory override. For `first_install_needs_empty_volume`, preserve the contents and have the host check whether initialization already ran. Never empty or replace the volume to retry. After confirmed initialization with no offer, use `agency:check` on the original volume.
 
 Expect exit code zero, `agencyPilot` true and `offerConfigured` false at every step. For `agency_pilot_required` ask the host to verify the private pilot settings. For `agency_pilot_offer_must_be_unset` ask the billing owner to reconcile prior activity. Stop on any error. Preserve existing storage. Never fall back to the generic setup commands to get past a failed check. The first installation does not authorize spending or verify a previous payment.
 

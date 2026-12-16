@@ -132,3 +132,12 @@ test("agent discovery points to bundled guides and actual commands", () => {
   assert.match(skill,/prepare_agency_quiz/);
   assert.match(index,/agent:quiz/);
 });
+
+test("entry guides distinguish a files-only prompt from permission to start a demo", () => {
+  const instructions=existsSync(join(root,"AGENTS.md")) ? "AGENTS.md" : "release/AGENTS.md";
+  for (const name of [instructions,"llms.txt","skills/open-overskill/SKILL.md","SETUP_WITH_AN_AGENT.md"]) {
+    const guide=text(name);
+    assert.ok(guide.includes('"workflow": "files-only"'),name);
+    assert.match(guide,/files-only[^\n]*stop/i,name);
+  }
+});
