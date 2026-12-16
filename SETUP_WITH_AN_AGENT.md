@@ -198,11 +198,22 @@ Run `npm run --silent mcp` from the starter folder for local stdio, or replace t
 }
 ```
 
+Start with `agency_capabilities`. For **Files only**, call just the two preparation tools with the brand and quiz separately. Save the two results as new files and stop. Skip the API, browser and setup plan. For **Working demo**, check the local setup and show the owner the unsaved quiz. The two-client tour is optional.
+
+Clients with a resource browser can open the complete files from this starter. These local addresses work through the MCP client without running the builder.
+
+| Open | MCP resource |
+| --- | --- |
+| Start here | `overskill://starter/llms.txt` |
+| Step-by-step guide | `overskill://starter/SETUP_WITH_AN_AGENT.md` |
+| Agent Skill | `overskill://starter/skills/open-overskill/SKILL.md` |
+| Local API description | `overskill://starter/openapi.json` |
+
 | Tool | Sample arguments | Result |
 | --- | --- | --- |
 | `agency_capabilities` | `{}` | What works locally, what is simulated and which guides are available |
 | `read_agency_guide` | `{"guide":"SETUP_WITH_AN_AGENT.md","section":"Prepare a private demo"}` | A section of a bundled guide. For a long guide, omit the section to get its outline. |
-| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Copy prompt, pass the original name-only `brand` object with `--workflow website`. |
+| `plan_agency_setup` | `{"name":"Summit Studio","mark":"SS"}` | A proposed brand, commands and acceptance checks. For the full tour, pass only `settings` to the CLI. For Working demo, pass the original name-only `brand` object with `--workflow website`. |
 | `prepare_agency_brand` | `{"name":"Summit Studio","mark":"SS"}` | Version 1 appearance file for Admin. [Prepare the file](#prepare-a-brand-file-without-starting-the-builder). |
 | `prepare_agency_quiz` | [Workout example](#prepare-a-quiz-from-your-own-wording) | Version 1 quiz JSON for Admin review. |
 
