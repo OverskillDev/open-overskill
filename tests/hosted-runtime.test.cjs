@@ -722,11 +722,20 @@ test("supervised restore refuses a copy without a verified administrator to hold
 });
 
 test("hosted purchase tracing reads one bound signed snapshot without touching the live volume or exposing secrets", t => {
-  const f = recoveryFixture(t, true);
-  const p = f.query(db => JSON.parse(db.prepare("SELECT data FROM customer_purchases").get().data));
+  const f = recoveryFixture(t, true, false, agencyPilot);
+  // The original buyer already had a workspace, but this backup predates checkout.
+  const earlier = join(f.home,"before-checkout");
+  const prior = f.backup(true, {}, earlier);
+  assert.equal(prior.counts.verifiedCreators,1);
+  assert.deepEqual(readRecoveryData(earlier).saved.customer_purchases,[]);
+  const original = fingerprint(earlier);
+  const userId = f.query(db => db.prepare("SELECT id FROM customers WHERE subject='fixture-first'").get().id);
+  const now = new Date(Date.parse(prior.createdAt)+1).toISOString();
   const quote = { credits:5000, priceCents:4000, currency:"USD" };
-  Object.assign(p, quote, { idempotencyKey:p.idempotencyKey.toUpperCase() });
-  const save = () => f.query(db => db.prepare("UPDATE customer_purchases SET data=?").run(JSON.stringify(p)));
+  const p = { ...quote, userId, id:randomUUID(), packId:"fixture-pack", idempotencyKey:randomUUID().toUpperCase(),
+    checkoutState:"submitting", createdAt:now, updatedAt:now };
+  const save = () => f.query(db => db.prepare("INSERT OR REPLACE INTO customer_purchases VALUES(?,?,1,?,?)")
+    .run(p.userId,p.id,JSON.stringify(p),p.createdAt));
   const keyHash = createHash("sha256").update(p.idempotencyKey.toLowerCase()).digest("hex");
   const refs = [p.userId, p.id].join("\n") + "\n";
   function trace(ok, path = f.snapshot, input = refs, overrides = {}) {
@@ -734,7 +743,8 @@ test("hosted purchase tracing reads one bound signed snapshot without touching t
       cwd:f.root, env:{ ...f.config, ...overrides }, encoding:"utf8", timeout:15_000, input,
     });
     assert.ifError(result.error);
-    f.assertRedacted(result.stdout + result.stderr, [p.id, p.idempotencyKey, p.idempotencyKey.toLowerCase(), p.checkoutUrl]);
+    f.assertRedacted(result.stdout + result.stderr, [p.id, p.idempotencyKey, p.idempotencyKey.toLowerCase(), p.checkoutUrl,
+      ...input.trim().split("\n"), ...(!ok ? [p.coreId,keyHash] : [])]);
     const report = JSON.parse(result.stdout);
     assert.equal(result.status, ok ? 0 : 1, report.reason);
     if (!ok) assert.deepEqual(report, {ok:false, reason:"purchase_trace_unavailable"});
@@ -742,13 +752,12 @@ test("hosted purchase tracing reads one bound signed snapshot without touching t
   }
   save();
   const first = f.backup(true);
+  assert.ok(prior.createdAt < p.createdAt && p.createdAt <= first.createdAt);
   const expected = {ok:true, command:"trace-purchase", requestedAt:p.createdAt, ...quote};
   const file = join(f.snapshot,"customers-live.sqlite");
-  const contents = () => fs.readdirSync(f.snapshot).sort().map(name => {
-    const path = join(f.snapshot,name);
-    return [name, fs.statSync(path).ctimeMs, createHash("sha256").update(fs.readFileSync(path)).digest("hex")];
-  });
-  const before = contents();
+  const before = fingerprint(f.snapshot);
+  const live = fingerprint(f.dir);
+  trace(false, earlier);
   assert.deepEqual(trace(true), {...expected, snapshotAt:first.createdAt, correlationSha256:keyHash});
   trace(false, f.dir);
   trace(false, f.snapshot, refs.replace(p.userId, randomUUID()));
@@ -756,18 +765,25 @@ test("hosted purchase tracing reads one bound signed snapshot without touching t
   trace(false, f.snapshot, refs + "extra\n");
   trace(false, f.snapshot, refs, { OPEN_OVERSKILL_OIDC_CLIENT_ID:"another-client" });
   trace(false, f.snapshot, refs, { OVERSKILL_PARTNER_SLUG:"fixture-other" });
-  assert.deepEqual(contents(), before);
+  assert.deepEqual(fingerprint(f.dir),live);
+  assert.deepEqual(fingerprint(earlier),original);
+  assert.deepEqual(fingerprint(f.snapshot),before);
 
   Object.assign(p, { coreId:randomUUID(), checkoutState:"open", purchaseStatus:"pending",
     checkoutUrl:"https://whop.com/fixture-checkout" });
   save();
   const newer = join(f.home,"later");
   const second = f.backup(true, {}, newer);
+  const latest = fingerprint(newer);
   fs.renameSync(f.dir, join(f.home,"detached"));
+  trace(false, earlier);
+  trace(false, newer, refs.replace(p.userId,randomUUID()));
   assert.deepEqual(trace(true, newer), {...expected, snapshotAt:second.createdAt, receiptId:p.coreId});
   assert.deepEqual(trace(true), {...expected, snapshotAt:first.createdAt, correlationSha256:keyHash});
   assert.equal(fs.existsSync(f.dir), false);
-  assert.deepEqual(contents(), before);
+  assert.deepEqual(fingerprint(earlier),original);
+  assert.deepEqual(fingerprint(f.snapshot),before);
+  assert.deepEqual(fingerprint(newer),latest);
   fs.appendFileSync(file,"changed");
   trace(false);
 });

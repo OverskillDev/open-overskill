@@ -1469,7 +1469,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
   // A new creator lands on Credits. Honor explicit navigation to the
   // template editor even at zero balance. canGenerate still gates all writes.
-  const showCredits = view === "credits" || (view === "initial" && (!quizOnly || unverifiedReturn) && firstApp && !activeApp && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"));
+  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp &&
+    (restoredPilot || ((!quizOnly || unverifiedReturn) && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"))));
   const busy = Boolean(action);
   const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
   const creditBlock = supervised && pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired &&
@@ -1534,6 +1535,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     ? activeApp.jobId : null;
   const draftUpdate = activeApp?.unpublishedChanges && activeApp.status?.status === "completed" && !activeAttention;
   const purchaseReadUnavailable = Boolean(purchaseError) || purchase?.readAvailable === false;
+  // The ledger is current, but this installation's order journal stops at
+  // the backup. Only a successful empty read can establish the latter.
+  const emptyRestoredHistory = restoredPilot && purchaseLoaded && purchase === null &&
+    !purchaseReadUnavailable && !purchaseUncertain && !purchaseWriting && !purchaseLoading && !unverifiedReturn;
   const checkoutHeld = (restoredPilot || actionsOnHold || supervised?.checkout === "closed" || purchase?.checkoutPaused) && purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending";
   const checkoutUrl = purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending" && !checkoutHeld && !checkingReturnedOrder && !limitsLoading && !purchase.creditsGranted && !purchaseReadUnavailable && !unverifiedReturn ? safeCheckoutUrl(purchase.checkoutUrl) : null;
   const pilotOrderAllowed = !supervised || (!restoredPilot && supervised.checkout === "one" && !pilotOrderStarted && !limitsLoading);
@@ -1705,6 +1710,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
       <div role="status"><strong>{quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
         <p>{!quiz.title ? "This template changed or is no longer shared. Check with your agency or discard this save to start over."
+          : restoredPilot ? "Resume to review the answers and links saved in this backup. Builds remain closed."
           : quizOnly ? "Resume to change your answers and test the results. Saving is free."
           : quiz.needsDestination ? "Resume your quiz to add a booking or funnel link before building. Saving uses no credits."
           : "Review your answers and links before building. Saving uses no credits."}</p></div>
@@ -1830,7 +1836,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   : <span>{demo ? "Demo workspace" : "Personal workspace"}</span>)}
               </div>
             </div>
-            {showWorkspaceTools && <>{!quizOnly && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
+            {showWorkspaceTools && <>{!quizOnly && !restoredPilot && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
               <button aria-current={showCredits ? "page" : undefined} onClick={showAccount} disabled={busy}><Coins size={17} /> Credits & account</button>
@@ -1926,6 +1932,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               <h1>{accountHeading}</h1>
               {unverifiedReturn ? returnWarning : <p className={styles.pageDescription}>{
                 needsPaymentCheck ? <>{purchaseHeading}. {resumedOrder && !checkingReturnedOrder && !purchaseReadUnavailable ? "Already paid or unsure? Don’t pay again." : "Don’t pay again."} <a className={styles.billingHelp} href="#purchase-heading">Review purchase</a></>
+                : emptyRestoredHistory ? "Your balance comes from the current workspace. Purchase records come from the backup."
                 : restoredPilot ? "Check your balance and any existing receipts here. Your credits stay with this workspace."
                 : quizOnly ? "Your quiz is free. Open Your apps to try a template or resume a saved quiz."
                 : supervised ? "Credits belong to this workspace. Your administrator approves each pilot step separately."
@@ -1962,6 +1969,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 </div> : <CreditAccountNotice account={account} loading={creditLoading} error={creditError} demo={demo} provisioned={workspace.provisioned} disabled={busy} onRefresh={() => void refreshCredits()} />}
               </section><section className={styles.identityCard}><ShieldCheck size={22} /><h2>Your account</h2><dl><div><dt>Name</dt><dd>{workspace.user.name}</dd></div><div><dt>Email</dt><dd>{workspace.user.email}</dd></div><div><dt>Workspace</dt><dd>{demo ? "Isolated demo workspace" : "Your isolated app workspace"}</dd></div></dl><p>Apps and access are tied to this signed-in account.</p></section></div>
               {!unverifiedReturn && <>
+              {emptyRestoredHistory && <section className={styles.purchaseCard} aria-labelledby="backup-purchase-heading">
+                <div className={styles.purchaseHeading}><CircleAlert size={19} aria-hidden="true" />
+                  <h2 id="backup-purchase-heading" aria-live="polite">No purchase record in this backup</h2>
+                </div>
+                <p>A payment could have happened later. Your balance alone can’t confirm it. <strong>Don’t pay again.</strong> If you paid, keep your confirmation and send your agency the account reference above and the approximate payment time privately.</p>
+                <div className={styles.purchaseActions}>
+                  <a className={styles.billingHelp} href="/help#restored-pilot" {...helpProps}>Get billing help <ArrowUpRight size={14} aria-hidden="true" /></a>
+                </div>
+              </section>}
               {!demo && (purchase || purchaseUncertain || purchaseError || !purchaseLoaded) && <div className={styles.purchaseCard}>
               <section aria-labelledby="purchase-heading">
                 <div className={styles.purchaseHeading}>
@@ -2154,7 +2170,14 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             </div> : <div className={styles.dashboard}>
               {firstApp && canGenerate && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. Overskill checks the balance again when you submit."}</span></div>}
               {pilotBuildUsed ? <><h1 className={styles.visuallyHidden}>Your workspace</h1>{savedApps}</> : <>
-              {quizOnly && firstApp ? <>
+              {restoredPilot ? <>
+                <div className={styles.welcome}>
+                  <span className={styles.eyebrow}>YOUR WORKSPACE</span>
+                  <h1>{savedQuiz ? "Review your saved quiz" : "No saved apps in this backup"}</h1>
+                  {!savedQuiz && <p>If you expected to see an app, ask your agency to check the original workspace.</p>}
+                </div>
+                {savedQuiz}
+              </> : quizOnly && firstApp ? <>
                 <div className={styles.welcome}>
                   <span className={styles.eyebrow}>YOUR WORKSPACE</span>
                   <h1>{savedQuiz ? "Continue your quiz" : "Try a shared quiz"}</h1>
@@ -2164,7 +2187,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 </div>
                 {savedQuiz}
               </> : <>
-              {restricted || restoredPilot ? <>
+              {restricted ? <>
                 <h1 className={styles.visuallyHidden}>Your workspace</h1>
                 {!firstApp && savedApps}
                 <div className={styles.draftHeading}><h2>Draft a new idea</h2><p>Keep this tab open. Unsent prompts aren’t saved.</p></div>
@@ -2188,7 +2211,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </>}
               {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly} templates={templates} refresh={templateRefresh} onSelect={personalize}
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"} />}
-              {!restricted && !(quizOnly && firstApp) && savedApps}
+              {!restricted && !restoredPilot && !(quizOnly && firstApp) && savedApps}
               </>}
               <footer className={styles.workspaceFooter}><span>POWERED BY OVERSKILL</span><a href="/help" {...helpProps}>Get help with {brand.name} <ArrowUpRight size={13} /></a></footer>
             </div>}
