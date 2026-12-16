@@ -303,7 +303,9 @@ Use simulated services. Check a pending payment, a confirmed payment and a rever
 
 ### Trace a pack request without a receipt
 
-Choose **Refresh purchase** and check **Previous purchases** in the original workspace. If there is no receipt, send the request reference, account reference and approximate time with time zone to the agency’s private support channel. Include the pack and quoted total if available. Never share a checkout URL, card details, password or key. Wait for support to reconcile the first request before paying again.
+**No purchase record in this backup** means there is no local order to refresh. The backup may predate checkout even when the current balance is positive. Do not ask the client to repeat payment. Collect the account reference, approximate time with time zone and any saved request or receipt reference privately. Ask the billing team to reconcile the original transaction and workspace credits. A balance alone cannot prove which order paid for them.
+
+If an order is listed, choose **Refresh purchase** or check **Previous purchases** in the original workspace. Include the pack and quoted total if available. Never share a checkout URL, card details, password or key. Wait for support to reconcile the first request before paying again.
 
 ## If something goes wrong
 

@@ -1384,6 +1384,66 @@ async function verifyPilotPayment(page,state,restart) {
   await page.getByLabel("Describe your new app").waitFor();
 }
 
+function signedPilotBackup(command,env,dir) {
+  const archive=join(dir,"archive");
+  const saved=JSON.parse(execFileSync(process.execPath,[...command,"backup",archive],{env,encoding:"utf8"}));
+  return {archive,saved};
+}
+
+async function verifyMissingPilotReceipt(page,state,origin,open) {
+  const closed=async tab=>{
+    assert.equal(await tab.getByRole("heading",{name:"Payment confirmed",exact:true}).count(),0);
+    assert.equal(await tab.getByText(state.purchaseId,{exact:true}).count(),0);
+    assert.equal(await whopLinks(tab).count(),0);
+    for(const label of ["Check original order","Refresh purchase","Continue on Whop","Buy existing pack",
+      "Create workspace","New app","Build your first app","Build app"]) assert.equal(await button(tab,label).count(),0,label);
+  };
+  const empty=async tab=>{
+    const {purchase,supervised}=await browserRead(tab,"/api/workspace/purchases");
+    assert.equal(purchase,null);
+    assert.deepEqual(supervised,{checkout:"closed",build:"closed",restored:true});
+    assert.deepEqual(await browserRead(tab,"/api/workspace/purchases?view=history"),{receipts:[],next:null});
+    const credits=await browserRead(tab,"/api/workspace/credits");
+    assert.equal(credits.creditAccount.teamId,78);
+    assert.equal(credits.balance.credits,1000);
+  };
+  await empty(page);
+  // A positive live balance doesn't imply an order exists in this older journal.
+  // The buyer must land here without having to find the account tab first.
+  const title="No purchase record in this backup";
+  const notice=page.getByRole("region",{name:title,exact:true});
+  await notice.getByRole("heading",{name:title,exact:true}).waitFor();
+  assert.match(await notice.innerText(),/Don’t pay again/);
+  assert.equal(await notice.getByRole("link",{name:"Get billing help",exact:true}).getAttribute("href"),"/help#restored-pilot");
+  await page.getByRole("region",{name:"Workspace credits",exact:true}).filter({hasText:/1,000/}).waitFor();
+  assert.equal(await button(page,"Credits & account").getAttribute("aria-current"),"page");
+  await closed(page);
+  await page.setViewportSize({width:390,height:844});
+  await notice.scrollIntoViewIfNeeded();
+  await snapshot(page,"agency-restored-missing-order");
+  await page.getByRole("button",{name:/^Your apps/}).click();
+  await page.getByRole("heading",{name:"No saved apps in this backup",exact:true}).waitFor();
+  assert.equal(await page.getByRole("heading",{name:"Draft a new idea"}).count(),0);
+  assert.equal(await page.getByLabel("Describe your new app").count(),0);
+  await closed(page);
+
+  // Even the real fixture's return reference cannot confirm a missing order.
+  const returned=await open(390);
+  await returned.goto(origin+"/workspace?purchase_id="+state.purchaseId);
+  await returned.getByRole("link",{name:"Continue securely"}).click();
+  const warning=returned.locator('#purchase-return-warning[role="alert"]');
+  await warning.getByRole("heading",{name:"Check your payment reference",exact:true}).waitFor();
+  assert.match(await warning.innerText(),/Don’t pay again/);
+  assert.equal(await receiptCard(returned).count(),0);
+  await empty(returned);
+  await closed(returned);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.calls.filter(p=>p==="partner/teams").length,1);
+  assert.equal(state.created,1);
+  assert.equal(state.builds,0);
+  assert.equal(state.publishes,0);
+}
+
 async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open}) {
   const withApp=restorePilot==="app";
   if(withApp) {
@@ -1407,8 +1467,7 @@ async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,
   // Keep the still-valid test approval in the environment deliberately. A
   // signed recovery copy must stay closed even after a fresh invitation.
   const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[...command,...args],{env,encoding:"utf8"}));
-  const archive=join(dir,"archive");
-  const saved=cli("backup",archive);
+  const {archive,saved}=state.beforePaymentBackup ?? signedPilotBackup(command,env,dir);
   assert.equal(saved.counts.verifiedCreators,1);
   assert.ok(saved.counts.activeSessions>=2);
   env.OPEN_OVERSKILL_DATA_DIR=join(dir,"restored");
@@ -1504,6 +1563,11 @@ async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,
   const home=await browserRead(page,"/api/workspace");
   assert.equal(home.user.id,before.user.id);
   assert.equal(home.provisioned,true);
+  if(restorePilot==="before-payment") {
+    assert.equal(home.setupStatus,"ready");
+    assert.deepEqual(home.apps,[]);
+    return verifyMissingPilotReceipt(page,state,origin,open);
+  }
   assert.deepEqual(home.limits.supervised,{checkout:"used",build:withApp?"used":"closed",restored:true});
   assert.deepEqual(home.apps.map(app=>[app.id,app.jobId]),before.apps.map(app=>[app.id,app.jobId]));
   await button(page,"Credits & account").click();
@@ -1538,7 +1602,7 @@ async function verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,
   } else {
     await snapshot(page,"agency-restored-client");
     await pilot.getByRole("link",{name:"Recovery help"}).click();
-    await page.locator("#restored-pilot").getByText(/A missing receipt/).waitFor();
+    await page.locator("#restored-pilot").getByText("No purchase record in this backup",{exact:true}).waitFor();
     await snapshot(page,"agency-recovery-help");
     await page.goto(origin+"/workspace");
     await heading.waitFor();
@@ -6234,9 +6298,14 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         const buyer=await browserRead(page,"/api/workspace");
         assert.equal(buyer.quizOnly,undefined);
         assert.deepEqual(buyer.limits.supervised,{checkout:"closed",build:"closed"});
+        if(restorePilot==="before-payment") {
+          assert.equal((await browserRead(page,"/api/workspace/purchases")).purchase,null);
+          assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
+        }
         await snapshot(page,"agency-quote-before-approval");
         await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
         await stop();
+        if(restorePilot==="before-payment") state.beforePaymentBackup=signedPilotBackup(command,env,dir);
         execFileSync(process.execPath,[...command,"check"],{env});
         checkPilotOffer(command,env,"offer_missing");
         const offer={teamId:78,packId:"fixture",credits:1000,priceCents:1000,
@@ -6699,3 +6768,4 @@ test("hosted agency private draft uses separate TLS origins and stops serving af
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
 test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
 test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));
+test("hosted agency signed restore before payment shows current credits without claiming an order",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"before-payment"}));

@@ -77,7 +77,8 @@ export default function Help() {
       <h2>What does “Restored pilot” mean?</h2>
       <p>Your agency has opened a copy of the builder from a backup. New workspaces, purchases, app builds, edits and publishing stay closed on this copy. An invitation or a positive balance won’t reopen them.</p>
       <p>If you see <strong>Check your original workspace</strong>, the backup may predate your first visit. Choose <strong>Copy reference</strong> and send it privately to your agency. Keep using the same account. <strong>Check workspace status</strong> checks this copy without starting setup.</p>
-      <p>Sign in with the original account after your agency confirms access. Check <strong>Your apps</strong> and <strong>Credits &amp; account</strong>. Choose <strong>Refresh purchase</strong> to check an existing order. A missing receipt here doesn’t mean the payment failed. Don’t buy another pack.</p>
+      <p>Sign in with the original account after your agency confirms access. Check <strong>Your apps</strong> and <strong>Credits &amp; account</strong>. If an order is listed, choose <strong>Refresh purchase</strong>.</p>
+      <p><strong>No purchase record in this backup</strong> means the saved copy has no order for this account. Your balance can include credits added later. It can’t confirm a specific payment. Don’t buy another pack. Keep your original confirmation.</p>
       <p>If anything is missing, send support your account reference, the approximate time and any app or receipt reference privately. Keep your original confirmation. Never share a login code, payment link or card number.</p>
     </section>
     <section className={s.section} id="negative-balance" tabIndex={-1}>
