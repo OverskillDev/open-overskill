@@ -204,6 +204,7 @@ test("invalid inputs, extra flags and credential-like fields stop before connect
     [[...port, "--workflow", "tour"], "{}"],
     [[...port, "--workflow", "website", "--workflow", "website"], JSON.stringify({ name: canary })],
     [[...port, "--workflow", "website"], "{}"],
+    [[...port, "--workflow", "website", "--apply"], '{"name":"Old","n\\u0061me":"New"}'],
     [[...port, "--workflow", "website"], JSON.stringify({ name: canary, support: "hello@example.invalid" })],
     [[...port, "--apply", "--apply"], "{}"],
     [[...port, "--host", canary], "{}"],

@@ -14,7 +14,7 @@ function serverCopy(t) {
   const copy = fs.mkdtempSync(join(tmpdir(), "agency-mcp-"));
   t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
   fs.mkdirSync(join(copy, "scripts"));
-  for (const file of ["agency-brand.mjs", "agency-mcp.mjs", "agent-quiz.mjs"]) {
+  for (const file of ["agency-brand.mjs", "agency-mcp.mjs", "agent-handoff.mjs", "agent-quiz.mjs"]) {
     fs.copyFileSync(join(root, "scripts", file), join(copy, "scripts", file));
   }
   fs.mkdirSync(join(copy, "lib"));
@@ -37,7 +37,7 @@ async function connect(t, mode, directory = root) {
   assert.equal(client.getNegotiatedProtocolVersion(), mode === "legacy" ? "2025-11-25" : mode.pin);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    "agency_capabilities", "plan_agency_setup", "prepare_agency_brand", "prepare_agency_quiz", "read_agency_guide",
+    "agency_capabilities", "plan_agency_setup", "prepare_agency_brand", "prepare_agency_handoff", "prepare_agency_quiz", "read_agency_guide",
   ]);
   for (const tool of tools) {
     assert.equal(tool.annotations.readOnlyHint, true);
@@ -159,20 +159,55 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
 
   test("MCP discovery separates Files only from Working demo before setup in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
-    assert.match(call.instructions, /agency_capabilities.*files-only.*prepare_agency_brand.*prepare_agency_quiz.*Working demo/);
+    assert.match(call.instructions, /agency_capabilities.*prepare_agency_handoff.*files-only.*Working demo/);
     const description = name => call.tools.find(tool => tool.name === name).description;
     assert.match(description("agency_capabilities"), /Files only.*Working demo/);
     assert.match(description("plan_agency_setup"), /local demo only.*Files only.*prepare_agency_brand.*prepare_agency_quiz/i);
     const { localDemo } = await call("agency_capabilities");
     const files = localDemo.find(step => step.startsWith("Files only"));
-    assert.match(files, /files-only.*brand.*prepare_agency_brand.*quiz.*prepare_agency_quiz.*structuredContent.*stop/i);
+    assert.match(files, /files-only.*prepare_agency_handoff.*before_setup.*structuredContent\.files\.brand.*structuredContent\.files\.quiz.*stop/i);
     assert.doesNotMatch(files, /plan_agency_setup|npm run|\/api\/|--apply/);
-    assert.match(localDemo.find(step => step.startsWith("Working demo")), /brand and quiz.*Use the website prompt.*unsaved, unassigned/i);
+    assert.match(localDemo.find(step => step.startsWith("Working demo")), /brand and quiz.*prepare_agency_handoff.*at_unassigned_draft.*Use the website prompt.*unsaved, unassigned/i);
     assert.ok(localDemo.some(step => /two-client tour.*separately requested/i.test(step)));
     const plan = await call("plan_agency_setup", { name: "Harborlight Studio" });
     assert.match(plan.prerequisites, /Files only.*stop before setup/i);
     assert.match(plan.walkthrough.join(" "), /Working demo.*website prompt.*workflow=website.*unsaved, unassigned/);
     await call("plan_agency_setup", { workflow: "files-only", name: "Harborlight Studio" }, true);
+  });
+
+  test("prepare_agency_handoff checks both parts before returning either in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const handoff = (json, error) => call("prepare_agency_handoff", { json }, error);
+    const brand = { name: "Café Studio" };
+    const quiz = {
+      title: "First workout", headline: "Find your class", question: "What do you enjoy?", cta: "Find times",
+      choices: [{ label: "Music", result: "Try a dance class." }, { label: "Weights", result: "Try strength training." }],
+    };
+    const files = { brand: await call("prepare_agency_brand", brand), quiz: await call("prepare_agency_quiz", quiz) };
+    for (const input of [{ brand, quiz }, { workflow: "files-only", brand, quiz }]) {
+      const json = JSON.stringify(input, null, 2);
+      const report = await handoff(json);
+      assert.deepEqual(report.files, files);
+      assert.equal(report.workflow, input.workflow || "website");
+      assert.equal(report.stop, input.workflow ? "before_setup" : "at_unassigned_draft");
+      const cli = execFileSync(process.execPath, [join(root, "scripts/agent-handoff.mjs")], {
+        cwd: tmpdir(), input: json, encoding: "utf8", env: { PATH: process.env.PATH },
+      });
+      assert.deepEqual(JSON.parse(cli), report);
+    }
+    for (const json of [
+      JSON.stringify({ workflow: "website", brand, quiz }),
+      JSON.stringify({ workflow: "files-only", brand, quiz, audience: marker }),
+      JSON.stringify({ brand: { name: marker }, quiz: { ...quiz, choices: [] } }),
+      JSON.stringify({ brand: { name: marker + "@example.invalid" }, quiz }),
+      JSON.stringify({ brand, quiz }).replace('"name":', '"name":"' + marker + '","name":'),
+    ]) {
+      const error = await handoff(json, true);
+      assert.equal(typeof error, "string");
+      assert.doesNotMatch(error, /open-overskill-(brand|quiz)|Café Studio|First workout/);
+    }
+    await handoff({ brand, quiz }, true);
+    await call("prepare_agency_handoff", { json: JSON.stringify({ brand, quiz }), apply: true }, true);
   });
 
   test("prepare_agency_brand returns only the portable CLI file in " + (mode.pin || mode), async t => {
@@ -294,6 +329,12 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.match(help, /Check your original workspace.*privately with the owner.*out of agent prompts.*cannot create a workspace/);
 
     assert.match(help, /No purchase record in this backup.*cannot prove payment or failure.*Don’t pay again.*out of agent tools/);
+    for (const guide of [help, skill]) {
+      assert.match(guide, /Payment pending.*open link after payment was submitted.*Refresh purchase.*unsure.*leave checkout closed.*Get billing help.*Only the buyer.*Never check that box or open checkout/);
+      assert.match(guide, /Review receipt.*Review credits.*no order is listed/);
+      assert.match(guide, /First build declined.*no new app.*Check your first build.*result is unknown.*Refresh saved apps/);
+      assert.match(guide, /(?:Don’t|Never) retry or pay again.*Review receipt.*Get billing help.*agency.*out of agent prompts/);
+    }
     assert.match(help, /Review updated quiz.*Links by answer.*Reuse a saved button.*Cancel.*Replace saved quiz.*Leave that choice to the client.*private links out of agent tools/);
     assert.match(skill, /Review updated quiz.*Never match by position or replace a client’s save.*Only the client who saved the quiz chooses the buttons and confirms.*Replace saved quiz/);
     assert.match(skill, /No purchase record in this backup.*cannot confirm.*without collecting order details/);

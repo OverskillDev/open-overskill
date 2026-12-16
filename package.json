@@ -33,6 +33,7 @@
     "test:customers": "node --test tests/customer-identity.test.cjs tests/customer-workspace.test.cjs",
     "test:e2e": "node --test tests/white-label.e2e.mjs tests/showcase.e2e.mjs tests/hosted-edge.e2e.mjs",
     "agent:brand": "node scripts/agent-brand.mjs",
+    "agent:handoff": "node scripts/agent-handoff.mjs",
     "agent:quiz": "node scripts/agent-quiz.mjs",
     "mcp": "node scripts/agency-mcp.mjs"
   },

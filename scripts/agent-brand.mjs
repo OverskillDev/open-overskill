@@ -23,7 +23,7 @@ function options(args) {
   return { apply, website, origin: new URL("http://127.0.0.1:" + (port || "3577")).origin };
 }
 
-async function readInput(exporting = false) {
+async function readInput() {
   if (process.stdin.isTTY) throw new Error();
   const chunks = [];
   let length = 0;
@@ -34,10 +34,10 @@ async function readInput(exporting = false) {
   }
   const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
   const input = JSON.parse(text);
-  // The export accepts one flat object. As in Admin's importer, a colon
+  // Every mode accepts one flat object. As in Admin's importer, a colon
   // outside a string must correspond to one distinct field after parsing.
-  if (exporting && (!input || typeof input !== "object" || Array.isArray(input) ||
-      text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1 !== Object.keys(input).length)) throw new Error();
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length - 1 !== Object.keys(input).length) throw new Error();
   return input;
 }
 
@@ -146,7 +146,7 @@ async function main() {
       error = "Use --export by itself to prepare a brand file.";
       if (args.length !== 1) throw new Error();
       error = "For brand export, provide name and only optional mark, assistant, welcome and customColor once each.";
-      process.stdout.write(prepareBrand(await readInput(true)));
+      process.stdout.write(prepareBrand(await readInput()));
       return;
     }
     const { apply, origin, website } = options(args);
