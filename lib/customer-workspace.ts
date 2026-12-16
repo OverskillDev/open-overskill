@@ -451,7 +451,7 @@ export function validBuildRequestId(value: unknown): value is string {
 
 // A pre-build draft confers no right to a withdrawn template. Only an existing
 // app can continue editing the creator's own saved copy.
-function campaignSource(user: CustomerRecord, custom: Personalization, existing?: CustomerApp) {
+function campaignSource(user: CustomerRecord, custom: Pick<Personalization, "id" | "version" | "routes">, existing?: CustomerApp) {
   const template = !existing && getCustomerStore().templates().find(t => t.id === custom.id);
   const source = template ? visibleTemplate(template, user.id) : existing?.campaign;
   if (!source || source.id !== custom.id || source.version !== custom.version) {
@@ -464,10 +464,14 @@ function campaignSource(user: CustomerRecord, custom: Personalization, existing?
 }
 
 export async function workspaceQuizDraft(req: Request, user: CustomerRecord, input: Record<string, unknown>) {
-  const { action, revision } = input;
-  const fields = action === "save" ? ["action", "revision", "campaign"] : ["action", "revision"];
-  if ((action !== "save" && action !== "resume" && action !== "discard") ||
+  const { action, revision, version } = input;
+  const review = action === "review_update";
+  const replace = action === "replace";
+  const fields = action === "save" || replace ? ["action", "revision", "campaign"] :
+    review ? ["action", "revision", "version"] : ["action", "revision"];
+  if ((action !== "save" && action !== "resume" && action !== "discard" && !review && !replace) ||
       (!validBuildRequestId(revision) && !(action === "save" && revision === null)) ||
+      (replace && !Object.hasOwn(input, "campaign")) ||
       Object.keys(input).some(key => !fields.includes(key))) {
     throw new PilotError(400, "invalid_input", "Choose a quiz draft action and its current revision.");
   }
@@ -480,20 +484,44 @@ export async function workspaceQuizDraft(req: Request, user: CustomerRecord, inp
     db.changeQuizDraft(user.id, revision, null);
     return { draft: null };
   }
-  const saved = action === "resume" ? db.quizDraft(user.id) : null;
-  if (action === "resume" && (!saved || saved.revision !== revision)) {
+  if (review || replace) db.assertQuizUpdateAllowed();
+  const saved = action === "save" ? null : db.quizDraft(user.id);
+  if (action !== "save" && (!saved || saved.revision !== revision)) {
     throw new PilotError(409, "draft_changed", "Your quiz draft changed. Refresh your workspace before continuing.");
   }
-  const campaign = quizDraftPersonalization(saved ? saved.campaign : input.campaign);
-  const template = campaignSource(user, campaign);
+  let proposal = action === "resume" ? saved?.campaign : input.campaign;
+  let updatedTemplate: CampaignTemplate | undefined;
+  let previousLinks: { cta: string; destination: string }[] | undefined;
+  if (review && saved) {
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+      throw new PilotError(400, "invalid_input", "Choose the new template version.");
+    }
+    const { id, business, color, destination, routes } = quizDraftPersonalization(saved.campaign);
+    updatedTemplate = campaignSource(user, { id, version });
+    proposal = { id, version, business, color, destination, question: updatedTemplate.question };
+    // The agency may have reordered or replaced the answers. Show the client's
+    // custom links for reference only, with no assignment to the new choices.
+    previousLinks = routes?.flatMap(route => route ? [route] : []);
+  }
+  const campaign = quizDraftPersonalization(proposal);
+  if ((review || replace) && saved) {
+    if (campaign.id !== saved.campaign.id) {
+      throw new PilotError(409, "draft_changed", "Your quiz draft changed. Refresh your workspace before continuing.");
+    }
+    if (campaign.version <= saved.campaign.version) {
+      throw new PilotError(409, "stale_template", "Choose a newer version of your saved quiz.");
+    }
+  }
+  const template = updatedTemplate ?? campaignSource(user, campaign);
   const secrets = [session.creatorKey || "", process.env.OVERSKILL_PARTNER_API_KEY || "", process.env.OPEN_OVERSKILL_OPERATOR_TOKEN || ""];
-  const content = { template, campaign };
+  const content = { template, campaign, ...(review && { update: true }),
+    ...(previousLinks?.length && { previousLinks }) };
   if (JSON.stringify(redactSecrets(content, secrets)) !== JSON.stringify(content)) {
     throw new PilotError(400, "invalid_campaign", "Use public quiz text and links without credentials.");
   }
-  const draft = saved ?? db.changeQuizDraft(user.id, revision, campaign);
+  const draft = saved && !replace ? saved : db.changeQuizDraft(user.id, revision, campaign, replace);
   if (!draft) throw new PilotError(409, "draft_changed", "Your quiz draft changed. Refresh your workspace before continuing.");
-  return { draft: { revision: draft.revision, template, campaign } };
+  return { draft: { revision: draft.revision, ...content } };
 }
 
 async function verifyLite(session: PilotSession, appId:string, unpublished:boolean) {

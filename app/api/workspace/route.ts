@@ -29,13 +29,17 @@ export async function GET(req: Request) {
     const templates = await workspaceLibrary(req, user, builderAccess);
     // A library refresh does not need to load the client's app history.
     const home = view === "templates" ? workspaceSummary(requireCustomer(req)) : workspaceHome(requireCustomer(req), req);
-    // Keep the private fields for explicit resume. A withdrawn template
+    // Keep the private fields for explicit resume or review. A withdrawn template
     // exposes only the revision needed to discard the saved quiz.
+    const db = getCustomerStore();
     const saved = builderAccess === "active" && home.provisioned && !home.administratorOnly &&
-      !home.limits.paused && !home.credential?.expired ? getCustomerStore().quizDraft(user.id) : null;
-    const current = saved && templates.find(t => t.id === saved.campaign.id && t.version === saved.campaign.version);
+      !home.limits.paused && !home.credential?.expired ? db.quizDraft(user.id) : null;
+    const shared = saved && templates.find(t => t.id === saved.campaign.id);
+    const current = saved && shared?.version === saved.campaign.version ? shared : undefined;
+    const update = saved && shared && shared.version > saved.campaign.version && !db.restoredPilot
+      ? { title: shared.title, version: shared.version } : undefined;
     const library = { templates, builderAccess,
-      ...(saved && { quizDraft: { revision: saved.revision, title: current?.title,
+      ...(saved && { quizDraft: { revision: saved.revision, title: current?.title, update,
         ...(current && saved.campaign.destination === "" && { needsDestination: true }) } }) };
     if (view === "templates") return customerResponse({ ...library, limits: home.limits,
       ...(home.credential?.expired && { credentialExpired: true }) });

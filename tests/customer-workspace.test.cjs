@@ -3686,6 +3686,155 @@ function liveQuiz(t) {
   return {...client,campaign:quizPersonalization(client.db.templates()[0])};
 }
 
+test('quiz draft review keeps the client’s main link and leaves reordered answers unassigned until an explicit save',async t=>{
+  const client=liveQuiz(t), {db,user,campaign,req}=client;
+  const post=async body=>(await postQuizDraft(client,body)).json();
+  const {draft:{revision}}=await post({action:'save',revision:null,campaign});
+  const limits=db.workspaceLimits(user.id);
+  const usage=t.mock.method(provider,'getUsage'), credits=t.mock.method(provider,'getCreatorUsage');
+  const save=t.mock.method(db,'changeQuizDraft');
+  const submissions=[];
+  provider.generate=async(session,body)=>{
+    submissions.push(JSON.parse(body.prompt.split('\n').at(-1)));
+    return {ok:true,status:202,json:{app_id:'updated-quiz',job_id:'first'}};
+  };
+  const update={...quiz,title:'Service match',question:'Which service interests you?',choices:quiz.choices.toReversed()};
+  db.updateOperator(user.id,1,{...publishQuiz(1,[user.id],update),reference:{id:campaign.id,version:1}});
+  for (const suffix of ['', '?view=templates']) {
+    const response=await homeRoute.GET(new Request(req.url+suffix,{headers:req.headers}));
+    const summary=await response.json();
+    assert.deepEqual(summary.quizDraft,{revision,update:{title:update.title,version:2}});
+    assert.doesNotMatch(JSON.stringify(summary),/Fern & Co|Which project|funnel\.example|book\.example|previousLinks/);
+  }
+  const review={action:'review_update',revision,version:2};
+  const template={...update,id:campaign.id,version:2};
+  const proposed=params(template,{question:update.question});
+  const response=await postQuizDraft(client,review);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await response.json(),{draft:{revision,template,campaign:proposed,update:true,previousLinks:[campaign.routes[1]]}});
+  assert.equal(save.mock.callCount(),0);
+  assert.equal(usage.mock.callCount()+credits.mock.callCount(),0);
+  assert.equal((await post({action:'resume',revision})).code,'stale_template');
+  assert.equal((await post({action:'save',revision,campaign})).code,'stale_template');
+  assert.equal((await post({action:'save',revision,campaign:proposed})).code,'draft_changed');
+  const build=async(campaign,draftRevision)=>(await postBuild(client,{requestId:crypto.randomUUID(),campaign,draftRevision})).json();
+  assert.equal((await build(campaign,revision)).code,'stale_template');
+  assert.equal((await build(proposed,revision)).code,'draft_changed');
+  assert.deepEqual(db.quizDraft(user.id),{revision,campaign});
+  assert.deepEqual(submissions,[]);
+
+  const reads=usage.mock.callCount()+credits.mock.callCount();
+  const edited={...proposed,question:'Which service should we book?',routes:[{cta:'Plan a launch',destination:'https://new.example.com/launch'},null]};
+  const replace={action:'replace',revision,campaign:edited};
+  const attempts=await Promise.all([post(replace),post(replace)]);
+  const saved=attempts.find(result=>result.draft)?.draft;
+  assert.equal(attempts.filter(result=>result.code==='draft_changed').length,1);
+  assert.ok(saved && saved.revision!==revision);
+  assert.deepEqual(saved,{revision:saved.revision,template,campaign:edited});
+  assert.equal((await post(review)).code,'draft_changed');
+  assert.equal((await post({...replace,revision:saved.revision})).code,'stale_template');
+  assert.equal(usage.mock.callCount()+credits.mock.callCount(),reads);
+  assert.deepEqual(db.workspaceLimits(user.id),limits);
+  assert.equal(db.latestPurchase(user.id),undefined);
+  assert.deepEqual(db.listApps(user.id),[]);
+  const reopened=restartStore(db);
+  assert.deepEqual(await post({action:'resume',revision:saved.revision}),{draft:saved});
+  const {app}=await build(edited,saved.revision);
+  assert.deepEqual(app.campaign.routes,edited.routes);
+  assert.equal(submissions.length,1);
+  assert.deepEqual(submissions[0].choices,update.choices);
+  assert.deepEqual(submissions[0].routes,edited.routes);
+  assert.doesNotMatch(JSON.stringify(submissions),/funnel\.example|Which project/);
+  assert.equal(reopened.quizDraft(user.id),null);
+  assert.equal(reopened.workspaceLimits(user.id).builds,1);
+});
+
+test('quiz draft replacement requires the latest shared version of the same quiz and preserves a blank main link',async()=>{
+  const owner=await demo('alice'), client=await demo('bob'), peer=await demo('cara');
+  const manage=body=>admin(owner.req,owner.user,body);
+  const post=async(body,who=client)=>(await postQuizDraft(who,body)).json();
+  const [template]=(await manage(publishQuiz(0))).templates;
+  const {id}=template, campaign=params(template,{question:'Start here?',destination:''});
+  const {draft:{revision}}=await post({action:'save',revision:null,campaign});
+  const review={action:'review_update',revision,version:2};
+  await manage({...publishQuiz(1),id,version:1});
+  const {draft}=await post(review);
+  assert.equal(draft.campaign.destination,'');
+  assert.ok(!Object.hasOwn(draft,'previousLinks'));
+  const replace={action:'replace',revision,campaign:draft.campaign};
+  for(const body of [review,replace]) assert.equal((await post(body,peer)).code,'draft_changed');
+  for(const body of [{...review,version:0},{...review,version:'2'},{...review,campaign},{...replace,revision:null},
+    {...replace,campaign:{...draft.campaign,routes:[null]}},{...replace,campaign:{...draft.campaign,destination:'invalid'}}]) {
+    assert.equal((await postQuizDraft(client,body)).status,400);
+  }
+  await manage({...publishQuiz(2),id,version:2});
+  for(const body of [review,replace]) assert.equal((await post(body)).code,'stale_template');
+  const {draft:latest}=await post({...review,version:3});
+  const other=(await manage(publishQuiz(3,null,{...quiz,title:'Other quiz'}))).templates.find(t=>t.id!==id);
+  assert.equal((await post({...replace,campaign:params(other,{question:other.question})})).code,'draft_changed');
+  const {draft:saved}=await post({...replace,campaign:latest.campaign});
+  assert.deepEqual((await (await homeRoute.GET(client.req)).json()).quizDraft,{revision:saved.revision,title:quiz.title,needsDestination:true});
+  assert.equal((await postBuild(client,{campaign:saved.campaign,draftRevision:saved.revision,requestId:crypto.randomUUID()})).status,400);
+  assert.deepEqual(await post({action:'resume',revision:saved.revision}),{draft:saved});
+});
+
+test('quiz draft update rechecks the plan, pause, reassignment and withdrawal before returning or replacing any private fields',async t=>{
+  const client=liveQuiz(t), {db,user,campaign}=client;
+  const peer=db.upsertIdentity({issuer:user.issuer,subject:'other',emailVerified:true,name:'Other'});
+  const {draft:{revision}}=await (await postQuizDraft(client,{action:'save',revision:null,campaign})).json();
+  const publish=(version,recipients)=>db.updateOperator(peer.id,db.operatorSettings().revision,
+    {...publishQuiz(0,recipients),reference:{id:campaign.id,version}});
+  publish(1,[user.id]);
+  async function denied(version,code,summary) {
+    assert.deepEqual((await (await homeRoute.GET(client.req)).json()).quizDraft,summary);
+    for(const body of [{action:'review_update',revision,version},{action:'replace',revision,campaign:{...campaign,version}}]) {
+      const response=await (await postQuizDraft(client,body)).json();
+      assert.equal(response.code,code);
+      assert.doesNotMatch(JSON.stringify(response),/Fern & Co|Which project|funnel\.example|book\.example/);
+    }
+    assert.deepEqual(db.quizDraft(user.id),{revision,campaign});
+  }
+  const access=provider.whiteLabelAccess;
+  provider.whiteLabelAccess=async()=>({ok:true,json:{...(await access()).json,status:'approval_required',provisioning_enabled:false}});
+  await denied(2,'operator_inactive');
+  provider.whiteLabelAccess=access;
+  db.updateOperator(peer.id,2,{target:user.id,paused:true});
+  await denied(2,'creator_paused');
+  db.updateOperator(peer.id,3,{target:user.id,paused:false});
+  // The owner reassigns this quiz after the request checks, just before the write lock.
+  const original=db.changeQuizDraft;
+  const pending=t.mock.method(db,'changeQuizDraft',function(...args){
+    publish(2,[peer.id]);
+    return original.apply(this,args);
+  });
+  const replace={action:'replace',revision,campaign:{...campaign,version:2}};
+  assert.equal((await (await postQuizDraft(client,replace)).json()).code,'stale_template');
+  assert.equal(pending.mock.callCount(),1);
+  pending.mock.restore();
+  await denied(3,'stale_template',{revision});
+  db.updateOperator(peer.id,5,{action:'withdraw',reference:{id:campaign.id,version:3}});
+  await denied(3,'stale_template',{revision});
+});
+
+test('quiz draft updates stay closed on a restored agency copy, including a review opened before restore',async t=>{
+  const {db,owner,buyer,calls}=supervisedAgency(t,true);
+  const post=async body=>(await quizDraftRoute.POST(buyer.post('quiz-draft',body))).json();
+  const publish=change=>db.updateOperator(owner.id,db.operatorSettings().revision,{...publishQuiz(0,[buyer.user.id]),...change});
+  publish({});
+  const campaign=quizPersonalization(db.templates()[0]);
+  const {draft:{revision}}=await post({action:'save',revision:null,campaign});
+  publish({reference:{id:campaign.id,version:1}});
+  const review={action:'review_update',revision,version:2};
+  const {draft}=await post(review);
+  assert.ok(draft.update);
+  assert.ok(db.claimOperation(owner.id,'supervised-restored-v1'));
+  const restored=restartStore(db);
+  assert.deepEqual((await (await homeRoute.GET(buyer.req)).json()).quizDraft,{revision});
+  for (const body of [review,{action:'replace',revision,campaign:draft.campaign}]) assert.equal((await post(body)).code,'pilot_restored');
+  assert.deepEqual(restored.quizDraft(buyer.user.id),{revision,campaign});
+  assert.deepEqual(calls,{orders:[],builds:[],reads:[],published:0});
+});
+
 test('a missing main link never spends credits, even with custom routes, and can be completed on return',async t=>{
   const client=liveQuiz(t), {db,user,campaign}=client;
   const limits=db.workspaceLimits(user.id);

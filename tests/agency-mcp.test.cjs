@@ -235,6 +235,8 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
     assert.match(help, /Check your original workspace.*privately with the owner.*out of agent prompts.*cannot create a workspace/);
 
     assert.match(help, /No purchase record in this backup.*cannot prove payment or failure.*Don’t pay again.*out of agent tools/);
+    assert.match(help, /Review updated quiz.*Links by answer.*Reuse a saved button.*Cancel.*Replace saved quiz.*Leave that choice to the client.*private links out of agent tools/);
+    assert.match(skill, /Review updated quiz.*Never match by position or replace a client’s save/);
     assert.match(skill, /No purchase record in this backup.*cannot confirm.*without collecting order details/);
     assert.match(skill, /Reinviting cannot create a workspace.*Never accept an account reference/);
     assert.match(help, /Check your invitation.*same verified account.*fresh sign-in.*Continue securely/);

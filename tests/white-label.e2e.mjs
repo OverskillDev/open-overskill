@@ -4928,6 +4928,148 @@ async function verifyConcurrentQuiz(owner,page,origin) {
 
 test("a client can compare stale quiz drafts and app edits without replaying a build or reverting a newer booking link",t=>run(t,{scenario:verifyConcurrentQuiz}));
 
+test("a client reviews an updated quiz and reassigns a saved button only after checking the new answers",t=>
+  run(t,{scenario:verifyUpdatedQuiz}));
+async function verifyUpdatedQuiz(owner,page,origin) {
+  const title="First appointment", business="Cedar Fitness";
+  const question="Which class fits your schedule?", updated="How can we help you get started?";
+  const main="https://book.example.com/cedar", special="https://book.example.com/intro";
+  const cta="Book an introduction";
+  const home=()=>browserRead(page,"/api/workspace");
+  const modal=page.getByRole("dialog");
+  const field=name=>modal.getByLabel(name,{exact:true});
+  const review=button(page,"Review updated quiz");
+  const posts=[],drafts=[];
+  page.on("request",req=>{
+    if(req.method()!=="POST") return;
+    const path=new URL(req.url()).pathname;
+    if(path==="/api/workspace/quiz-draft") drafts.push(req.postDataJSON());
+    else if(path.startsWith("/api/workspace/")) posts.push(path);
+  });
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+title).click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+title).waitFor();
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  await button(page,"Use "+title).click();
+  const [original]=(await home()).templates;
+  assert.equal(original.version,1);
+  const [first,second,third]=original.choices;
+  const custom=choice=>field("Custom link for "+choice.label);
+  const url=field("Booking or funnel URL");
+  const color=modal.getByRole("radio",{name:"Peach",exact:true});
+  await field("Business name").fill(business);
+  await field("Question").fill(question);
+  await color.check();
+  await url.fill(main);
+  await button(modal,"Links by answer").click();
+  await custom(first).check();
+  await field("Button text for "+first.label).fill(cta);
+  await field("URL for "+first.label).fill(special);
+  await button(modal,"Save for later").click();
+  await button(page,"Resume quiz").waitFor();
+  const saved=await home();
+  assert.deepEqual(drafts[0].campaign.routes,[{cta,destination:special},null,null]);
+
+  // The agency moves the first answer. Reusing links by position would
+  // now send someone who chose the second answer to the wrong calendar.
+  await button(owner,"Edit "+title).click();
+  await owner.getByLabel("Question",{exact:true}).fill(updated);
+  const choices=[second,first,third];
+  for(const [i,item] of choices.slice(0,2).entries()) {
+    await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(item.label);
+    await owner.getByRole("textbox",{name:"Result "+(i+1)}).fill(item.result);
+  }
+  await button(owner,"Publish version 2").click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  await page.reload();
+  await review.waitFor();
+  const current=await home();
+  assert.equal(current.quizDraft.revision,saved.quizDraft.revision);
+  assert.deepEqual(current.quizDraft.update,{title,version:2});
+  assert.deepEqual(current.templates,[{...original,version:2,question:updated,choices}]);
+  for(const value of [question,main,special,business]) assert.ok(!JSON.stringify(current).includes(value));
+  await snapshot(page,"quiz-update-offer-mobile");
+
+  const preview=modal.getByRole("region",{name:"Campaign preview"});
+  async function checkFields() {
+    assert.equal(await field("Business name").inputValue(),business);
+    assert.equal(await field("Question").inputValue(),updated);
+    assert.ok(await color.isChecked());
+    assert.equal(await url.inputValue(),main);
+    const labels=await preview.getByRole("button").allTextContents();
+    assert.deepEqual(labels.map(t=>t.trim()),choices.map(c=>c.label));
+  }
+  async function openReview() {
+    await review.click();
+    await modal.getByRole("heading",{name:"Review updated quiz",exact:true}).waitFor();
+    await checkFields();
+    assert.equal(await modal.getByRole("button",{name:/^(Build|Buy|Purchase|Checkout|Check out|Save & review credits)\b/i}).count(),0);
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await button(modal,"Links by answer").click();
+    for(const item of choices) assert.equal(await custom(item).isChecked(),false);
+    for(const item of choices) {
+      await button(preview,item.label).click();
+      await preview.getByText(item.result,{exact:true}).waitFor();
+      assert.equal(await preview.locator("small").innerText(),main);
+    }
+  }
+  await openReview();
+  await field("Business name").fill("Unsaved preview");
+  await button(modal,"Cancel").click();
+  await modal.waitFor({state:"hidden"});
+  await review.waitFor();
+  assert.deepEqual((await home()).quizDraft,current.quizDraft);
+  const readUpdate={action:"review_update",revision:saved.quizDraft.revision,version:2};
+  assert.deepEqual(drafts.slice(1),[readUpdate]);
+  await page.reload();
+  await openReview();
+  await custom(first).check();
+  assert.equal(await field("URL for "+first.label).inputValue(),"");
+  await field("Saved button for "+first.label).selectOption("0");
+  assert.equal(await field("Saved button for "+first.label).inputValue(),"0");
+  assert.equal(await field("URL for "+first.label).inputValue(),special);
+  assert.equal(await field("Button text for "+first.label).inputValue(),cta);
+  assert.equal(await custom(second).isChecked(),false);
+  assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await snapshot(page,"quiz-update-reassign-mobile");
+  assert.deepEqual((await home()).quizDraft,current.quizDraft);
+  await button(modal,"Replace saved quiz").click();
+  await modal.waitFor({state:"hidden"});
+  await button(page,"Resume quiz").waitFor();
+  assert.equal(await review.count(),0);
+  const replaced=await home();
+  assert.notEqual(replaced.quizDraft.revision,saved.quizDraft.revision);
+  assert.equal(replaced.quizDraft.update,undefined);
+  const replacement={action:"replace",revision:saved.quizDraft.revision,campaign:{
+    id:original.id,version:2,business,question:updated,color:"peach",destination:main,
+    routes:[null,{cta,destination:special},null],
+  }};
+  assert.deepEqual(drafts.slice(1),[readUpdate,readUpdate,replacement]);
+  await page.reload();
+  await button(page,"Resume quiz").click();
+  await modal.getByRole("heading",{name:"Resume your quiz",exact:true}).waitFor();
+  await checkFields();
+  assert.ok(await custom(first).isChecked());
+  assert.equal(await custom(second).isChecked(),false);
+  for(const item of choices) {
+    await button(preview,item.label).click();
+    await preview.getByText(item.result,{exact:true}).waitFor();
+    assert.equal(await preview.locator("small").innerText(),item===first ? special : main);
+    await preview.getByText(item===first ? cta : original.cta,{exact:true}).waitFor();
+  }
+  const after=await home();
+  assert.deepEqual(after.quizDraft,replaced.quizDraft);
+  assert.equal(after.limits.apps,0);
+  assert.equal(after.limits.builds,0);
+  assert.deepEqual(drafts.slice(1),[readUpdate,readUpdate,replacement,{action:"resume",revision:replaced.quizDraft.revision}]);
+  assert.deepEqual(posts,["/api/workspace/provision"]);
+}
+
 async function verifyAgencyRepublish(owner,page,origin,open) {
   const name="Northwind Design", template="Consultation quiz";
   const first="Which service would you like to book?", next="Which package fits your project?";
