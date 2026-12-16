@@ -495,6 +495,21 @@ export class CustomerStore {
       this.db.prepare("DELETE FROM operator_templates WHERE id=?").run(change.reference.id);
       return `Withdrew ${previous!.title} v${previous!.version}`;
     }
+    if (change.action === "extend_audience") {
+      // Keep the content version pinned by unbuilt quizzes. Only additions are
+      // safe here. A removal must still retire the old version, even if the
+      // owner later shares the template with the same client again.
+      const next = change.recipients;
+      if (!previous?.recipients || (next !== null && (
+        next.length <= previous.recipients.length || !previous.recipients.every(id => next.includes(id)) ||
+        !this.currentClients(next, true)
+      ))) {
+        throw new PilotError(400, "invalid_audience", "Keep the existing clients and add at least one more active recipient.");
+      }
+      this.db.prepare("UPDATE operator_templates SET recipients=? WHERE id=? AND version=?")
+        .run(next && JSON.stringify(next), previous.id, previous.version);
+      return `Expanded audience for ${previous.title} v${previous.version}`;
+    }
     if (!previous && library.length >= 25) throw new PilotError(409, "template_limit", "Withdraw a template before adding another. The library holds 25.");
     const titleKey = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
     if (library.some(item => item.id !== previous?.id && titleKey(item.title) === titleKey(change.content.title))) {

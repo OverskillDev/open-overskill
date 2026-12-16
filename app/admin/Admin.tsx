@@ -215,7 +215,7 @@ async function request(path: string, id?: string, data?: object) {
       throw new InvalidSettings(message+" Your changes are still in this tab.");
     }
   }
-  if (!response.ok && data && "action" in data && data.action === "template") {
+  if (!response.ok && data && "action" in data && (data.action === "template" || data.action === "extend_audience")) {
     if (response.status === 400 && body.code === "invalid_audience") {
       throw new InvalidTemplate("This quiz wasn’t published. Refresh accounts, check each reference and remove unavailable recipients. Your wording is still in this tab.");
     }

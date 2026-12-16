@@ -210,7 +210,9 @@ export async function operatorRequest(req: Request) {
         body.logoPixels === null ? undefined : encodeLogo(body.logoPixels);
       if (logo) next.logo = logo;
       db.updateOperator(user.id, revision, next);
-    } else if (body.action === "template" || body.action === "withdraw") db.updateOperator(user.id,revision,templateChange(body));
+    } else if (body.action === "template" || body.action === "extend_audience" || body.action === "withdraw") {
+      db.updateOperator(user.id,revision,templateChange(body));
+    }
     else if (invitation) db.updateOperator(user.id,revision,invitation);
     else if ((body.action === "lookup" || body.action === "recover") && typeof body.target === "string") {
       await reconcile(req,user,body.target,body.action,revision);

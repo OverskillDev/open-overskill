@@ -6,6 +6,7 @@ type Reference = Pick<CampaignTemplate, "id" | "version">;
 export type Personalization = Pick<CampaignCopy, "business" | "color" | "destination" | "routes"> & Reference & { question?: string };
 export type TemplateChange =
   | { action: "withdraw"; reference: Reference }
+  | { action: "extend_audience"; reference: Reference; recipients: string[] | null }
   | { action: "template"; reference?: Reference; content: CampaignContent; recipients: string[] | null };
 
 function fields(input: unknown, keys: string[]) {
@@ -38,13 +39,15 @@ function reference(data: Record<string, unknown>): Reference {
 export function templateChange(body: Record<string, unknown>): TemplateChange {
   const keys = ["action", "revision", "id", "version"];
   if (body.action === "withdraw") return { action: "withdraw", reference: reference(fields(body, keys)) };
-  fields(body, [...keys, "content", "recipients"]);
+  const sharing = body.action === "extend_audience";
+  fields(body, sharing ? [...keys, "recipients"] : [...keys, "content", "recipients"]);
   const { recipients } = body;
   if (recipients !== null && (!Array.isArray(recipients) || !recipients.length || recipients.length > 100 ||
       recipients.some(id => typeof id !== "string" || !(uuid.test(id) || pendingRecipient.test(id))) ||
       new Set(recipients).size !== recipients.length)) {
     throw new PilotError(400, "invalid_audience", "Choose all active creators or select 1 to 100 different accounts.");
   }
+  if (sharing) return { action: "extend_audience", reference: reference(body), recipients };
   try {
     const content = validateQuizContent(body.content);
     return {

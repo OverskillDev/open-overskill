@@ -855,6 +855,53 @@ test('reserving a quiz creates no client and only the invited verified identity 
   assert.deepEqual(again.templates,linked.templates);
 });
 
+for(const revoke of [false,true]) test('extending a quiz audience binds the added invitation to its first sign-in, revoked: '+revoke,async()=>{
+  const {read,change,invite,publish,refused,slot}=await templatePilot();
+  const {visibleTemplate}=require(path.join(output,'lib/campaigns.js'));
+  const [a,b]=managedRoster;
+  await invite(a.label,true);
+  const client=await signIn(a.subject);
+  const posted=await publish((await read()).revision,[client.id]);
+  assert.equal(posted.status,200);
+  const [original]=(await posted.json()).templates;
+  const {id,version}=original;
+  const quiz=visibleTemplate(original,client.id);
+  await invite(b.label,true);
+  const before=await read();
+  const pending=slot(before,b).pendingRecipient;
+  const extend={action:'extend_audience',revision:before.revision,id,version,recipients:[client.id,pending]};
+  await refused(await change(extend,client),403,'operator_required');
+  await refused(await change({...extend,recipients:[client.id,slot(before,b).ref]}),400,'invalid_audience');
+  const response=await change(extend);
+  assert.equal(response.status,200);
+  const waiting=await response.json();
+  assert.equal(waiting.revision,before.revision+1);
+  assert.equal(waiting.total,before.total);
+  assert.equal(slot(waiting,b).memberId,undefined);
+  assert.deepEqual(waiting.templates,[{...original,recipients:[client.id,pending]}]);
+  assert.deepEqual(visibleTemplate(waiting.templates[0],client.id),quiz);
+  if(revoke) {
+    const login=await startSignIn(b.subject);
+    await invite(b.label,false);
+    await invite(b.label,true);
+    await assertNoLogin(login);
+    const renewed=await read();
+    const replacement=slot(renewed,b).pendingRecipient;
+    assert.notEqual(replacement,pending);
+    await refused(await change({...extend,revision:renewed.revision,recipients:[client.id,replacement]}),400,'invalid_audience');
+  }
+  const peer=await signIn(b.subject);
+  const after=await read();
+  assert.notEqual(peer.id,client.id);
+  assert.equal(slot(after,b).memberId,peer.id);
+  assert.deepEqual(after.templates,[{...original,recipients:[client.id,revoke?pending:peer.id]}]);
+  assert.deepEqual(visibleTemplate(after.templates[0],client.id),quiz);
+  assert.deepEqual(visibleTemplate(after.templates[0],peer.id),revoke?undefined:quiz);
+  await refused(await change({...extend,revision:waiting.revision,recipients:null}),409,'stale_settings');
+  assert.equal(getCustomerStore().getCreator(peer.id).state,'unprovisioned');
+  assert.deepEqual(guardedWorkspace.calls,[]);
+});
+
 test('revoking a pending quiz before sign-in requires a fresh selection even for the same client',async()=>{
   const {read,invite,publish,refused,slot}=await templatePilot();
   const [a]=managedRoster;

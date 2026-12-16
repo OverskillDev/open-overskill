@@ -47,6 +47,8 @@ Follow `EXAMPLES.md`. Edit a sample quiz, download the original offline file and
 
 For a custom quiz, **Admin → Templates → Import quiz** opens an unsaved draft with no audience. Check the wording, then wait for owner approval and verify each full account reference before sharing.
 
+When the owner wants to add a client to an existing quiz, read **Share agency templates** in `WHITE_LABEL.md`. Explain how **Share version 1** preserves unfinished quizzes. A replacement version interrupts them. Leave the selection and confirmation to the owner.
+
 On an approved current installation, the owner can choose **Admin → Builder → Move a brand between builders → Import both files**. Select `builder-brand.json` and the `.quiz.json` file. If the brand changes, choose **Use in preview**, check the appearance and choose **Save changes**. For either path, choose **Review quiz**. Confirm no audience is selected. Older versions have separate **Import brand** and **Templates → Import quiz** actions. Leave hosted access and sharing with the owner.
 
 For **Verify your email** or **Check your invitation**, start with **Help a verified client sign in** in `SETUP_WITH_AN_AGENT.md`. Read **Invite the first agency clients** and **When access changes** in `CUSTOMER_AUTH.md`. Explain provider enrollment, private application-specific subject confirmation, host setup, owner invitation, then a fresh sign-in. Only **Create workspace** requests the new workspace. Never ask for identity values or email links. Changing either client identity or the buyer blocks a supervised restart. Preserve the original settings and volume and refer account changes to the host.
