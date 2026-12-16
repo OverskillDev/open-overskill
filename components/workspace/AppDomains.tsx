@@ -74,7 +74,12 @@ export function PreviousRelease({ appId, appName, jobId, customerId, disabled, d
 
   return <>
     <button type="button" className={styles.trigger} disabled={disabled}
-      onClick={() => { dialog.current?.showModal(); void check(); }} aria-haspopup="dialog">
+      onClick={event => {
+        // WebKit leaves pointer-clicked buttons unfocused. Give the dialog a return target.
+        event.currentTarget.focus({ preventScroll: true });
+        dialog.current?.showModal();
+        void check();
+      }} aria-haspopup="dialog">
       <Globe2 size={14} />{demo ? "Check demo site" : "Check live site"}
     </button>
     <dialog className={styles.dialog} ref={dialog} aria-labelledby={title} onClose={() => {
@@ -210,11 +215,12 @@ export function AppDomains({ appId, appName, customerId, disabled, request }: Pr
     }
   }
 
-  function open() {
+  function open(trigger: HTMLButtonElement) {
     running.current?.abort();
     running.current = null;
     setSnapshot(null);
     switchPanel("details");
+    trigger.focus({ preventScroll: true });
     dialog.current?.showModal();
     void load();
   }
@@ -226,7 +232,7 @@ export function AppDomains({ appId, appName, customerId, disabled, request }: Pr
   const adding = view?.canAdd && (!selected || panel === "add");
   const removing = selected && panel === "remove";
   return <>
-    <button type="button" className={styles.trigger} disabled={disabled} onClick={open} aria-haspopup="dialog">
+    <button type="button" className={styles.trigger} disabled={disabled} onClick={event => open(event.currentTarget)} aria-haspopup="dialog">
       <Globe2 size={14} />Custom domains
     </button>
     <dialog ref={dialog} className={styles.dialog} aria-labelledby={title} onClose={() => {

@@ -1,7 +1,7 @@
 // Run against a production build. Only ephemeral loopback services and synthetic identities.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { request } from "node:http";
 import { createServer as https, request as tlsRequest } from "node:https";
 import { createServer as tcp } from "node:net";
@@ -4666,6 +4666,8 @@ async function verifyAgencyRepublish(owner,page,origin,open) {
   await button(domainEditor,"Simulate verification").click();
   await domainEditor.getByText("Active",{exact:true}).waitFor();
   await button(domainEditor,"Close domains").click();
+  await domainEditor.waitFor({state:"hidden"});
+  assert.ok(await button(editor,"Custom domains").evaluate(node=>document.activeElement===node));
   const original=await published();
   assert.ok(original.includes(first) && original.includes(booking));
   await button(editor,"Edit campaign").click();
@@ -4699,6 +4701,8 @@ async function verifyAgencyRepublish(owner,page,origin,open) {
   await site.getByText("quiz.northwind.test",{exact:true}).waitFor();
   await snapshot(editor,"agency-saved-domain-mobile");
   await button(site,"Close site check").click();
+  await site.waitFor({state:"hidden"});
+  assert.ok(await checkSite.evaluate(node=>document.activeElement===node));
   await editor.setViewportSize({width:1360,height:920});
   const checkUrl=origin+path+"/domains?previousFor="+encodeURIComponent(updated.app.jobId);
   for(const suffix of ["&domainId=1","&previousFor=another"]) {
@@ -4746,9 +4750,16 @@ async function verifyAgencyRepublish(owner,page,origin,open) {
   const replacement=await published();
   assert.ok(replacement.includes(next) && replacement.includes(funnel));
   assert.ok(!replacement.includes(first) && !replacement.includes(booking));
-  await visitor.reload();
-  await visitor.getByText(next,{exact:true}).waitFor();
-  assert.equal(visitor.url(),url);
+  if (page.context().browser().browserType()===webkit) {
+    // A direct WebKit reload of this sandboxed preview is refused. Reopen it from the workspace.
+    const [current]=await Promise.all([page.waitForEvent("popup",{timeout:12000}),link(page).click()]);
+    await current.getByText(next,{exact:true}).waitFor({timeout:12000});
+    assert.equal(current.url(),url);
+  } else {
+    await visitor.reload();
+    await visitor.getByText(next,{exact:true}).waitFor();
+    assert.equal(visitor.url(),url);
+  }
   await snapshot(page,"agency-republished-mobile");
   const peer=await open(390);
   await peer.goto(origin+"/workspace");
@@ -5004,7 +5015,7 @@ async function inviteFromPrivateQuiz(owner,origin) {
   }};
 }
 
-async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,scenario}={}) {
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,scenario,engine=chromium}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
   async function stop() {
@@ -5310,7 +5321,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
     throw new Error("Local test server did not start");
   }
   await start();
-  browser=await chromium.launch(hosted?{args:["--no-proxy-server",
+  browser=await engine.launch(hosted?{args:["--no-proxy-server",
     "--host-resolver-rules=MAP builder.agency.test 127.0.0.1,MAP identity.example.test 127.0.0.1,MAP *.preview.agency.test 127.0.0.1,MAP * ~NOTFOUND"]}:{});
   async function open(width) {
     const ctx=await browser.newContext({ignoreHTTPSErrors:true,reducedMotion:"reduce",viewport:{width,height:920}});
@@ -6314,6 +6325,7 @@ test("local agency limits, mobile client edits, paused access, independent usage
 test("local unsent edits stay with each app across navigation and credits, and clear on sign-out",t=>run(t,{scenario:verifyUnsentAppDrafts}));
 test("local freeform edit keeps the stale tab's prompt until the client reviews the other tab's completed revision and resubmits",t=>run(t,{scenario:verifyStalePromptEdit}));
 test("local agency quiz keeps the published copy until the client reviews and republishes the new draft across tabs",t=>run(t,{scenario:verifyAgencyRepublish}));
+test("WebKit returns focus after domain and site checks and reopens the republished quiz from the workspace",t=>run(t,{scenario:verifyAgencyRepublish,engine:webkit}));
 test("local agency quiz routes by answer, keeps client links isolated and republishes cleared links after withdrawal",t=>run(t,{scenario:verifyAnswerLinks}));
 test("loopback OIDC, simulated plan and pack confirmation, creator-funded build and exact publish",t=>run(t,{fixture:true}));
 test("loopback creator meter protects campaign drafts, refreshes settled holds on reopen and stops at zero",t=>run(t,{fixture:true,campaign:true,creatorUsage:true}));
