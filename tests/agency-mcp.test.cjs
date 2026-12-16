@@ -83,6 +83,10 @@ test("legacy stdio discovers local guides and reads setup sections from another 
     assert.match(install, /Pack review.*Quiz only/);
 
     assert.match(install, /npm run agency:verify/);
+    for (const reason of ["agency_signin_unavailable", "agency_signin_mismatch", "agency_signin_incomplete"])
+      assert.ok(install.includes(reason));
+    assert.match(install, /real sign-in and callback/);
+    assert.match(install, /Share only the reason code/);
   }
   await call("read_agency_guide", { guide: "WHITE_LABEL.md", section: "missing" }, true);
 });

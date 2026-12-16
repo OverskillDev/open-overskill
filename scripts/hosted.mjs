@@ -31,22 +31,56 @@ async function operatorRead(path, failure) {
     headers: { "X-API-Key":env.OVERSKILL_PARTNER_API_KEY, Accept:"application/json" },
     signal: AbortSignal.timeout(5_000),
   });
+  return readJson(response, failure, 16_384, "operator_access_denied");
+}
+
+async function readJson(response, failure, limit, denied = failure) {
   if (response.status !== 200 || response.redirected ||
       response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     await response.body?.cancel().catch(()=>{});
-    check(false, [401,403].includes(response.status) ? "operator_access_denied" : failure);
+    check(false, [401,403].includes(response.status) ? denied : failure);
   }
   const chunks = [];
   let size = 0;
   for await (const bytes of response.body) {
     size += bytes.length;
-    check(size <= 16_384, failure);
+    check(size <= limit, failure);
     chunks.push(bytes);
   }
   const raw = new TextDecoder("utf-8", { fatal:true }).decode(Buffer.concat(chunks));
   const body = JSON.parse(raw);
   check(body && typeof body === "object" && !Array.isArray(body), failure);
   return body;
+}
+
+// The volume pins the exact issuer. Use the login library's discovery rules,
+// but send only a public metadata GET, never Core headers or client settings.
+async function verifyAgencySignIn(issuerValue) {
+  const failure = "agency_signin_unavailable";
+  reason = failure;
+  const oidc = await import("openid-client");
+  const issuer = new URL(issuerValue);
+  check(!issuer.href.includes("/.well-known/"), "agency_signin_mismatch");
+  await oidc.discovery(issuer, "metadata-only", undefined, undefined, {
+    timeout: 5,
+    [oidc.customFetch]: async (url, { signal }) => {
+      const response = await fetch(url, {
+        method:"GET", redirect:"error", cache:"no-store", credentials:"omit",
+        headers:{ Accept:"application/json" }, signal,
+      });
+      const metadata = await readJson(response, failure, 65_536);
+      check(typeof metadata.issuer === "string" && metadata.issuer, "agency_signin_incomplete");
+      // The callback compares the claim as a string, including any trailing slash.
+      check(metadata.issuer === issuerValue, "agency_signin_mismatch");
+      for (const field of ["authorization_endpoint", "token_endpoint", "jwks_uri"]) {
+        const value = metadata[field];
+        const endpoint = typeof value === "string" && /^https:\/\/[^/]/i.test(value) && URL.parse(value);
+        check(endpoint && !endpoint.username && !endpoint.password && !/[#\s\\]/.test(value),
+          "agency_signin_incomplete");
+      }
+      return Response.json(metadata);
+    },
+  });
 }
 
 async function verifyOperator(customer, config, agencySetup) {
@@ -63,6 +97,7 @@ async function verifyOperator(customer, config, agencySetup) {
   check(identity?.version === 1 && identity.key_recovery === "compare_and_swap", "creator_identity_unavailable");
   check(identity.onboarding_profile === "api_creator_paid_v1", "creator_onboarding_unavailable");
   check(identity.key_renewal === "expired_only", "creator_renewal_unavailable");
+  if (agencySetup) await verifyAgencySignIn(config.issuerValue);
 }
 
 function routeAllowed(path, assets) {
