@@ -138,6 +138,7 @@ Read these files directly, or use `agency_capabilities` to list guides and `read
 | --- | --- | --- |
 | Test the quiz with two sample clients | `EXAMPLES.md` | `Run an agency with two clients` |
 | Explain who can sign in and who can invite clients | `CUSTOMER_AUTH.md` | `Invite the first agency clients` |
+| Explain how to get billing help without putting client data in chats or tools | `WHITE_LABEL.md` | `Help a client after a payment reversal` |
 | Give the host the public checklist for an approved installation | `HOSTED_PILOT.md` | `First installation only` |
 
 MCP cannot run commands, open accounts or save files. Disconnect to stop it. Check the path, Node version and dev dependencies if startup fails. Use the terminal if your agent has no MCP client.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, CalendarDays, Check, ChevronRight, Download, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, Download, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
 import { brandStyle, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
@@ -229,9 +229,12 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   </section>;
 
   const { source, content, recipients } = draft;
-  async function checkLatest() {
-    if (!draft || busy || loading || review !== "needed") return;
-    const latest = await onReview(Math.max(report.revision+1,accounts.revision));
+  async function checkLatest(refreshInvitations = false) {
+    if (!draft || busy || loading) return;
+    // A new quiz with no selections can refresh its invitations in one
+    // step. Existing templates and selections still need explicit review.
+    if (refreshInvitations ? !canRefreshInvitations : review !== "needed") return;
+    const latest = await onReview(Math.max(report.revision+(refreshInvitations ? 0 : 1),accounts.revision));
     if (!latest) return;
     const updated = source && latest.templates.find(item=>item.id === source.id);
     setAccounts({members:latest.members,total:latest.total,invitations:latest.invitations,revision:latest.revision,page:0});
@@ -240,9 +243,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     if (source && !updated) { setReview("withdrawn"); return; }
     if (source && updated && !sameTemplate(source,updated)) { setReview("changed"); return; }
     if (!source && latest.templates.length >= 25) { setReview("full"); return; }
-    setDraft({...draft,source:updated,recipients:undefined});
+    setDraft({...draft,source:updated,recipients:refreshInvitations ? [] : undefined});
     onDirty(true);
-    setReview("ready");
+    setReview(refreshInvitations ? undefined : "ready");
   }
   const update = (next: Partial<Draft>) => { setError(""); setDraft({...draft,...next}); onDirty(true); };
   const edit = (next: Partial<CampaignContent>) => update({content:{...content,...next}});
@@ -259,8 +262,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   const missing = (recipients || []).filter(id=>!eligible.some(m=>m.id===id));
   const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
   const unavailable = roster ? missing : [];
-  const needsAudience = review === "ready" && (recipients === undefined || recipients?.length === 0);
+  const needsAudience = (review === "ready" && recipients === undefined) ||
+    ((review === "ready" || !!roster) && recipients?.length === 0);
   const blocked = !!review && review !== "ready";
+  const canRefreshInvitations = !source && !!roster && recipients?.length === 0 && !blocked;
   const conflict = blocked ? "" : recipients && rosterError ? rosterError
     : unavailable.length ? "Remove unavailable recipients before publishing. Existing client copies stay unchanged." : "";
   const version = (source?.version ?? 0)+1;
@@ -328,9 +333,17 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
         <label><input name="audience" type="radio" checked={!!recipients} onChange={()=>{update({recipients:[]}); void browse(0);}}/>Selected creators</label>
         {recipients && <>
-          {roster ? <small>Check each business against your invitation list. For returning clients, also match the account reference. Paused clients can use the quiz once access resumes.</small> :
+          {roster ? !!people.length && <small>Check each business against your invitation list. For returning clients, also match the account reference. Paused clients can use the quiz once access resumes.</small> :
             <small>{recipients.length} of 100 selected. Match each account reference before publishing.</small>}
-          {roster && !people.length && !loading && <p className={s.emptyRoster}>Invite a client in Creators, then refresh accounts here.</p>}
+          {roster && !loading && !rosterError && (roster.some(slot=>!slot.active)
+            ? <div className={s.emptyRoster}>
+              <strong>{people.length ? "Missing a client?" : "Invite a client to your builder"}</strong>
+              <p>Keep this quiz open. Invite your client in Creators, then come back and choose <strong>Refresh accounts</strong> to select them.</p>
+              <a className={s.inviteLink} href="/admin#creators" target="_blank" rel="noopener noreferrer">
+                Open Creators in a new tab <ArrowUpRight size={16} aria-hidden="true"/>
+              </a>
+            </div>
+            : !people.length && <p className={s.emptyRoster}>Ask your host to confirm the approved client list, then refresh accounts here.</p>)}
           {!!people.length && <div className={s.accounts}>
             {people.map(({id,name})=><label key={id}>
               <input type="checkbox" checked={recipients.includes(id)} disabled={loading || (recipients.length>=100 && !recipients.includes(id))} onChange={()=>choose(id)}/>
@@ -344,9 +357,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
             <span id={"recipient-"+id}>{roster?.find(slot=>slot.memberId===id)?.label ?? "Previous selection"} · Unavailable<small>{id.startsWith("pending_") ? "Invitation ended before sign-in" : id}</small></span>
             <button type="button" disabled={loading} aria-describedby={"recipient-"+id} onClick={()=>choose(id)}>Remove recipient</button>
           </div>)}
-          <div className={s.buttons}>
+          <div className={s.buttons+" "+s.accountActions}>
             {!roster && accounts.page>0 && <button type="button" disabled={loading} onClick={()=>void browse(accounts.page-1)}>Previous</button>}
-            <button type="button" className={s.inline} disabled={loading} onClick={()=>void browse(accounts.page)}>{loading ? "Loading…" : "Refresh accounts"}</button>
+            <button type="button" className={s.inline} disabled={loading} onClick={()=>void (canRefreshInvitations ? checkLatest(true) : browse(accounts.page))}>{loading ? "Loading…" : "Refresh accounts"}</button>
             {!roster && (accounts.page+1)*25<accounts.total && <button type="button" disabled={loading} onClick={()=>void browse(accounts.page+1)}>Next</button>}
           </div>
         </>}
@@ -354,7 +367,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
         <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict}>{source ? "Publish version "+version : "Publish template"}</button>
-        <button type="button" onClick={()=>{
+        <button className={s.downloadDraft} type="button" onClick={()=>{
           try { downloadQuiz(content); }
           catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t download the draft. Review your quiz and try again."); }
         }}><Download size={15}/>Download draft</button>

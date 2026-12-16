@@ -4693,6 +4693,76 @@ async function verifyAnswerLinks(owner,page,origin,open) {
   assert.deepEqual(external,[]);
 }
 
+// Start with the two files an agent returns, before any client has access.
+// Use the saved brand so importing the pair cannot change builder settings.
+async function inviteFromPrivateQuiz(owner,origin) {
+  const initial=await browserRead(owner,"/api/operator");
+  assert.ok(initial.invitations.length===2 && initial.invitations.every(slot=>!slot.active));
+  const writes=[];
+  const observe=req=>{if(req.method()==="POST" && new URL(req.url()).pathname==="/api/operator") writes.push(req.postDataJSON());};
+  owner.context().on("request",observe);
+  const size=owner.viewportSize();
+  await owner.setViewportSize({width:375,height:812});
+  await owner.getByText("Move a brand between builders").click();
+  const [brand]=await Promise.all([owner.waitForEvent("download"),button(owner,"Download brand").click()]);
+  const content={title:"New client assessment",headline:"Choose your first session",question:"What interests you?",
+    choices:[{label:"A group",result:"Try a class."},{label:"A solo workout",result:"Take a tour."}],cta:"Find a time"};
+  await owner.getByLabel("Brand and quiz files",{exact:true}).setInputFiles([
+    {name:"builder-brand.json",mimeType:"application/json",buffer:readFileSync(await brand.path())},
+    {name:"first-visit.quiz.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({format:"open-overskill-quiz",version:1,content}))},
+  ]);
+  await button(owner,"Review quiz").click();
+  const question="What kind of session would you enjoy?";
+  await owner.getByLabel("Question",{exact:true}).fill(question);
+  await owner.getByLabel("Selected creators").check();
+  const link=owner.getByRole("link",{name:"Open Creators in a new tab"});
+  await link.waitFor();
+  assert.equal(await link.getAttribute("href"),"/admin#creators");
+  assert.equal(await owner.getByRole("checkbox").count(),0);
+  assert.ok(await button(owner,"Publish template").isDisabled());
+  await owner.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await link.locator("svg").evaluate(el=>getComputedStyle(el).transitionDuration),"0s");
+  await link.focus();
+  await snapshot(owner,"first-invitation-quiz");
+  const [creators]=await Promise.all([owner.waitForEvent("popup"),link.press("Enter")]);
+  creators.setDefaultTimeout(14000);
+  await creators.waitForFunction(()=>document.activeElement?.id==="creator-heading");
+  assert.equal(creators.url(),origin+"/admin#creators");
+  assert.equal(await creators.evaluate(()=>window.opener),null);
+  assert.equal(await button(creators,"Creators").getAttribute("aria-pressed"),"true");
+  assert.deepEqual(writes,[]);
+  await snapshot(creators,"first-invitation-creators");
+  return {creators,async finish(){
+    await creators.close();
+    await owner.bringToFront();
+    assert.deepEqual(writes.map(change=>change.action),["invitation","invitation"]);
+    const invited=await browserRead(owner,"/api/operator");
+    assert.deepEqual(invited.templates,initial.templates);
+    const pending=invited.invitations.find(slot=>slot.label==="Northwind").pendingRecipient;
+    assert.ok(pending);
+    await button(owner,"Refresh accounts").click();
+    const client=owner.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/});
+    await client.waitFor();
+    assert.equal(await owner.getByRole("checkbox").count(),2);
+    assert.equal(await owner.locator("input:checked").count(),1);
+    assert.ok(await owner.getByLabel("Selected creators").isChecked());
+    assert.ok(await button(owner,"Publish template").isDisabled());
+    assert.equal(await owner.getByLabel("Question",{exact:true}).inputValue(),question);
+    assert.equal(await link.count(),0);
+    assert.equal(writes.length,2);
+    await client.check();
+    assert.ok(await button(owner,"Publish template").isEnabled());
+    await snapshot(owner,"first-invitation-selected");
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit New client assessment").waitFor();
+    assert.equal(writes.length,3);
+    assert.deepEqual(writes[2],{action:"template",revision:invited.revision,content:{...content,question},recipients:[pending]});
+    owner.context().off("request",observe);
+    await owner.emulateMedia({reducedMotion:null});
+    await owner.setViewportSize(size);
+  }};
+}
+
 async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,scenario}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
@@ -5254,16 +5324,18 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       await page.setViewportSize({width:1360,height:920});
     } else {
       if(privateDraft) {
-        await button(owner,"Go to Creators").click();
-        await owner.waitForFunction(()=>document.activeElement?.id==="creator-heading");
-        const rows=owner.getByTestId("invitation-row");
+        const firstQuiz=agencyPilot ? undefined : await inviteFromPrivateQuiz(owner,origin);
+        const invitations=firstQuiz?.creators ?? owner;
+        if(!firstQuiz) await button(invitations,"Go to Creators").click();
+        await invitations.waitForFunction(()=>document.activeElement?.id==="creator-heading");
+        const rows=invitations.getByTestId("invitation-row");
         assert.equal(await rows.locator("details").count(),0);
         let workspaceLink;
-        const size=owner.viewportSize();
+        const size=invitations.viewportSize();
         for(const label of ["Northwind","Cedar"]) {
           const row=rows.filter({hasText:label});
-          await button(owner,"Invite "+label).click();
-          await button(owner,"Remove access for "+label).waitFor();
+          await button(invitations,"Invite "+label).click();
+          await button(invitations,"Remove access for "+label).waitFor();
           await row.getByText("Preview invitation",{exact:true}).press("Enter");
           const field=row.getByLabel("Message to client");
           await field.waitFor();
@@ -5280,14 +5352,14 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
             assert.match(message,manual ? /quiz-only account/ : /Review pack prices in Credits & account/);
             if(manual) assert.doesNotMatch(message,/paid credits|before buying/);
           } else assert.doesNotMatch(message,/quiz-only account|Review pack prices/);
-          await owner.evaluate(fail=>{
+          await invitations.evaluate(fail=>{
             Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
               if(fail)throw new Error("Clipboard unavailable");
               window.copiedInvitation=text;
             }}});
           },manual);
           try {
-            await owner.setViewportSize({width:manual?320:390,height:844});
+            await invitations.setViewportSize({width:manual?320:390,height:844});
             assert.ok(await field.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1),
               "The invitation preview should show credit terms and support without its own scrollbar");
             await button(row,"Copy message").click();
@@ -5296,27 +5368,19 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
               assert.ok(await field.evaluate(el=>document.activeElement===el && el.selectionStart===0 && el.selectionEnd===el.value.length));
             }else{
               await row.getByText(/Message copied/).waitFor();
-              const copied=await owner.evaluate(()=>window.copiedInvitation);
+              const copied=await invitations.evaluate(()=>window.copiedInvitation);
               assert.equal(copied,message);
               workspaceLink=copied.split("\n\n")[1];
             }
-            assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+            assert.ok(await invitations.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
           } finally {
-            await owner.evaluate(()=>{delete navigator.clipboard; delete window.copiedInvitation;});
-            await owner.setViewportSize(size);
+            await invitations.evaluate(()=>{delete navigator.clipboard; delete window.copiedInvitation;});
+            await invitations.setViewportSize(size);
           }
           await row.getByText("Preview invitation",{exact:true}).click();
         }
-        if (!agencyPilot) {
-          // Save for Northwind before the first sign-in. Linking the actual
-          // client to the invitation will advance the settings revision.
-          await button(owner,"Templates").click();
-          await button(owner,"New template").click();
-          await owner.getByLabel("Template name").fill("New client assessment");
-          await owner.getByLabel("Selected creators").check();
-          await owner.getByRole("checkbox",{name:/Northwind.*Awaiting first sign-in/}).check();
-          await button(owner,"Publish template").click();
-          await button(owner,"Edit New client assessment").waitFor();
+        if (firstQuiz) {
+          await firstQuiz.finish();
           quizTab=await owner.context().newPage();
           quizTab.setDefaultTimeout(14000);
           await quizTab.setViewportSize({width:375,height:812});

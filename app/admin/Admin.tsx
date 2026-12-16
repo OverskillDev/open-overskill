@@ -357,7 +357,13 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       setError(e instanceof Error ? e.message : "Couldn’t confirm administrator access.");
     } finally { setBusy(false); }
   }
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    // The quiz editor opens this view in a separate tab. Only route on
+    // first load so changing a fragment can't replace an unsaved draft.
+    const invitations = window.location.hash === "#creators";
+    if (invitations) setTab("Creators");
+    void refresh().then(() => { if (invitations) setFocusNextStep(true); });
+  }, []);
   const edit = (update: Partial<Settings>) => {
     if (!conflicts.length) setReview(undefined);
     setNotice(""); setDraft(d => d && {...d, ...update});

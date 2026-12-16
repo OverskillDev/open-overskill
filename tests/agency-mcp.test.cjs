@@ -106,6 +106,22 @@ test("2026 stdio validates public Admin fields and plans a gated local demo with
 });
 
 for (const mode of ["legacy", { pin: "2026-07-28" }]) {
+  test("agents can explain billing support without collecting client data in " + (mode.pin || mode), async t => {
+    const call = await connect(t, mode);
+    const section = "Help a client after a payment reversal";
+    const index = await call("read_agency_guide", { guide: "SETUP_WITH_AN_AGENT.md", section: "Optional MCP server" });
+    assert.ok(index.includes("`WHITE_LABEL.md` | `" + section + "`"));
+    const skill = await call("read_agency_guide", { guide: "skills/open-overskill/SKILL.md" });
+    assert.ok(skill.includes(section));
+    const guidance = await call("read_agency_guide", { guide: "WHITE_LABEL.md", section });
+    assert.ok(guidance.startsWith("### " + section));
+    assert.match(guidance, /Previous purchases.*Billing support details → Copy support details.*manually/);
+    assert.match(guidance, /privately.*Help.*doesn’t match.*time of the payment attempt/);
+    assert.match(guidance, /authorized payment responder.*Do not ask the client to pay again/);
+    for (const text of [skill, guidance]) assert.match(text, /Keep real client data out of AI chats and agent tools/);
+    assert.doesNotMatch(guidance, /### Connect a client domain/);
+  });
+
   test("prepare_agency_quiz returns the CLI file and no sharing instructions in " + (mode.pin || mode), async t => {
     const call = await connect(t, mode);
     const guide = await call("read_agency_guide", { guide: "SETUP_WITH_AN_AGENT.md", section: "Prepare a quiz from your own wording" });
