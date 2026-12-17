@@ -8,7 +8,9 @@ metadata:
 
 # Give an agency a working example
 
-Start with what the agency can show a client. A gym wants a quiz to help members choose a workout. The agency supplies a branded builder and template. The gym changes its copy. A member gets a result. This is a hand-written demo. No booking, CRM update, model call or payment occurs.
+Start with the business selling one service to multiple clients. The agency operates the builder. Each client adapts a template in a separate account. A visitor uses the resulting tool. These local demos use simulated AI and payments. No booking or CRM update occurs.
+
+For a repeatable checklist, follow **Reuse an agency progress tracker** in `EXAMPLES.md` in the installed starter. In a fresh local demo, prepare a neutral `.tracker.txt` brief with `Client: Sample Client` and no customer information, or show the agency **Admin → Trackers → New tracker**. A tracker is separate from the quiz setup and MCP tools. Leave imports unshared for the owner to review. Never infer recipients from a file. Only on an explicit local test request, use the fictional profiles to verify the chosen audience, separate edits and the saved copies after withdrawal. Do not assume the restricted hosted pilot has tracker sharing.
 
 ## 1. Find the right starter
 

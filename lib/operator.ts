@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_LIMITS, MAX_WORKSPACE_APPS, getCustomerStore, type CustomerRecord } from "./customer-store";
+import { DEFAULT_WORKSPACE_LIMITS, MAX_WORKSPACE_APPS, getCustomerStore, type CustomerRecord, type TrackerChange, type TrackerReference } from "./customer-store";
 import { builderConfig } from "./builder-config";
 import { PilotError, readJsonEnvelope } from "./pilot-security";
 import { encodeLogo, logoPixelLength, savedLogo } from "./agency-logo";
@@ -9,6 +9,7 @@ import { acceptCreatorProvision, creatorCredentialExpiry, requireCurrentCreatorC
 import type { PilotSession } from "./pilot-security";
 import { isAccountReference, palettes, validBrandColor, type Settings } from "./white-label";
 import { templateChange } from "./campaigns";
+import { validPublicText } from "./quiz-template";
 
 const defaults: Settings = {
   name: builderConfig.name, assistant: "Overskill", welcome: "Build software with words.",
@@ -26,6 +27,38 @@ async function readChange(req: Request) {
   if (size > 12_000 + (upload ? logoPixelLength : 0)) throw new PilotError(413, "body_too_large", "Request body is too large.");
   if (body.action !== "settings" && Object.hasOwn(body, "logoPixels")) throw new PilotError(400, "invalid_action", "Save the logo with builder settings.");
   return body;
+}
+
+export function trackerReference(input: unknown): TrackerReference {
+  if (!input || typeof input !== "object" || Array.isArray(input) || !("id" in input) || !("version" in input) ||
+      !isAccountReference(input.id) || typeof input.version !== "number" || !Number.isSafeInteger(input.version) ||
+      input.version < 1 || Object.keys(input).length !== 2) {
+    throw new PilotError(400, "invalid_tracker", "Choose a tracker and its current version.");
+  }
+  return {id:input.id, version:input.version};
+}
+
+// Save only reusable text. Client names, app IDs and prompts belong to each
+// client's own copy. Leave room for “Sample Client” in the 60-character brief.
+function trackerChange(body: Record<string, unknown>): TrackerChange {
+  const keys = ["action", "revision", "id", "version"];
+  if (body.action === "tracker") keys.push("title", "steps", "recipients");
+  if (Object.keys(body).some(key => !keys.includes(key))) {
+    throw new PilotError(400, "invalid_tracker", "Use only the listed tracker fields.");
+  }
+  const {id, version, title, steps, recipients} = body;
+  if (body.action === "withdraw_tracker") return {action: "withdraw_tracker", reference: trackerReference({id, version})};
+  const reference = "id" in body || "version" in body ? trackerReference({id, version}) : undefined;
+  if (typeof title !== "string" || !validPublicText(title, 47) || !Array.isArray(steps) || steps.length < 2 || steps.length > 6 ||
+      steps.some(step => typeof step !== "string" || !validPublicText(step, 90)) ||
+      new Set(steps.map(step => step.trim().toLowerCase())).size !== steps.length) {
+    throw new PilotError(400, "invalid_tracker", "Use a plain title up to 47 characters and 2 to 6 different steps of up to 90 characters each.");
+  }
+  if (!Array.isArray(recipients) || recipients.length < 1 || recipients.length > 2 ||
+      !recipients.every(isAccountReference) || new Set(recipients).size !== recipients.length) {
+    throw new PilotError(400, "invalid_audience", "Select one or two different demo clients.");
+  }
+  return {action: "tracker", reference, title: title.trim(), steps: steps.map(step => step.trim()), recipients};
 }
 
 export function isOperator(user: CustomerRecord) {
@@ -160,6 +193,9 @@ export async function operatorRequest(req: Request) {
   if (!Number.isInteger(page) || page < 0 || page > 1000000) throw new PilotError(400,"invalid_page","Invalid page number.");
   const body = write ? await readChange(req) : undefined;
   const db = getCustomerStore();
+  if ((body?.action === "tracker" || body?.action === "withdraw_tracker") && user.mode !== "demo") {
+    throw new PilotError(400, "invalid_action", "Tracker templates are only available in the local demo.");
+  }
   const invitation = body?.action === "invitation" && typeof body.ref === "string" && typeof body.active === "boolean" &&
     Object.keys(body).every(key=>["action","revision","ref","active"].includes(key))
     ? {action:"invitation" as const, ref:body.ref, active:body.active} : undefined;
@@ -212,6 +248,8 @@ export async function operatorRequest(req: Request) {
       db.updateOperator(user.id, revision, next);
     } else if (body.action === "template" || body.action === "extend_audience" || body.action === "withdraw") {
       db.updateOperator(user.id,revision,templateChange(body));
+    } else if (body.action === "tracker" || body.action === "withdraw_tracker") {
+      db.updateOperator(user.id,revision,trackerChange(body));
     }
     else if (invitation) db.updateOperator(user.id,revision,invitation);
     else if ((body.action === "lookup" || body.action === "recover") && typeof body.target === "string") {
@@ -238,5 +276,6 @@ export async function operatorRequest(req: Request) {
   }
   const invitations = db.invitationReport();
   return {...result,...recovery,...(matchPage === undefined ? {} : {matchPage}),...db.operatorSettings(),settings:currentSettings(),templates:db.templates(),...report,
+    ...(user.mode === "demo" && {trackers:db.trackers()}),
     ...(invitations ? {invitations} : {})};
 }

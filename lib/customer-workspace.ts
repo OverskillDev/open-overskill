@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { requireCustomer, publicCustomer, hasRenewalGrant } from "./customer-auth";
-import { getCustomerStore, type CustomerRecord, type CustomerApp, type CustomerPurchase } from "./customer-store";
+import { getCustomerStore, type CustomerRecord, type CustomerApp, type CustomerPurchase, type TrackerReference } from "./customer-store";
 import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
-import { checkCreatorWrite, creatorBuilderAccess, isOperator, type BuilderAccess } from "./operator";
+import { checkCreatorWrite, creatorBuilderAccess, isOperator, trackerReference, type BuilderAccess } from "./operator";
 import { builderConfig } from "./builder-config";
 import { parseTracker, trackerPreview, trackerStart } from "./tracker-demo";
 import { demoResponse, exampleBuild, examplePreview } from "./example-preview";
@@ -645,6 +645,14 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   const custom = "campaign" in input ? personalization(input.campaign) : undefined;
   const allowed = custom ? ["appId","campaign","expectedJobId","requestId","draftRevision"] : ["appId","prompt","expectedJobId","requestId"];
   const db = getCustomerStore();
+  let share: TrackerReference | undefined;
+  if ("tracker" in input) {
+    if (user.mode !== "demo" || db.mode !== "demo" || custom || "appId" in input || "expectedJobId" in input) {
+      throw new PilotError(400, "invalid_tracker", "Use a shared tracker only for a new local demo app.");
+    }
+    share = trackerReference(input.tracker);
+    allowed.push("tracker");
+  }
   let setAsideDraftRevision: string | undefined;
   if ("setAsideDraftRevision" in input) {
     if (!db.supervised || "appId" in input || "expectedJobId" in input || "draftRevision" in input ||
@@ -694,10 +702,13 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     throw new PilotError(409, "build_in_progress", "Wait for this build to finish, or refresh its current state before editing.");
   }
   const editingTracker = existing?.demoExample?.id === "tracker";
-  const wantsTracker = user.mode === "demo" && (editingTracker || requestText?.startsWith(trackerStart));
+  const wantsTracker = user.mode === "demo" && (share || editingTracker || requestText?.startsWith(trackerStart));
   const tracker = wantsTracker ? parseTracker(requestText ?? "") : null;
   if (wantsTracker && (!tracker || (existing && !editingTracker))) {
     throw new PilotError(400, "invalid_tracker", "Start a new tracker or edit an existing tracker. Keep the first line, Client and Title (60 characters combined), then add 2 to 6 different steps starting with a dash and a space. Use plain text up to 90 characters per step.");
+  }
+  if (share && tracker && /^sample\s+client$/iu.test(tracker.client)) {
+    throw new PilotError(400, "invalid_tracker", "Replace Sample Client with a fictional client name before building.");
   }
   checkPracticeLinks(user, custom ?? existing?.campaign);
   const session = workspaceSession(user);
@@ -777,7 +788,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     ...(campaign ? { campaign } : {}), prompt, status: null, messages: [], publishedUrl: null,
     deployState: "idle", createdAt: existing?.createdAt || time, updatedAt: time, simulated: user.mode === "demo", submissionState: "pending" }, existing,
     user.mode === "live" && receiptsEnabled() ? settings => operationIntent(user,session,existing ? "edit" : "build",
-      existing?.appId,generationBody(generation(settings),config)) : undefined, setAsideDraftRevision);
+      existing?.appId,generationBody(generation(settings),config)) : undefined, setAsideDraftRevision, share);
   const {pending} = reservation;
   let app: CustomerApp = pending;
   if (user.mode === "demo") {

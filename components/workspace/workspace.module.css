@@ -1156,3 +1156,24 @@
 .trackerActions p { font-size:13px; line-height:1.5; margin:4px 0 8px; }
 .trackerActions textarea { display:block; width:100%; color:var(--foreground); background:var(--background); padding:10px; font-size:14px; line-height:1.5; border:1px solid var(--border); border-radius:10px; resize:vertical; }
 @media (prefers-reduced-motion:reduce) { .trackerActions button { transition:none; } }
+
+.trackerLibrary { max-width:740px; margin:0 auto 22px; text-align:left; }
+.trackerLibrary h2 { font-size:18px; letter-spacing:-.035em; margin:0; }
+.trackerLibrary p, .trackerRow span { font-size:13px; line-height:1.55; color:var(--muted-foreground); margin:5px 0 12px; }
+.trackerLibrary article { margin:8px 0; padding:14px 16px; background:var(--card); border:1px solid var(--border); border-radius:13px; }
+.trackerRow, .trackerDraft { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; }
+.trackerRow div, .trackerDraft span { min-width:0; flex:1 1 150px; overflow-wrap:anywhere; }
+.trackerRow h3 { margin:0 0 3px; font-size:15px; line-height:1.4; }
+.trackerLibrary form { padding-top:4px; }
+.trackerLibrary ol { padding-left:22px; margin:10px 0 16px; font-size:14px; line-height:1.7; overflow-wrap:anywhere; }
+.trackerLibrary label { font-weight:600; font-size:13px; }
+.trackerLibrary input { box-sizing:border-box; width:100%; display:block; margin:6px 0; padding:11px; font-size:16px; color:var(--foreground); border:1px solid var(--border); border-radius:8px; background:var(--background); }
+.trackerLibrary button, .trackerDraft button { min-height:44px; }
+.trackerDraft { margin:0 16px; font-size:13px; line-height:1.5; padding:8px 0; border-bottom:1px solid var(--border); text-align:left; }
+.trackerDraft button { background:none; border:none; color:var(--accent-strong); font:inherit; text-decoration:underline; text-underline-offset:3px; }
+.trackerLibrary :is(input,button):focus-visible, .trackerDraft button:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
+@media (prefers-reduced-motion:no-preference) {
+  .trackerLibrary form { animation:showTracker .18s cubic-bezier(.23,1,.32,1); }
+  .trackerLibrary button { transition:background-color .15s ease-out, border-color .15s ease-out; }
+}
+@keyframes showTracker { from { opacity:0; transform:translateY(-4px); } }

@@ -30,6 +30,8 @@ export function quizFragment(template: Pick<CampaignTemplate, "id" | "version">)
   return `#quiz=${template.id}.${template.version}`;
 }
 export type ManagedCampaign = CampaignTemplate & { recipients: string[] | null };
+export type TrackerTemplate = { id: string; version: number; title: string; steps: string[] };
+export type ManagedTracker = TrackerTemplate & { recipients: string[] };
 export type CampaignCopy = CampaignTemplate & {
   business: string; color: Brand["color"]; destination: string;
   // Indexed by the immutable choices on this creator's copy. Null means
@@ -103,6 +105,7 @@ export type Dashboard = {
   restoredPilot?: true;
   status: "active" | "approval_required" | "contact_sales" | "unavailable"; plan: "ultra" | "enterprise" | "demo" | null;
   teamId?: number; upgradeUrl?: string; revision: number; settings: Settings; templates: ManagedCampaign[];
+  trackers?: ManagedTracker[];
   invitations?: ClientInvitation[]; members: Member[]; total: number; history: { action: string; target: string | null; at: string }[];
 };
 // The invitation offers a shortcut to an existing share. The workspace

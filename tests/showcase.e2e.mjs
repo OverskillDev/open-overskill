@@ -978,3 +978,205 @@ for (const engine of [chromium, webkit]) test(engine.name() + " · reuse the age
   await frame.getByText("Cedar Fitness").waitFor();
   await snapshot(second, engine.name() + "-tracker");
 });
+
+for (const engine of [chromium, webkit]) test(engine.name() + " · share an agency tracker with two contractors and withdraw it without changing their apps", async t => {
+  const origin = await startStarter(t);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const errors = [], posts = [];
+  const width = engine === webkit ? 390 : 1360;
+  async function profile() {
+    const context = await browser.newContext({viewport:{width,height:910}, reducedMotion:"reduce", serviceWorkers:"block"});
+    context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
+    await context.route("**/*", route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) { errors.push("Unexpected external request"); return route.abort(); }
+      if (request.method() === "POST") posts.push(url.pathname);
+      return route.continue();
+    });
+    return context.newPage();
+  }
+  const title = "Get ready for your estimate";
+  const steps = ["Pick two days for a visit", "List the projects you want to discuss", "Write down a question for your estimator"];
+  const prompt = (business, items) => ["Build a progress tracker.", "Client: " + business, "Title: " + title,
+    ...items.map(item => "- " + item)].join("\n");
+  const owner = await profile();
+  await owner.goto(origin + "/admin?example=agency");
+  await button(owner, "Explore as Alice").click();
+  await button(owner, "Load Forma Studio").click();
+  await button(owner, "Save changes").click();
+  await owner.getByText(/Saved\. Changes/).waitFor();
+
+  async function client(name, business, items) {
+    const page = await profile();
+    await page.goto(origin + "/workspace");
+    await page.getByText("Continue as " + name).click();
+    await button(page, "Create demo workspace").click();
+    await button(page, "Build app").waitFor();
+    return {page, name, business, items, preview:page.frameLocator('iframe[title="App preview"]')};
+  }
+  const bob = await client("Bob", "Summit Roofing", ["Choose a weekday evening for your visit", ...steps.slice(1)]);
+  const cara = await client("Cara", "Valley Exteriors", [...steps.slice(0, 2), "Pick two material samples to discuss"]);
+  await owner.reload();
+  await button(owner, "Trackers").click();
+  const library = owner.locator("#tracker-library"), editor = owner.locator("#tracker-editor");
+  await owner.locator("#tracker-file").setInputFiles({
+    name:"estimate.tracker.txt", mimeType:"text/plain", buffer:Buffer.from(prompt("Sample Client", steps)),
+  });
+  assert.equal(await editor.getByLabel("Tracker title").inputValue(), title);
+  assert.equal(await editor.getByLabel("Steps", {exact:true}).inputValue(), steps.join("\n"));
+  const recipient = name => editor.getByRole("checkbox", {name:new RegExp(name + " Demo")});
+  await recipient("Bob").waitFor();
+  assert.equal(await editor.locator("input:checked").count(), 0);
+  assert.ok(await button(editor, "Share tracker").isDisabled());
+  await recipient("Bob").check();
+  await snapshot(owner, "tracker-audience-" + width);
+  await button(editor, "Share tracker").click();
+  await button(library, "Edit " + title).waitFor();
+
+  const section = page => page.getByRole("region", {name:"Agency trackers", exact:true});
+  async function refresh(page, version) {
+    const [response] = await Promise.all([
+      page.waitForResponse(origin + "/api/workspace?view=templates"), button(page, "Refresh templates").click(),
+    ]);
+    assert.equal(response.status(), 200);
+    const library = await response.json();
+    const home = await (await page.request.get(origin + "/api/workspace")).json();
+    assert.deepEqual(home.trackers, library.trackers);
+    if (!version) {
+      assert.equal(library.trackers, undefined);
+      await section(page).waitFor({state:"hidden"});
+      return;
+    }
+    const [item] = library.trackers;
+    assert.ok(item.id);
+    assert.deepEqual(library.trackers, [{id:item.id, title, steps, version}]);
+    await section(page).getByText(title, {exact:true}).waitFor();
+    return {id:item.id, version};
+  }
+  await refresh(bob.page, 1);
+  await refresh(cara.page, null);
+  await button(library, "Edit " + title).click();
+  assert.ok(await recipient("Bob").isChecked());
+  assert.ok(!await recipient("Cara").isChecked());
+  await recipient("Cara").check();
+  await button(editor, "Share new version").click();
+  await button(library, "Withdraw " + title).waitFor();
+  const shared = await refresh(bob.page, 2);
+  assert.deepEqual(await refresh(cara.page, 2), shared);
+
+  const read = async (page, url, status) => {
+    const response = await page.request.get(url, {maxRedirects:0});
+    assert.equal(response.status(), status);
+    return response.text();
+  };
+  async function checkTracker(root, business, items) {
+    await root.getByText(business, {exact:true}).waitFor();
+    await root.getByText("Forma Studio", {exact:true}).waitFor();
+    await root.getByRole("heading", {name:title, exact:true}).waitFor();
+    await root.getByText("Powered by Overskill", {exact:true}).waitFor();
+    assert.deepEqual(await root.locator("label").allTextContents(), items);
+  }
+  for (const c of [bob, cara]) {
+    const {page, business, preview} = c;
+    const before = posts.filter(path => path === "/api/workspace/generate").length;
+    await button(section(page), "Use tracker").click();
+    const clientName = page.getByLabel("Client name for tracker");
+    await clientName.fill("Sample Client");
+    assert.ok(await button(page, "Use in new app").isDisabled());
+    await clientName.fill(business);
+    await section(page).scrollIntoViewIfNeeded();
+    await snapshot(page, "tracker-client-" + c.name + "-" + width);
+    await button(page, "Use in new app").click();
+    assert.equal(await page.getByLabel("Describe your new app").inputValue(), prompt(business, steps));
+    assert.equal(posts.filter(path => path === "/api/workspace/generate").length, before);
+    const [build] = await Promise.all([
+      page.waitForResponse(origin + "/api/workspace/generate"), button(page, "Build app").click(),
+    ]);
+    assert.equal(build.status(), 202);
+    assert.deepEqual(build.request().postDataJSON().tracker, shared);
+    await checkTracker(preview, business, steps);
+    await button(page, "Publish demo").click();
+    const url = new URL(await link(page, "Open demo").getAttribute("href"), origin);
+    assert.equal(url.origin, origin);
+    assert.equal(url.searchParams.get("published"), "1");
+    c.href = url.href;
+    c.original = await read(page, c.href, 200);
+    assert.ok(c.original.includes(business));
+  }
+  assert.notEqual(bob.href, cara.href);
+  for (const [c, peer] of [[bob, cara], [cara, bob]]) {
+    const {page, preview, business, items} = c;
+    await button(page, "Edit tracker").click();
+    const edit = page.locator("#edit-prompt");
+    assert.equal(await edit.inputValue(), prompt(business, steps));
+    await edit.fill(prompt(business, items));
+    await button(page, "Send app changes").click();
+    await link(page, "Previous demo").waitFor();
+    await preview.getByLabel(items.find(item => !steps.includes(item)), {exact:true}).waitFor({state:"attached"});
+    await checkTracker(preview, business, items);
+    assert.equal(await read(page, c.href, 200), c.original);
+    await button(page, "Publish demo").click();
+    await link(page, "Open demo").waitFor();
+    c.saved = await read(page, c.href, 200);
+    assert.notEqual(c.saved, c.original);
+    assert.equal(await read(peer.page, peer.href, 200), peer.saved ?? peer.original);
+    await read(peer.page, c.href, 404);
+    await read(owner, c.href, 404);
+    await button(page, "Reuse tracker").click();
+    assert.equal(await page.getByLabel("Reusable tracker prompt").inputValue(), prompt("Sample Client", items));
+    await page.getByRole("navigation", {name:"Workspace"}).getByRole("button", {name:/^Your apps/}).click();
+    await refresh(page, 2);
+  }
+
+  // A client can have an edited but unsubmitted copy open when the agency withdraws it.
+  await button(section(bob.page), "Use tracker").click();
+  await bob.page.getByLabel("Client name for tracker").fill(bob.business);
+  await button(bob.page, "Use in new app").click();
+  const unsent = prompt(bob.business, [...steps, "Ask which colors are available"]);
+  const composer = bob.page.getByLabel("Describe your new app");
+  await composer.fill(unsent);
+  await button(library, "Withdraw " + title).click();
+  const [withdrawal] = await Promise.all([
+    owner.waitForResponse(r => new URL(r.url()).pathname === "/api/operator" && r.request().method() === "POST"),
+    button(owner, "Confirm withdrawal").click(),
+  ]);
+  assert.ok(withdrawal.ok());
+  await owner.getByText("Tracker withdrawn. Built apps are unchanged.", {exact:true}).waitFor();
+  const [refusal] = await Promise.all([
+    bob.page.waitForResponse(origin + "/api/workspace/generate"), button(bob.page, "Build app").click(),
+  ]);
+  assert.equal(refusal.status(), 409);
+  assert.deepEqual(refusal.request().postDataJSON().tracker, shared);
+  await bob.page.getByText(/This version is no longer shared/).waitFor();
+  assert.equal(await composer.inputValue(), unsent);
+  assert.ok(await button(bob.page, "Build app").isDisabled());
+  await snapshot(bob.page, "tracker-withdrawn-" + width);
+  bob.page.once("dialog", dialog => dialog.accept());
+  await button(bob.page, "Clear tracker").click();
+  for (const {page, preview, name, business, items, href, saved} of [bob, cara]) {
+    await refresh(page, null);
+    const home = await (await page.request.get(origin + "/api/workspace")).json();
+    assert.deepEqual(home.apps.map(app => app.prompt), [prompt(business, items)]);
+    await button(page, "Sign out").click();
+    const signIn = page.getByText("Continue as " + name);
+    await signIn.waitFor();
+    await read(page, href, 401);
+    await signIn.click();
+    await page.getByRole("heading", {name:business + " · " + title, exact:true}).click();
+    await checkTracker(preview, business, items);
+    const open = link(page, "Open demo");
+    assert.equal(new URL(await open.getAttribute("href"), origin).href, href);
+    assert.equal(await read(page, href, 200), saved);
+    const [visitor] = await Promise.all([page.context().waitForEvent("page"), open.click()]);
+    await checkTracker(visitor, business, items);
+    await visitor.getByLabel(items[2], {exact:true}).check();
+    await visitor.getByText("1 of 3 complete", {exact:true}).waitFor();
+    await snapshot(visitor, "tracker-after-withdrawal-" + name + "-" + width);
+    await visitor.close();
+  }
+  assert.equal(posts.filter(path => path === "/api/workspace/generate").length, 5);
+  assert.equal(posts.filter(path => path.endsWith("/deploy")).length, 4);
+  assert.equal(posts.includes("/api/workspace/purchases"), false);
+  assert.deepEqual(errors, []);
+});
