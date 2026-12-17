@@ -2299,7 +2299,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   <div><span>Template v{activeApp.campaign.version} · {activeApp.campaign.title}</span><strong>{activeApp.campaign.business}</strong></div>
                   {(!supervised || pilotEdit) && <>
                     <button className={styles.secondaryButton} type="button" disabled={!canEdit}
-                      onClick={() => personalize(activeApp.campaign!)}>Edit campaign</button>
+                      onMouseDown={event => {
+                        // Refocusing the builder checks access and can disable this button
+                        // between mouse down and click. Open the form before that check.
+                        if (event.button === 0 && document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) {
+                          event.preventDefault();
+                        }
+                      }}
+                      onClick={event => {
+                        personalize(activeApp.campaign!);
+                        if (document.activeElement instanceof HTMLIFrameElement) event.currentTarget.focus({ preventScroll: true });
+                      }}>Edit campaign</button>
                     <p>{demo ? "Use Edit campaign to update this preview. Chat edits are simulated." : pilotEdit ? "Use Edit campaign to change the saved quiz and links. You can use your one edit here or in chat." : "Check the generated app and destination before publishing."}</p>
                   </>}
                   {publicationChecked && activeApp.status?.status === "completed" &&

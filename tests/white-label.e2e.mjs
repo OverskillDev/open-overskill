@@ -1229,9 +1229,10 @@ function acceptOperation(req,res,state,kind,body,appId) {
     } else assert.deepEqual(body,{track_deployment:true});
   } else {
     assert.equal(body.app_id??null,target);
-    if(kind==="build" && state.firstBuildChoice==="resume") {
+    if(state.firstBuildChoice==="resume") {
+      assert.ok(["build","edit"].includes(kind));
       const copy=JSON.parse(body.prompt.split("\n").at(-1));
-      assert.equal(copy.question,pilotQuiz.question);
+      assert.equal(copy.question,kind==="build"?pilotQuiz.question:pilotQuiz.revised);
       assert.equal(copy.destination,pilotQuiz.destination);
     } else assert.equal(body.prompt,kind==="build"?"Garden planner":"Add a calendar");
     if(state.draft) {
@@ -1349,7 +1350,7 @@ function checkPilotOffer(command,env,expected) {
   assert.equal(result.status,rejected?1:0);
 }
 
-const pilotQuiz={title:"First appointment",question:"Which project should we start?",destination:"https://book.example.com/project"};
+const pilotQuiz={title:"First appointment",question:"Which project should we start?",revised:"Which project needs a calendar?",destination:"https://book.example.com/project"};
 async function saveFirstQuiz(page,state) {
   assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
   await button(page,"Try a template").click();
@@ -1433,6 +1434,73 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   assert.deepEqual(home.quizDraft,resume?undefined:state.savedQuiz);
   assert.equal(home.limits.supervised.build,"used");
   assert.equal(state.builds,1);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+  if(!resume) return;
+
+  // Returning focus from a cross-origin preview starts an access check between
+  // pointerdown and click. Keep the first click, but block writes until approval.
+  const [app]=home.apps;
+  await page.setViewportSize({width:1360,height:920});
+  await restart(state.purchaseId,{stage:"edit",appId:state.draft.appId,expectedJobId:app.jobId,previewReviewed:true});
+  await page.getByRole("heading",{name:app.name,exact:true}).click();
+  const frame=page.frameLocator('iframe[title="App preview"]');
+  await button(page,"View private draft").click();
+  await frame.getByRole("heading",{name:"Private planner ready"}).click();
+  assert.ok(await page.evaluate(()=>document.activeElement?.tagName==="IFRAME"));
+  const accessUrl=origin+"/api/workspace?view=access";
+  const access=await browserRead(page,"/api/workspace?view=access");
+  assert.equal(access.limits.builds,1);
+  assert.equal(access.limits.supervised.continuation.stage,"edit");
+  const question=editor.getByLabel("Question",{exact:true});
+  const apply=button(editor,"Apply changes");
+  const noWrite=async()=>{
+    assert.ok(await apply.isDisabled());
+    // Also exercise native form submission without clicking a disabled button.
+    await apply.evaluate(el=>el.form.requestSubmit());
+    assert.equal(writes.length,1);
+    assert.equal(state.builds,1);
+    assert.equal(state.publishes,0);
+  };
+  let releaseAccess;
+  const held=new Promise(resolve=>releaseAccess=resolve);
+  const cap=async route=>{
+    await held;
+    await route.fulfill({json:{...access,limits:{...access.limits,dailyLimit:1}}});
+  };
+  await page.route(accessUrl,cap,{times:1});
+  try {
+    await Promise.all([page.waitForRequest(accessUrl),button(page,"Edit campaign").click()]);
+    await editor.waitFor({timeout:4000});
+    assert.equal(await question.inputValue(),pilotQuiz.question);
+    await question.fill(pilotQuiz.revised);
+    await noWrite();
+    await snapshot(page,"agency-editor-checking-access");
+  } finally {
+    releaseAccess();
+  }
+  await page.locator("#supervised-pilot").filter({hasText:"reached the daily build limit"}).waitFor();
+  await noWrite();
+  // A subsequent foreground check restores access without losing the draft.
+  await Promise.all([page.waitForResponse(accessUrl),page.evaluate(()=>window.dispatchEvent(new Event("focus")))]);
+  await apply.and(editor.locator(":enabled")).waitFor();
+  assert.equal(await question.inputValue(),pilotQuiz.revised);
+  assert.equal(writes.length,1);
+  assert.equal(state.builds,1);
+  await apply.click();
+  await page.locator("#supervised-pilot").filter({hasText:"Your first build request has been used"}).waitFor();
+  await button(page,"View private draft").click();
+  await frame.getByRole("heading",{name:"Calendar added"}).waitFor();
+  const [updated]=(await browserRead(page,"/api/workspace")).apps;
+  assert.equal(updated.id,app.id);
+  assert.equal(updated.jobId,"job2");
+  assert.equal(updated.campaign.question,pilotQuiz.revised);
+  assert.equal(updated.campaign.destination,pilotQuiz.destination);
+  assert.equal(await button(page,"Edit campaign").count(),0);
+  assert.equal(writes.length,2);
+  assert.equal(writes[1].appId,app.id);
+  assert.equal(writes[1].expectedJobId,app.jobId);
+  assert.equal(state.builds,2);
+  assert.equal(state.publishes,0);
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
 }
 
