@@ -1517,7 +1517,11 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     // A foreground tab can outlive both the polling window and approval.
     // Do not leave a reusable payment URL in its markup.
     if (!supervised || purchaseLoading || !checkoutUrl || !purchase?.receiptId) return;
+    // A buyer may go back to their editor during the receipt check.
+    // Never send the newly selected view away, even if this order is valid.
+    const selection = selectionRef.current;
     const current = await checkPurchase();
+    if (selectionRef.current !== selection) return;
     if (!current?.readAvailable || returnedToOrder(current.id) || current.checkoutPaused || current.checkoutState !== "open" ||
         current.purchaseStatus !== "pending" || current.creditsGranted || current.id !== purchase.id ||
         current.receiptId !== purchase.receiptId || current.packId !== purchase.packId ||
@@ -2188,7 +2192,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 {purchasePending && <p className={styles.purchaseFootnote}>{purchasePollPaused ? "Automatic status checks have paused. Refresh purchase to check again." : "Checking status for up to two minutes. A checkout return does not confirm payment or add credits."}</p>}
                 <div className={styles.purchaseActions}>
                   {resumedOrder && purchaseRefresh}
-                  {checkoutUrl && supervised && <button className={resumedOrder ? styles.secondaryButton : styles.primaryButton} type="button" disabled={purchaseLoading} onClick={() => void continueSupervisedCheckout()}>Continue on Whop <ArrowUpRight size={15}/></button>}
+                  {checkoutUrl && supervised && purchase && <SupervisedCheckout
+                    key={JSON.stringify([purchase.id, purchase.receiptId, purchase.packId, purchase.credits, purchase.priceCents, resumedOrder])}
+                    idea={prompt} hasEdits={editDrafts.size > 0} resumed={resumedOrder}
+                    loading={purchaseLoading} onContinue={continueSupervisedCheckout} />}
                   {checkoutUrl && !supervised && <a className={resumedOrder ? styles.secondaryButton : styles.primaryButton} onClick={() => setNewOrderId(undefined)} href={purchaseLoading ? undefined : checkoutUrl} aria-disabled={purchaseLoading} target="_blank" rel="noopener noreferrer">Continue on Whop <ArrowUpRight size={15}/></a>}
                   {(purchase?.creditsGranted || reversed) && !purchaseWriting && !purchaseReadUnavailable &&
                     <button type="button" className={styles.secondaryButton} onClick={() => {
@@ -2439,6 +2446,48 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         </div>
       </>}
   </main>;
+}
+
+function SupervisedCheckout({ idea, hasEdits, resumed, loading, onContinue }: {
+  idea: string; hasEdits: boolean; resumed: boolean; loading: boolean; onContinue: () => Promise<void>;
+}) {
+  // The warning and acknowledgments live only on this view of this order.
+  // Copy only the new idea, on request. Never add it to a receipt or URL.
+  const hasIdea = Boolean(idea.trim());
+  const hasText = hasIdea || hasEdits;
+  const [copyNote, setCopyNote] = useState("");
+  const [readyToLeave, setReadyToLeave] = useState(false);
+  async function copyIdea() {
+    try {
+      await navigator.clipboard.writeText(idea);
+      setCopyNote("App idea copied. Paste it somewhere private before continuing.");
+    } catch {
+      setCopyNote("Copy from Your apps instead.");
+    }
+  }
+  return <>
+    {hasText && <div className={styles.unsentCheckout}>
+      <strong>Keep your unsent work</strong>
+      <p id="checkout-text-notice">Whop opens in this tab. You’ll lose any unsent text.{hasEdits &&
+        " Open each app in Your apps to copy your unsent edits."}</p>
+      {hasIdea && <>
+        <button type="button" className={styles.secondaryButton} onClick={copyIdea}>
+          <Copy size={14} aria-hidden/>Copy app idea
+        </button>
+        <span role="status">{copyNote}</span>
+      </>}
+      <label className={styles.paymentCheck}>
+        <input type="checkbox" aria-describedby="checkout-text-notice" checked={readyToLeave}
+          onChange={event => setReadyToLeave(event.target.checked)} />
+        I’ve kept what I need. I’m ready to leave this tab.
+      </label>
+    </div>}
+    <button className={resumed ? styles.secondaryButton : styles.primaryButton} type="button"
+      disabled={loading || (hasText && !readyToLeave)} onClick={() => {
+        setReadyToLeave(false);
+        void onContinue();
+      }}>Continue on Whop <ArrowUpRight size={15}/></button>
+  </>;
 }
 
 function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () => void }) {
