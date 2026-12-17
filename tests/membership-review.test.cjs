@@ -17,7 +17,7 @@ function load(name) {
   }
   return cache[name];
 }
-const { reviewMembership } = load("membership-review");
+const { reviewMembership, visitTracker } = load("membership-review");
 const { practiceButton } = load("./white-label");
 const { parseQuizFile, serializeQuizFile } = load("quiz-template");
 const { personalization, quizDraftPersonalization, buildBrief, campaignRequestText } = load("campaigns");
@@ -142,4 +142,31 @@ test("client wording and destinations stay out of the agency quiz file and agent
   assert.equal(exportQuiz(template),original);
   assert.equal(parseQuizFile(Buffer.from(original)).cta,"See sample offer");
   assert.throws(()=>exportQuiz(copy));
+});
+
+test("every sample answer prepares a reusable checklist without counts, recipients or visit details", () => {
+  const { parseTracker, trackerStart } = load("tracker-demo");
+  for (const [counts, title, file, first] of [
+    [[19,6,5,4], "Plan your first visit", "first-visit", ["Choose what", "Pick a beginner", "Write down"]],
+    [[120,96,54,35], "Plan your return visit", "return-visit", ["Check which", "Pick a new", "Write down"]],
+    [[100,86,76,27], "Your first week", "first-week", ["Choose a beginner", "Bring one", "Ask for"]],
+  ]) {
+    const { focus, content } = review(...counts);
+    for (const answer of content.choices.keys()) {
+      const plan = visitTracker(focus, answer);
+      const { steps } = plan;
+      assert.deepEqual(plan, {file, title, steps});
+      assert.equal(steps.length, 3);
+      assert.ok(steps[0].startsWith(first[answer]));
+      const brief = [trackerStart, "Client: Sample Client", "Title: " + title, ...steps.map(step=>"- " + step)].join("\n");
+      assert.doesNotMatch(brief, /\d|Cedar|Peak Athletics|Tuesday|Thursday/);
+      assert.deepEqual(parseTracker(brief), {client:"Sample Client", title, steps});
+      steps[1] = "Edits must stay local";
+      assert.notEqual(visitTracker(focus, answer).steps[1], steps[1]);
+    }
+  }
+  for (const invalid of [null, undefined, "", 1.5, -1, 3, "2", NaN]) {
+    assert.equal(visitTracker(invalid, 1), null);
+    assert.equal(visitTracker(1, invalid), null);
+  }
 });

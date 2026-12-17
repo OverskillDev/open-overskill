@@ -13,6 +13,7 @@ type Props = {
   report: Dashboard;
   quizGuide?: boolean;
   initialQuiz?: CampaignContent;
+  onTracker?: (title: string, steps: string[]) => void;
   busy: boolean;
   onDirty: (dirty: boolean) => void;
   onOpen: () => void;
@@ -172,13 +173,15 @@ function editorContent(report: Dashboard, initial: CampaignContent, source?: Man
   return {title, headline, choices, question, cta};
 }
 
-export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
+export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
   const [draft, setDraft] = useState<Draft | undefined>(()=>initialQuiz
     ? {content:editorContent(report,initialQuiz), imported:initialQuiz, recipients:undefined}
     : undefined);
   const [preview, showPreview] = useState(report.templates[0]);
   const membership = useMembershipReview();
-  const reviewing = report.templates.length < 25 && membership.open;
+  const canAddQuiz = report.templates.length < 25;
+  const showReview = canAddQuiz || !!onTracker;
+  const reviewing = showReview && membership.open;
   const [error, setError] = useState("");
   const [accounts, setAccounts] = useState<Accounts & {page:number}>({
     members:report.members, total:report.total, invitations:report.invitations, revision:report.revision, page:0,
@@ -311,8 +314,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           className={s.starter} aria-label={"Customize "+content.title} onClick={()=>open(undefined,content)}>
           <Icon size={19}/><span><strong>Example · {content.title}</strong><small>{description}</small></span><ChevronRight size={16}/>
         </button>)}
-        <MembershipReview state={membership} disabled={busy || reading} onPrepare={content=>open(undefined, content, "review")}/>
       </>}
+      {showReview && <MembershipReview state={membership} disabled={busy || reading}
+        onPrepare={canAddQuiz ? content=>open(undefined, content, "review") : undefined}
+        onTracker={onTracker} trackersFull={(report.trackers?.length ?? 0) >= 12}/>}
     </div>
     {reviewing
       ? membership.quiz && <QuizPreview key={"suggestion-"+membership.quiz.title} content={membership.quiz}/>

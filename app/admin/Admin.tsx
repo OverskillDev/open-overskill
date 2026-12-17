@@ -310,13 +310,14 @@ function trackerWording(title:string, lines:string) {
   return parseTracker([trackerStart,"Client: "+sampleClient,"Title: "+title,...steps.map(step=>"- "+step)].join("\n"));
 }
 
-function TrackerLibrary({report, operator, busy, onDirty, onOpen, onReview, onChange}:{
+function TrackerLibrary({report, operator, busy, initialDraft, onDirty, onOpen, onReview, onChange}:{
+  initialDraft?: TrackerDraft;
   report:Dashboard; operator:string; busy:boolean;
   onDirty:(dirty:boolean)=>void; onOpen:()=>void;
   onReview:(revision:number)=>Promise<Dashboard|undefined>;
   onChange:(change:object,message:string)=>Promise<string|{stale:true}|undefined>;
 }) {
-  const [draft,setDraft] = useState<TrackerDraft>();
+  const [draft,setDraft] = useState<TrackerDraft | undefined>(initialDraft);
   const [withdraw,setWithdraw] = useState<ManagedTracker>();
   const [reading,setReading] = useState(false);
   const [error,setError] = useState("");
@@ -477,6 +478,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const logo = logoChange === undefined ? draft?.logo : logoChange?.preview;
   const [tab, setTab] = useState("Builder");
   const [templateDirty, setTemplateDirty] = useState(false);
+  const [preparedTracker, setPreparedTracker] = useState<TrackerDraft>();
   useEffect(()=>{
     if (!templateDirty || tab!=="Trackers") return;
     const leave = (e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true;};
@@ -599,6 +601,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
       setLoadedAt(new Date());
       setLogoChange(undefined);
       setTemplateDirty(false);
+      setPreparedTracker(undefined);
       setTemplateReset(value => value + 1);
       const savedBrand = action && "action" in action && action.action === "settings";
       const checkedActivation = !action && tab === "Builder" && !!report?.teamId && report.status === "active" && report.plan !== "demo";
@@ -722,6 +725,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
             if (importedQuiz && label === "Templates" && report.templates.length < 25) return reviewQuiz(importedQuiz);
             if ((templateDirty || importedQuiz) && !window.confirm(tab==="Trackers" ? "Discard your unsaved tracker changes?" : "Discard your unsaved template changes?")) return;
             setImportedQuiz(undefined);
+            setPreparedTracker(undefined);
             setTemplateDirty(false); setTab(String(label)); clearFinder();
           }}><Icon size={16}/>{String(label)}</button>)}</nav>
         <div role="status" className={s.feedback}>{checkingActivation ? "Checking operator access…" : busy ? "Saving or refreshing…" : notice || (dirty ? "Save or discard your changes before managing templates or access." : "")}</div>
@@ -899,8 +903,18 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
               </>}</div>
           </aside>
         </form> : tab === "Trackers" && demoTrackers ? <TrackerLibrary key={templateReset} report={report} operator={demoTrackers.id} busy={busy}
-          onDirty={setTemplateDirty} onOpen={()=>setNotice("")} onReview={reviewTemplate}
+          initialDraft={preparedTracker} onDirty={dirty=>{setTemplateDirty(dirty); if (!dirty) setPreparedTracker(undefined);}}
+          onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onChange={(change,message)=>refresh(change,0,message)}/> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
+          onTracker={demoTrackers ? (title,steps)=>{
+            if (busy || dirty || (report.trackers?.length ?? 0) >= 12) return;
+            // Unmount the monthly review. Only fixed wording crosses to the new tab.
+            setPreparedTracker({title,lines:steps.join("\n"),recipients:[]});
+            setTemplateDirty(true);
+            setImportedQuiz(undefined);
+            setNotice("Review the checklist and choose clients. Nothing has been shared.");
+            setTab("Trackers");
+          } : undefined}
           initialQuiz={importedQuiz} busy={busy} onDirty={dirty=>{setTemplateDirty(dirty); if (!dirty) setImportedQuiz(undefined);}} onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onBrowse={async index=>{
             const latest = await templatePage(index);

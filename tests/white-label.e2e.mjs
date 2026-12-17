@@ -8990,3 +8990,159 @@ async function verifySampleDestinations(owner,page,origin,open) {
   assert.doesNotMatch(await checks.innerText(),/Your check/);
   assert.deepEqual(external,[]);
 }
+
+test("hosted agency monthly quiz gives two clients separate free saves through sign-out and return",t=>
+  run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifyMonthlyQuiz}));
+async function verifyMonthlyQuiz(owner,buyer,origin,open,state) {
+  state.status="active";
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  await button(owner,"Creators").click();
+  await button(owner,"Invite Northwind").click();
+  await button(owner,"Invite Cedar").click();
+  await button(owner,"Templates").click();
+  const report=()=>browserRead(owner,"/api/operator");
+  const before=await report();
+  assert.deepEqual(before.templates,[]);
+  assert.ok(!("trackers" in before));
+  const writes=[], counts=["18741","15123","6892","3874"];
+  const labels=["Leads","Booked","Attended","Joined"];
+  const requests=[];
+  owner.on("request",r=>{
+    requests.push(r.url()+" "+(r.postData()??""));
+    if(r.method()==="POST" && new URL(r.url()).pathname==="/api/operator") writes.push(r.postDataJSON());
+  });
+  await button(owner,"Monthly membership review").click();
+  const month=owner.getByRole("group",{name:"This month"});
+  for(const [i,label] of labels.entries()) await month.getByLabel(label,{exact:true}).fill(counts[i]);
+  await owner.getByText("8,231 booked but didn’t attend.",{exact:true}).waitFor();
+  assert.equal(await button(owner,"Prepare tracker").count(),0);
+  assert.equal(await button(owner,"Trackers").count(),0);
+  const title="Return to your visit", question="What would make it easier to come in?";
+  const preview=owner.locator('aside[aria-label="Visitor preview"]');
+  await preview.getByText(question,{exact:true}).waitFor();
+  await button(preview,"I missed my visit").click();
+  await preview.getByText("Check appointment times",{exact:true}).waitFor();
+  await snapshot(owner,"monthly-review-owner");
+  await button(owner,"Prepare follow-up quiz").click();
+  assert.equal(await owner.getByLabel("Template name").inputValue(),title);
+  assert.equal(await owner.getByLabel("Question",{exact:true}).inputValue(),question);
+  for(const name of ["Selected creators","All active creators"]) assert.equal(await owner.getByLabel(name).isChecked(),false);
+  assert.ok(await button(owner,"Publish template").isDisabled());
+  assert.deepEqual((await report()).templates,[]);
+  assert.deepEqual(writes,[]);
+  await snapshot(owner,"monthly-review-unassigned");
+  await owner.getByLabel("Selected creators").check();
+  for(const name of ["Northwind","Cedar"]) {
+    await owner.getByRole("checkbox",{name:new RegExp(name+".*Awaiting first sign-in")}).check();
+  }
+  await button(owner,"Publish template").click();
+  await owner.getByText(/Version 1 published/).waitFor();
+  assert.equal(writes.length,1);
+  const {templates}=await report();
+  assert.equal(templates.length,1);
+  const [{recipients,...master}]=templates;
+  assert.equal(master.version,1);
+  assert.equal(master.title,title);
+  assert.equal(master.question,question);
+  assert.equal(new Set(recipients).size,2);
+  const {id,version,...content}=master;
+  assert.deepEqual(writes[0].content,content);
+  await button(owner,"Monthly membership review").click();
+  for(const label of labels) assert.equal(await month.getByLabel(label,{exact:true}).inputValue(),"");
+  for(const count of counts) {
+    const exactNumber=new RegExp("(^|[^a-zA-Z0-9-])"+count+"([^a-zA-Z0-9-]|$)");
+    assert.ok(!requests.some(text=>exactNumber.test(text)),"Review counts must stay in the operator’s tab");
+    assert.ok(!JSON.stringify(content).includes(count));
+  }
+
+  const clients=[
+    {page:buyer,subject:"creator",business:"Northwind Athletics",question:"What works best for your next training session?",
+      cta:"Choose a weekday session",url:"https://book.example.com/weekday",color:"Iris",save:"Save & review credits"},
+    {page:await open(390),subject:"second",business:"Cedar Fitness",question:"When can you return for a trial class?",
+      cta:"Choose a weekend class",url:"https://book.example.com/weekend",color:"Peach",save:"Save for later"},
+  ];
+  const home=page=>browserRead(page,"/api/workspace");
+  const checkBalance=async page=>assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
+  const link=origin+"/workspace#quiz="+id+"."+version;
+  const fields=c=>[["Business name",c.business],["Question",c.question],["Main button text",c.cta],["Booking or funnel URL",c.url]];
+  const noCopy=(data,other)=>{
+    for(const [,value] of fields(other)) assert.ok(!JSON.stringify(data).includes(value),"Unexpected private quiz detail");
+  };
+  for(const c of clients) {
+    const {page,subject}=c;
+    c.posts=[];
+    page.on("request",r=>{
+      const path=new URL(r.url()).pathname;
+      if(r.method()==="POST" && path.startsWith("/api/workspace/"))
+        c.posts.push(path.endsWith("/quiz-draft") ? r.postDataJSON().action : path);
+    });
+    state.subject=subject;
+    await page.goto(link);
+    await page.getByRole("link",{name:"Continue securely"}).click();
+    await checkSetupNotice(page,false);
+    await button(page,"Create workspace").click();
+    const start=button(page.getByRole("region",{name:"Quiz from your agency"}),"Try this quiz");
+    await start.waitFor();
+    const data=await home(page);
+    c.id=data.user.id;
+    assert.equal(!!data.quizOnly,subject==="second");
+    assert.ok(!data.quizDraft && !("trackers" in data));
+    assert.equal(await page.getByRole("heading",{name:"Agency trackers"}).count(),0);
+    assert.deepEqual(data.templates,[master]);
+    await checkBalance(page);
+    await start.click();
+    const dialog=page.getByRole("dialog");
+    assert.equal(await dialog.getByLabel("Question",{exact:true}).inputValue(),question);
+    for(const [label,value] of fields(c)) await dialog.getByLabel(label,{exact:true}).fill(value);
+    await dialog.getByRole("radio",{name:c.color,exact:true}).check();
+    await button(dialog,c.save).click();
+    await button(page,"Resume quiz").waitFor();
+    if(page===buyer) await button(page,"Checkout closed").waitFor();
+    c.saved=(await home(page)).quizDraft;
+    assert.equal(c.saved.title,title);
+    assert.ok(c.saved.revision);
+    await checkBalance(page);
+  }
+  assert.notEqual(clients[0].id,clients[1].id);
+  assert.notEqual(clients[0].saved.revision,clients[1].saved.revision);
+  assert.equal(state.created,2);
+  const agency=await report();
+  assert.deepEqual(agency.templates[0].recipients.slice().sort(),clients.map(c=>c.id).sort());
+  for(const c of clients) noCopy(agency,c);
+
+  for(const c of clients) {
+    const {page,subject}=c, other=clients.find(x=>x!==c);
+    await button(page,"Sign out").click();
+    state.subject=subject;
+    await page.getByRole("link",{name:"Continue securely"}).click();
+    await button(page,"Resume quiz").waitFor();
+    const returned=await home(page);
+    assert.equal(returned.user.id,c.id);
+    assert.deepEqual(returned.quizDraft,c.saved);
+    assert.deepEqual(returned.templates,[master]);
+    assert.deepEqual(returned.apps,[]);
+    noCopy(returned,other);
+    const response=page.waitForResponse(r=>r.url()===origin+"/api/workspace/quiz-draft" && r.request().method()==="POST");
+    await button(page,"Resume quiz").click();
+    const {draft}=await (await response).json();
+    assert.equal(draft.revision,c.saved.revision);
+    assert.deepEqual(draft.template,master);
+    noCopy(draft,other);
+    const dialog=page.getByRole("dialog");
+    for(const [label,value] of fields(c)) assert.equal(await dialog.getByLabel(label,{exact:true}).inputValue(),value);
+    assert.ok(await dialog.getByRole("radio",{name:c.color,exact:true}).isChecked());
+    const sample=dialog.getByRole("region",{name:"Campaign preview"});
+    await button(sample,"I missed my visit").click();
+    await sample.getByText(c.cta,{exact:true}).waitFor();
+    await sample.getByText(c.url,{exact:true}).waitFor();
+    noCopy(await dialog.innerText(),other);
+    await sample.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+    await snapshot(page,"monthly-review-resume-"+subject);
+    await checkBalance(page);
+    assert.deepEqual(c.posts,["/api/workspace/provision","save","resume"]);
+  }
+  assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
+  assert.equal(state.builds+state.publishes,0);
+  assert.equal(state.paid,false);
+}

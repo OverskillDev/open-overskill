@@ -124,6 +124,52 @@
   margin-top: 12px;
 }
 
+.tracker {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.choice {
+  position: relative;
+  margin-top: 6px;
+}
+
+.choice svg {
+  position: absolute;
+  pointer-events: none;
+  inset-inline-end: 12px;
+  top: calc(50% - 8px);
+}
+
+.tracker select {
+  appearance: none;
+  cursor: pointer;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 36px 8px 12px;
+  font-size: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.tracker select:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.steps {
+  margin-top: 12px;
+  padding: 14px;
+  background: var(--background);
+  border-radius: 12px;
+}
+
+.steps ol { list-style: decimal; padding-left: 20px; }
+.steps li { margin-top: 6px; }
+
 @container (min-width: 430px) {
   .fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
@@ -138,6 +184,7 @@
     transition: transform var(--duration-fast) var(--ease-smooth-out);
   }
   .body:not([hidden]),
+  .steps,
   .result { animation: reveal var(--duration-quick) var(--ease-smooth-out); }
   @keyframes reveal { from { opacity: 0; transform: translateY(3px); } }
 }
