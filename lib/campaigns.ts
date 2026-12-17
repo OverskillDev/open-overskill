@@ -3,7 +3,7 @@ import { QuizValidationError, unsafeCampaignText, validateQuizContent, validCamp
 import { palettes, type CampaignContent, type CampaignCopy, type CampaignTemplate, type ManagedCampaign } from "./white-label";
 
 type Reference = Pick<CampaignTemplate, "id" | "version">;
-export type Personalization = Pick<CampaignCopy, "business" | "color" | "destination" | "routes"> & Reference & { question?: string };
+export type Personalization = Pick<CampaignCopy, "business" | "color" | "destination" | "routes"> & Reference & { question?: string; cta?: string };
 export type TemplateChange =
   | { action: "withdraw"; reference: Reference }
   | { action: "extend_audience"; reference: Reference; recipients: string[] | null }
@@ -66,6 +66,13 @@ function campaignLink(value: unknown) {
   return url;
 }
 
+function buttonText(cta: unknown) {
+  if (typeof cta !== "string" || !validButtonText(cta)) {
+    throw new PilotError(400, "invalid_campaign", "Give each custom button a plain text label of up to 42 characters.");
+  }
+  return cta.trim();
+}
+
 function answerRoutes(value: unknown) {
   if (!Array.isArray(value) || value.length < 2 || value.length > 5) {
     throw new PilotError(400, "invalid_campaign", "Choose a custom or default link for each answer.");
@@ -73,15 +80,12 @@ function answerRoutes(value: unknown) {
   return Array.from(value, route => {
     if (route === null) return null;
     const { cta, destination } = fields(route, ["cta", "destination"]);
-    if (typeof cta !== "string" || !validButtonText(cta)) {
-      throw new PilotError(400, "invalid_campaign", "Give each custom button a plain text label of up to 42 characters.");
-    }
-    return { cta: cta.trim(), destination: campaignLink(destination) };
+    return { cta: buttonText(cta), destination: campaignLink(destination) };
   });
 }
 
 function parsePersonalization(input: unknown, purpose: "build" | "draft"): Personalization {
-  const data = fields(input, ["id", "version", "business", "color", "destination", "question", "routes"]);
+  const data = fields(input, ["id", "version", "business", "color", "destination", "question", "routes", "cta"]);
   if (typeof data.color !== "string" || !Object.hasOwn(palettes, data.color)) {
     throw new PilotError(400, "invalid_campaign", "Choose an accent color.");
   }
@@ -90,6 +94,7 @@ function parsePersonalization(input: unknown, purpose: "build" | "draft"): Perso
   const destination = purpose === "draft" && data.destination === "" ? "" : campaignLink(data.destination);
   return { ...reference(data), business: plain(data.business, "business name", 56), color: data.color as CampaignCopy["color"], destination,
     ...("routes" in data ? { routes: answerRoutes(data.routes) } : {}),
+    ...("cta" in data ? { cta: buttonText(data.cta) } : {}),
     ...("question" in data ? { question: plain(data.question, "question", 130) } : {}) };
 }
 

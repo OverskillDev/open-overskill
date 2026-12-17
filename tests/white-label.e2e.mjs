@@ -6148,6 +6148,8 @@ async function verifyConcurrentQuiz(owner,page,origin) {
   try {
     await other.goto(origin+"/workspace");
     await button(other,"Resume quiz").click();
+    const mainText=tab=>tab.getByLabel("Main button text",{exact:true});
+    await mainText(other).fill("Reserve the new time");
     await url(other).fill(updated);
     await button(other,"Save for later").click();
     await other.getByRole("dialog").waitFor({state:"hidden"});
@@ -6158,7 +6160,8 @@ async function verifyConcurrentQuiz(owner,page,origin) {
     await compare.waitFor();
     assert.equal(await modal.getByRole("checkbox").count(),2);
     assert.equal(await modal.locator("input:checked").count(),0);
-    await modal.getByText(updated,{exact:true}).waitFor();
+    await page.getByLabel("Use my edit for Main button and URL").waitFor();
+    await modal.getByText("Reserve the new time · "+updated,{exact:true}).waitFor();
     assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.getByLabel("Use my edit for Question").check();
     await snapshot(page,"quiz-mobile-compare-save");
@@ -6171,6 +6174,7 @@ async function verifyConcurrentQuiz(owner,page,origin) {
     await button(page,"Save for later").click();
     await button(page,"Resume quiz").click();
     assert.equal(changes()[2].revision,before.quizDraft.revision);
+    assert.equal(await mainText(page).inputValue(),"Reserve the new time");
     assert.equal(await url(page).inputValue(),updated);
     await button(page,"Build from template").click();
     await modal.waitFor({state:"hidden"});
@@ -6187,6 +6191,7 @@ async function verifyConcurrentQuiz(owner,page,origin) {
     await preview(other,question);
     await button(other,"Edit campaign").click();
     await url(other).fill(latest);
+    await mainText(other).fill("Find a class");
     await prompt(other).fill("Which time works best?");
     await button(other,"Apply changes").click();
     await preview(other,"Which time works best?");
@@ -6218,6 +6223,7 @@ async function verifyConcurrentQuiz(owner,page,origin) {
     assert.equal(after.limits.builds,3);
     assert.equal(after.apps[0].id,fresh.id);
     assert.equal(after.apps[0].campaign.destination,latest);
+    assert.equal(after.apps[0].campaign.cta,"Find a class");
     assert.deepEqual(after.apps[0].campaign.routes[0],{cta:"See group classes",destination:special});
     await button(page,"Edit campaign").click();
     assert.equal(await prompt(page).inputValue(),revision);
@@ -6282,6 +6288,8 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   const [original]=(await home()).templates;
   assert.equal(original.version,1);
   const [first,second,third]=original.choices;
+  const mainText=field("Main button text"), myButton="Choose a visit";
+  await mainText.fill(myButton);
   const custom=choice=>field("Custom link for "+choice.label);
   const url=field("Booking or funnel URL");
   const color=modal.getByRole("radio",{name:"Peach",exact:true});
@@ -6374,6 +6382,12 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   await page.reload();
   await openReview();
   await mine.click();
+  assert.equal(await mainText.inputValue(),original.cta);
+  await modal.getByRole("button",{name:/Use my saved button/}).click();
+  assert.equal(await mainText.inputValue(),myButton);
+  await modal.getByRole("button",{name:/Use agency button/}).click();
+  assert.equal(await mainText.inputValue(),original.cta);
+  await modal.getByRole("button",{name:/Use my saved button/}).click();
   await modal.evaluate(el=>el.scrollTop=0);
   await snapshot(page,"quiz-update-my-question");
   await checkFields(question);
@@ -6396,7 +6410,7 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   assert.notEqual(replaced.quizDraft.revision,saved.quizDraft.revision);
   assert.equal(replaced.quizDraft.update,undefined);
   const replacement={action:"replace",revision:saved.quizDraft.revision,campaign:{
-    id:original.id,version:2,business,question,color:"peach",destination:main,
+    id:original.id,version:2,business,question,color:"peach",destination:main,cta:myButton,
     routes:[null,{cta,destination:special},null],
   }};
   assert.deepEqual(drafts.slice(1),[readUpdate,readUpdate,replacement]);
@@ -6411,7 +6425,7 @@ async function verifyUpdatedQuiz(owner,page,origin) {
     await button(preview,item.label).click();
     await preview.getByText(item.result,{exact:true}).waitFor();
     assert.equal(await preview.locator("small").innerText(),item===first ? special : main);
-    await preview.getByText(item===first ? cta : original.cta,{exact:true}).waitFor();
+    await preview.getByText(item===first ? cta : myButton,{exact:true}).waitFor();
   }
   const after=await home();
   assert.deepEqual(after.quizDraft,replaced.quizDraft);

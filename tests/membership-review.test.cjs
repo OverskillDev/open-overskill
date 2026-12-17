@@ -6,6 +6,7 @@ const ts = require("typescript");
 
 const cache = {};
 function load(name) {
+  if (name === "node:crypto") return require("node:crypto");
   if (!cache[name]) {
     const source = readFileSync(join(__dirname, "..", "lib", name + ".ts"), "utf8");
     const { outputText } = ts.transpileModule(source, {
@@ -19,6 +20,8 @@ function load(name) {
 const { reviewMembership } = load("membership-review");
 const { practiceButton } = load("./white-label");
 const { parseQuizFile, serializeQuizFile } = load("quiz-template");
+const { personalization, quizDraftPersonalization, buildBrief, campaignRequestText } = load("campaigns");
+const { campaignPreview } = load("campaign-preview");
 const review = (...counts) => reviewMembership(counts.map(String));
 
 test("membership review measures the same group and selects the largest absolute drop", () => {
@@ -70,4 +73,73 @@ test("only reusable wording reaches the quiz file, with the correct local destin
     content.choices[0].label = "One client’s edits";
     assert.equal(serializeQuizFile(review(...a).content),bytes.toString());
   }
+});
+
+function firstWeek() {
+  const template = review(100,86,76,27).content;
+  const client = {
+    id:"450102c6-8329-42d3-9cc7-e33ee02aecad", version:1,
+    business:"Peak Athletics", color:"iris", question:template.question,
+    destination:"https://offer.example.com/peak",
+  };
+  return { template, client };
+}
+
+test("a client can personalize the main button without changing older drafts or build inputs", () => {
+  const { client } = firstWeek();
+  for (const parse of [personalization,quizDraftPersonalization]) {
+    assert.deepEqual(parse(client),client);
+    assert.deepEqual(parse({...client,cta:"  Start my first week  "}),{...client,cta:"Start my first week"});
+    assert.equal(parse({...client,cta:"a".repeat(42)}).cta,"a".repeat(42));
+  }
+  const draft = {...client,cta:"Try a class",destination:""};
+  assert.deepEqual(quizDraftPersonalization(draft),draft);
+  assert.throws(()=>personalization(draft),{status:400});
+});
+
+test("draft and build reject unsafe or empty client button text before trimming", () => {
+  const { client } = firstWeek();
+  for (const parse of [personalization,quizDraftPersonalization]) {
+    for (const cta of [null,5,{},[],false,"","   ","x".repeat(43),"Book now\n","\tBook",
+      "<b>Join</b>","book.example.com","https://book.example.com","me@example.com",
+      "Book\u200bnow","token=placeholder"]) {
+      assert.throws(()=>parse({...client,cta}),{status:400});
+    }
+    assert.throws(()=>parse({...client,cta:"Join",headline:"Change the template"}),{code:"invalid_campaign"});
+  }
+});
+
+test("a personalized main button reaches the brief, preview and current conversation without replacing answer overrides", () => {
+  const { template, client } = firstWeek();
+  const routes = [null,{cta:"Meet a coach",destination:"https://book.example.com/coach"},null];
+  const copy = {...template,...personalization({...client,cta:"Try a class",routes})};
+  const edited = {...copy,...personalization({...client,cta:"See class times",routes})};
+  for (const current of [copy,edited]) {
+    const brief = buildBrief(current,current === edited);
+    const spec = JSON.parse(brief.split("\n").at(-1));
+    assert.equal(spec.cta,current === edited ? "See class times" : "Try a class");
+    assert.deepEqual(spec.routes,routes);
+    const expected = current.choices.map(({label},i) => {
+      const { cta, destination } = routes[i] ?? current;
+      return label+" · "+cta+" → "+destination;
+    });
+    assert.deepEqual(campaignRequestText(brief,current).split("\n").slice(2),expected);
+    const buttons = [...campaignPreview(current).matchAll(/<summary>([^<]+)<\/summary>/g)];
+    assert.deepEqual(buttons.map(match=>match[1]),[current.cta,"Meet a coach",current.cta]);
+  }
+  const earlier = buildBrief(copy,false);
+  assert.equal(campaignRequestText(earlier,edited),earlier);
+  assert.equal(campaignRequestText("Try a class",edited),"Try a class");
+});
+
+test("client wording and destinations stay out of the agency quiz file and agent configuration", async () => {
+  const { prepareQuiz } = await import("../scripts/agent-quiz.mjs");
+  const { template, client } = firstWeek();
+  const exportQuiz = content => prepareQuiz(Buffer.from(JSON.stringify(content)));
+  const original = exportQuiz(template);
+  const copy = {...template,...personalization({...client,cta:"Join Peak"})};
+  assert.equal(JSON.parse(buildBrief(copy,false).split("\n").at(-1)).cta,"Join Peak");
+  assert.equal(exportQuiz(template),original);
+  assert.equal(parseQuizFile(Buffer.from(original)).cta,"See sample offer");
+  assert.throws(()=>exportQuiz(copy));
 });

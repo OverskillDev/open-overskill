@@ -386,8 +386,8 @@ If the client already has a publication reference, ask them to open that app in 
 A marketing agency can give several businesses one quiz. Each creator sets their own links. The template file contains no client links or custom routing.
 
 1. Select **Try a template before buying** on the empty balance screen or choose **New app → Campaign templates**. Pick a quiz. You can try the answers in the editor even at zero credits.
-2. Enter the business name and question. If your calendar is still being set up, leave **Booking or funnel URL** blank and save your quiz. Before building, add a public HTTPS address here, even if every answer has its own link. Use a fictional business and example URLs in the pilot.
-3. Open **Links by answer**. Each checked answer needs button text and a valid link before you save. Uncheck it to use the template button and the default URL. Try this example.
+2. Enter the business name and question. Set **Main button text** to match the next step, such as “Choose a time” for a HighLevel calendar or “See membership options” for a ClickFunnels offer. Replace any sample wording on your copy. If your calendar is still being set up, leave **Booking or funnel URL** blank and save your quiz. Before building, add a public HTTPS address here, even if every answer has its own link. Use a fictional business and example URLs in the pilot.
+3. Open **Links by answer**. Each checked answer needs button text and a valid link before you save. Uncheck it to use your main button and the default URL. Try this example.
 
 | Visitor answer | Button | Destination |
 | --- | --- | --- |
@@ -412,7 +412,7 @@ If another tab changes the save, the builder stops before starting work. Review 
 * To add a client while keeping everyone’s saved work available, leave the wording and current clients unchanged. Choose **Share version**. The new client receives the template with no one else’s edits.
 * Changing the wording or removing a recipient publishes a new version. Review every answer before confirming. Send a fresh quiz link. Clients who keep access can review the update. Removed clients cannot resume a saved quiz. Existing built apps stay unchanged.
 
-**The agency changed the quiz before I built it.** Choose **Refresh templates** and then **Review updated quiz**. Your business name, accent and main link carry over. The new agency question appears first. If your saved wording differs, compare the two and choose **Use my saved question** or **Use agency question**. You can also edit the question directly. Check the preview and try each answer. Answers can change order, so each one starts with the main link.
+**The agency changed the quiz before I built it.** Choose **Refresh templates** and then **Review updated quiz**. Your business name, accent and main link carry over. The updated agency question and button appear first. If you customized the main button, compare the labels and choose **Use my saved button** to restore your wording. Check that it still matches the main link. If your saved wording differs, compare the two and choose **Use my saved question** or **Use agency question**. You can also edit the question directly. Check the preview and try each answer. Answers can change order, so each one starts with the main link.
 
 For example, your free consultation might move from the first answer to the second. Open **Links by answer**, check the new consultation answer and choose your calendar under **Reuse a saved button**. Verify its text, address and preview. Repeat for each custom link you want to keep. **Cancel** leaves your old save intact. **Replace saved quiz** saves the new wording and only the links shown. Unused buttons are dropped. No credits are used. Choose **Resume quiz** separately when you’re ready to build.
 

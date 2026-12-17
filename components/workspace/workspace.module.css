@@ -908,7 +908,7 @@
   .questionOptions button { transition:background-color var(--duration-quick) ease-in-out,border-color var(--duration-quick) ease-in-out; }
 }
 .campaignFields > label, .swatches legend, .routeFields label { display:block; font-size:13px; font-weight:500; }
-.campaignFields > label + label { margin-top:16px; }
+.campaignFields > label + label, .campaignFields > p + label, .campaignFields > .questionOptions + label { margin-top:16px; }
 .campaignFields > label input, .routeFields input { display:block; min-width:0; width:100%; margin-top:8px; padding:12px; font-size:14px; color:var(--foreground); border:1px solid var(--border); border-radius:8px; background:var(--background); }
 .campaignFields input:not([type=radio]):focus-visible, .campaignDialog button:focus-visible, .templateList button:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
 .campaignFields > p, .routePanel p, .campaignNotice { margin-top:8px; color:var(--muted-foreground); font-size:12px; line-height:1.6; }
