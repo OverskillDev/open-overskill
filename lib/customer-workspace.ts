@@ -9,7 +9,7 @@ import { buildBrief, campaignRequestText, personalization, quizDraftPersonalizat
 import { campaignPreview } from "./campaign-preview";
 import { draftFile, type DraftRevision, type PublicationWindow } from "./draft-origin";
 import { consistentRefusal, generationBody, matchesBinding, payloadHash, receiptsEnabled, resolveOperation, trackedDeployBody, type DeploymentBody, type OperationKind, type ReceiptIntent } from "./operation-receipt";
-import { isPracticeAddress, type CampaignTemplate, type Settings } from "./white-label";
+import { isPracticeAddress, sampleButtonConflict, type CampaignTemplate, type Settings } from "./white-label";
 import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, livePartnerSlug, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
 import { config, getApp, getOperationReceipt, deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator, renewalSupported, renewExpiredKey } from "./overskill";
@@ -614,6 +614,18 @@ async function verifyAgencyDraft(req: Request, user: CustomerRecord, session: Pi
   }
 }
 
+// Recheck resolved buttons on demo builds and publications, including
+// older saved copies. Editing stays available without rewriting a save.
+function checkDemoButtons(user: CustomerRecord, campaign?: CustomerApp["campaign"]) {
+  if (user.mode !== "demo" || !campaign) return;
+  if (campaign.choices.some((_, i) => {
+    const button = campaign.routes?.[i] ?? campaign;
+    return sampleButtonConflict(button.cta, button.destination);
+  })) {
+    throw new PilotError(400, "invalid_destination", "Edit the campaign and match each button to its sample destination before trying again.");
+  }
+}
+
 // Keep free drafts editable. Reject a demo destination before any live
 // payment check, reservation, generation or publication. Check every route.
 function checkPracticeLinks(user: CustomerRecord, campaign?: Pick<Personalization,"destination"|"routes">) {
@@ -725,6 +737,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     campaign = { ...source, ...custom };
     if (!campaign.routes?.some(Boolean)) delete campaign.routes;
   }
+  checkDemoButtons(user, campaign);
   const prompt = requestText ?? `${existing ? "Update" : "Create"} ${campaign!.title} for ${campaign!.business}.`;
   const localId = existing?.id || randomUUID();
   const time = now();
@@ -805,6 +818,7 @@ export async function deployWorkspaceApp(req: Request, user: CustomerRecord, id:
   if (app.status?.status !== "completed") throw new PilotError(409, "build_not_complete", "Finish the build before publishing.");
   if (app.deployState !== "idle") return publicWorkspaceApp(app);
   checkPracticeLinks(user, app.campaign);
+  checkDemoButtons(user, app.campaign);
   const session = workspaceSession(user);
   let body:DeploymentBody = trackedDeployBody;
   const preview = db.boundedAgency ? await import("./agency-preview") : undefined;

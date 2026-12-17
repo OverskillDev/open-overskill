@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, Pan
 import type { WorkspaceFundingState } from "@/lib/credit-account";
 import { compareQuizAddress, validButtonText, validCampaignLink, type AddressResult } from "@/lib/quiz-template";
 import { appointmentQuiz } from "@/lib/quiz-starters";
-import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
+import { isExampleAddress, isPracticeAddress, palettes, practiceButton, practiceDestination, practiceDestinations, sampleButtonConflict, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
 export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
@@ -324,8 +324,8 @@ function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { 
 }
 
 // Only local sample accounts get these choices.
-function PracticePicker({ value, field, answer, change }: {
-  value:string; field:string; answer?:string; change:(link:string)=>void;
+function PracticePicker({ value, field, answer, main, change }: {
+  value:string; field:string; answer?:string; main?:ReturnType<typeof practiceButton>; change:(link:string)=>void;
 }) {
   const option = practiceDestination(value);
   return <label className={styles.practicePicker}>Sample destination
@@ -337,7 +337,8 @@ function PracticePicker({ value, field, answer, change }: {
         change(selected?.url ?? "");
       }}>
       <option value="">{option ? "Clear sample link" : value ? "Use the URL above" : "Choose a sample or enter a URL"}</option>
-      {practiceDestinations.map(({id,label})=><option key={id} value={id}>{label}</option>)}
+      {main && option && option !== main && <option disabled value={option.id}>{option.label}</option>}
+      {(main ? [main] : practiceDestinations).map(({id,label})=><option key={id} value={id}>{label}</option>)}
     </select>
   </label>;
 }
@@ -368,6 +369,12 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     !customCount && template.choices.length === sampleButtons.answers.length && template.cta === appointmentQuiz.cta;
   const normalized = routes.map(route => route && { cta: route.cta.trim(), destination: route.destination.trim() });
   const link = destination.trim();
+  const mainSample = demo ? practiceButton(template.cta) : undefined;
+  const wrongMain = demo && customCount < routes.length && sampleButtonConflict(template.cta, link);
+  const wrongAnswers = demo ? template.choices.flatMap(({label}, i) => {
+    const route = normalized[i];
+    return route && sampleButtonConflict(route.cta, route.destination) ? ["“" + label + "”"] : [];
+  }) : [];
   const selected = choice === null ? null : normalized[choice];
   const previewLink = selected?.destination ?? link;
   const unchanged = copy && copy.business === business.trim() && copy.destination === link &&
@@ -379,7 +386,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     ...template.choices.flatMap(({label},i) => isExampleAddress(normalized[i]?.destination ?? "") ? ["“"+label+"”"] : []),
   ];
   const practiceOnly = !demo && (isPracticeAddress(link) || normalized.some(route=>route && isPracticeAddress(route.destination)));
-  const disabled = practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
+  const disabled = wrongMain || wrongAnswers.length > 0 || practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
   const checkCredits = !updating && !quizOnly && !stale && funding && funding !== "ready";
 
   useEffect(() => {
@@ -530,7 +537,18 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
               spellCheck={false} aria-describedby="destination-hint"
               onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
           </label>
-          {demo && <PracticePicker value={link} field="destination" change={url=>{setDestination(url);setChoice(null);}}/>}
+          {demo && <PracticePicker value={link} field="destination" main={mainSample} change={url=>{setDestination(url);setChoice(null);}}/>}
+          {mainSample && (wrongMain || (mainSample.id === "checklist" && !link && !customCount)) &&
+            <div className={styles.samplePlan}>
+              <button type="button" className={styles.secondaryButton} aria-describedby="main-sample" onClick={event=>{
+                const field = event.currentTarget.form?.elements.namedItem("destination");
+                if (field instanceof HTMLInputElement) { field.setCustomValidity(""); field.focus(); }
+                setDestination(mainSample.url);
+                setChoice(null);
+              }}>Use sample {mainSample.id}</button>
+              <p id="main-sample" role="status">{wrongMain && "This sample doesn’t match the main button. "}
+                “{template.cta}” uses the {mainSample.label.toLowerCase()} sample. For another destination, set a custom button under Links by answer.</p>
+            </div>}
           <p id="destination-hint">{demo && <>Samples stay in the demo. </>}{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
             Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
           {!!customCount && !link && !quizOnly && <p role="status" className={styles.sampleWarning}>
@@ -546,6 +564,9 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
             <strong>{practiceOnly ? "Replace demo links to build." : "For practice only."}</strong>{" "}
             Example {examples.length === 1 ? "address" : "addresses"} for {examples.join(", ")}.
             {" "}Use your own public calendar, intake or funnel links before sharing.
+          </p>}
+          {!!wrongAnswers.length && <p role="status" className={styles.sampleWarning}>
+            Check {wrongAnswers.join(", ")} under Links by answer. Choose Use sample wording or edit the button text to match its sample.
           </p>}
           <button ref={linksButton} type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
             aria-label="Links by answer" aria-describedby="route-count" onClick={() => setExpanded(!expanded)}>

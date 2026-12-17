@@ -199,7 +199,11 @@ The comparison runs in your browser and clears the pasted text without visiting 
 
 **Practicing locally?** Start with a fresh three-answer quiz whose main button says *Check appointment times*. Enter the business name and choose **Use sample buttons**. This fills the main calendar link and adds intake, calendar and offer buttons in answer order. Check the choices under **Links by answer** before building. The shortcut stays out of saved quizzes and existing apps.
 
-For any other quiz, choose the main **Sample destination** first. Under **Links by answer**, check the answers that need their own destination. A new sample button suggests matching text until you edit either field. Saved and personalized wording stays intact when you switch samples. Choose **Use sample wording** to replace it. Rehearse each client separately. [Try the three-answer walkthrough](EXAMPLES.md#practice-a-lead-handoff-without-connecting-accounts).
+For **Funnel health check**, choose **Use sample checklist**. Try all three answers and confirm each opens the checklist. For a different quiz, choose the main **Sample destination** first. The four built-in button labels each have one matching sample. A custom main label lets you choose any sample. Check the match yourself.
+
+If a saved campaign or pasted link pairs a built-in label with the wrong sample, open **Edit campaign** and choose the matching sample. This changes the local copy only. Check the preview before publishing the demo again.
+
+Under **Links by answer**, check the answers that need their own destination. A new sample button suggests matching text until you edit either field. Saved and personalized wording stays intact when you switch samples. Choose **Use sample wording** to replace it. Rehearse each client separately. [Try the three-answer walkthrough](EXAMPLES.md#practice-a-lead-handoff-without-connecting-accounts).
 
 **Preparing for real visitors?** Replace every example address, including the main link. The local practice pages use `sample.example`. A free draft can retain those links, but a live build, edit or publication will stop until you replace them. Other example addresses, including `book.example.com`, carry a reminder in the editor. A matching address proves only that the two URLs agree. It does not verify the page, its owner or form delivery.
 

@@ -319,6 +319,8 @@ If you used the branding command, verify your saved settings in step 2 and keep 
 
 **File compatibility.** Keep this exercise local. This version accepts the original offline quiz in either demo or hosted Admin. If the file doesn’t open, record the failure. To try JSON separately, return to Northwind’s original tab and choose **Edit this client’s quiz → Need a JSON file? → Download quiz data (JSON)**. Both versions can use `consultation-first-appointment.quiz.json` and quiz JSON from the template library. Older installations may accept JSON only.
 
+**If the agency supplies a funnel quiz**, keep its own name, wording and audience. For the standard **Get the funnel checklist** button, choose **Use sample checklist** in the local editor. Confirm that every answer using that button opens the three checklist steps in the preview and again in **Open demo**. Keep the owner’s custom buttons and test them separately. Stop and report any mismatch before handing off. Sample steps cannot send a lead, book a meeting or charge a card.
+
 ### Connect an existing product
 
 For a first integration, provide a normal link to the builder's `/workspace` and a link to `/help` on the same configured origin. Keep `/admin` for the designated operator. The console and workspace block iframe embedding. Do not put account IDs, email addresses or credentials in links.
