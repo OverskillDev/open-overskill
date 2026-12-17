@@ -74,11 +74,24 @@ function outcome(result?: AddressResult) {
   return result === "invalid" ? "Check format" : "Check address";
 }
 
+// Manual observations are local to one published revision and answer. Like
+// address comparisons, they never become app data or authorize a request.
+const deliveryNotes = {
+  page: "Right page only",
+  lead: "Client saw test lead",
+  booking: "Client saw test booking",
+  issue: "Needs follow-up",
+} as const;
+type DeliveryNote = keyof typeof deliveryNotes;
+type DeliveryNotes = Partial<Record<number, DeliveryNote>>;
+
 // The input lives only in this form. Changing answer or version or closing the
 // panel discards it. Only the last outcome for each answer survives a collapse.
-function ButtonAddressCheck({ copy, demo, version, checks, record }: {
+function ButtonAddressCheck({ copy, demo, version, checks, record, notes, note }: {
   copy: CampaignCopy; demo: boolean; version: Version; checks: Checks;
   record: (choice: number, result: AddressResult) => void;
+  notes: DeliveryNotes;
+  note: (choice: number, value?: DeliveryNote) => void;
 }) {
   const [choice, setChoice] = useState(0);
   const [message, setMessage] = useState("");
@@ -88,6 +101,8 @@ function ButtonAddressCheck({ copy, demo, version, checks, record }: {
     if (message) result.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [message]);
   const route = copy.routes?.[choice] ?? copy;
+  const manual = !demo && version === "published" && checks[choice] === "match";
+  const observation = notes[choice];
   const source = version === "preview" ? "preview" : demo ? "published demo" : "published app";
   const next = copy.choices.findIndex((_, i) => !checks[i]);
   const retry = copy.choices.findIndex((_, i) => {
@@ -141,6 +156,21 @@ function ButtonAddressCheck({ copy, demo, version, checks, record }: {
     </label>
     <button type="submit" className={styles.secondaryButton}>Compare address</button>
     <p ref={result} role="status">{message}</p>
+    {manual && <div className={styles.deliveryCheck}>
+      <label>What did you confirm?
+        <select value={observation ?? ""} aria-describedby="delivery-guidance quiz-button-name"
+          onChange={event => note(choice, event.target.value ? event.target.value as DeliveryNote : undefined)}>
+          <option value="">Still to check</option>
+          {Object.entries(deliveryNotes).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+        </select>
+      </label>
+      <p id="delivery-guidance" aria-live="polite">{observation === "issue"
+        ? "Hold traffic. Check the final page and client account together before trying again."
+        : observation === "page" ? "Page only. For a form or calendar, ask the client to confirm the test record too."
+        : observation ? "You reported this result. The builder cannot see the client’s records."
+        : "Try the button signed out. Check the business after redirects. Test a form or booking only with permission and fictional details."}</p>
+      <small>Manual check in this tab. No CRM or calendar connection.</small>
+    </div>}
     {next >= 0 && next !== choice && <button type="button" className={styles.routeToggle}
       onClick={() => goTo(next)}>Next unchecked answer <ArrowRight size={14} aria-hidden="true" /></button>}
     {next < 0 && retry >= 0 && retry !== choice && <button type="button" className={styles.routeToggle}
@@ -157,6 +187,10 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState<Version>(preview ? "preview" : "published");
   const [history, setHistory] = useState<Record<Version, Checks>>({ preview: {}, published: {} });
+  const [notes, setNotes] = useState<DeliveryNotes>({});
+  function note(index: number, value?: DeliveryNote) {
+    setNotes(previous => ({...previous, [index]: value}));
+  }
   const mode = preview && published ? version : preview ? "preview" : "published";
   const checks = history[mode];
   const outcomes = Object.values(checks);
@@ -165,7 +199,10 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
   const review = outcomes.length - matches - practice;
   const label = demo ? "Published demo" : "Published app";
   const available = preview || published;
-  const guidance = review ? "Check the answer and copy its button address again. A new check replaces the previous result."
+  const publication = !demo && mode === "published";
+  const flagged = publication ? Object.values(notes).filter(value => value === "issue").length : 0;
+  const guidance = flagged ? "Check flagged answers with the client. Comparing an address again won’t clear a delivery problem."
+    : review ? "Check the answer and copy its button address again. A new check replaces the previous result."
     : outcomes.length < copy.choices.length ? "Checks stay in this tab. Leaving the app, refreshing, editing or publishing resets them."
     : demo ? "These links stay in the demo. No lead or booking was created."
     : practice ? "Replace example addresses before sharing. Check each new button separately."
@@ -193,19 +230,34 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
                 </div>}
                 <div role="region" aria-label="Link comparison progress" className={styles.linkProgress}>
                   <header aria-live="polite" aria-atomic="true">
-                    <strong>{mode === "preview" ? "Preview" : label} · {outcomes.length} of {copy.choices.length} checked</strong>
+                    <strong>{mode === "preview" ? "Preview" : label} · {outcomes.length} of {copy.choices.length} addresses checked</strong>
+                    {flagged > 0 && <strong className={styles.deliveryIssue}>
+                      Hold traffic · {flagged} {flagged === 1 ? "delivery issue" : "delivery issues"}
+                    </strong>}
                     <div>
                       <span>{matches} matched</span>
                       <span>{review} {review === 1 ? "needs" : "need"} review</span>
                       <span>{practice} practice</span>
                     </div>
                   </header>
-                  {copy.choices.map(({label}, i) => <div key={i}><span>{label}</span><span data-result={checks[i]}>{outcome(checks[i])}</span></div>)}
+                  {copy.choices.map(({label}, i) => {
+                    const value = notes[i];
+                    return <div key={i}>
+                      <span>{label}</span><span data-result={checks[i]}>{outcome(checks[i])}</span>
+                      {publication && (checks[i] === "match" || value === "issue") &&
+                        <small className={styles.deliveryRow} data-issue={value === "issue"}>
+                          Your check · {value ? deliveryNotes[value] : "Still to check"}
+                        </small>}
+                    </div>;
+                  })}
                   {older && <p>{demo ? "The demo link still shows an older version." : "An older version may still be live."} These settings apply to the new preview only.</p>}
                   <p>{guidance}</p>
                 </div>
                 <ButtonAddressCheck key={mode} copy={copy} demo={demo} version={mode} checks={checks}
-                  record={(i, result) => setHistory(previous => ({...previous, [mode]: {...previous[mode], [i]: result}}))} />
+                  notes={notes} note={note} record={(i, result) => {
+                    if (publication && notes[i] !== "issue") note(i, undefined);
+                    setHistory(previous => ({...previous, [mode]: {...previous[mode], [i]: result}}));
+                  }} />
               </>}
             </div>
           </div>}
