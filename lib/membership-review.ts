@@ -78,3 +78,26 @@ export function reviewMembership(raw: readonly string[]): Review | {error: strin
   ][focus];
   return {counts,rates,loss,focus,advice,content:followUp(focus)};
 }
+
+// A tracker is an alternative handoff for the installed demo. Only fixed
+// public wording is eligible. Never serialize the review or a visitor action.
+const visitPlans = [
+  {file:"first-visit", title:"Plan your first visit", actions:[
+    "Choose what you want to see on your tour", "Pick a beginner class to try", "Write down a question for the coach",
+  ], next:["Check the route to the gym", "Bring what you need for your first visit"]},
+  {file:"return-visit", title:"Plan your return visit", actions:[
+    "Check which days work better", "Pick a new day for your visit", "Write down your question for the team",
+  ], next:["Confirm the new time with the front desk", "Set a reminder before you leave"]},
+  {file:"first-week", title:"Your first week", actions:[
+    "Choose a beginner group class", "Bring one goal to your coaching session", "Ask for a tour of the equipment",
+  ], next:["Try your first workout", "Plan your next visit"]},
+];
+
+// The public demo and Admin must give the same answer the same three steps.
+// Return a fresh copy. Counts, clients and checkmarks never enter this helper.
+export function visitTracker(stage: number, answer: number) {
+  if (!Number.isInteger(stage) || !Number.isInteger(answer)) return null;
+  const plan = visitPlans[stage];
+  if (!plan?.actions[answer]) return null;
+  return {file:plan.file, title:plan.title, steps:[plan.actions[answer], ...plan.next]};
+}

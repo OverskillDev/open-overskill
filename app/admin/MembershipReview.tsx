@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { ChartNoAxesColumn, ChevronDown } from "lucide-react";
-import { reviewMembership } from "@/lib/membership-review";
+import { reviewMembership, visitTracker } from "@/lib/membership-review";
 import type { CampaignContent } from "@/lib/white-label";
 import operator from "./operator.module.css";
 import s from "./membership-review.module.css";
@@ -74,9 +74,43 @@ export function useMembershipReview() {
   return {open, setOpen, comparing, setComparing, current, setCurrent, previous, setPrevious, review, prior, quiz, clear};
 }
 
-export function MembershipReview({ state, disabled, onPrepare }: {
+type TrackerAction = (title: string, steps: string[]) => void;
+
+function TrackerChoice({ quiz, stage, disabled, prepare }: {
+  quiz: CampaignContent; stage: number; disabled: boolean; prepare: TrackerAction;
+}) {
+  const id = useId();
+  const [answer, setAnswer] = useState("");
+  const tracker = answer ? visitTracker(stage, Number(answer)) : null;
+  return <div className={s.tracker}>
+    <strong>Give clients a checklist</strong>
+    <small>Choose an example reply to see the steps a visitor could follow.</small>
+    <label htmlFor={id}>Sample answer</label>
+    <div className={s.choice}>
+      <select id={id} value={answer} disabled={disabled} onChange={event=>setAnswer(event.currentTarget.value)}>
+        <option value="">Choose an answer</option>
+        {quiz.choices.map((choice,index)=><option value={index} key={index}>{choice.label}</option>)}
+      </select>
+      <ChevronDown size={16} aria-hidden />
+    </div>
+    <div role="status" aria-atomic="true">
+      {tracker && <div className={s.steps} key={answer}>
+        <strong>{tracker.title}</strong>
+        <ol>{tracker.steps.map(step=><li key={step}>{step}</li>)}</ol>
+      </div>}
+    </div>
+    <button type="button" className={operator.secondary} disabled={disabled || !tracker}
+      aria-describedby={id+"-hint"} onClick={()=>{ if (tracker) prepare(tracker.title,tracker.steps); }}>
+      Prepare tracker
+    </button>
+    <small id={id+"-hint"}>Opens an editable draft in Trackers. You choose the clients before sharing.</small>
+  </div>;
+}
+
+export function MembershipReview({ state, disabled, onPrepare, onTracker, trackersFull }: {
   state: ReturnType<typeof useMembershipReview>;
-  disabled: boolean; onPrepare: (content: CampaignContent) => void;
+  disabled: boolean; onPrepare?: (content: CampaignContent) => void;
+  onTracker?: TrackerAction; trackersFull: boolean;
 }) {
   const id = useId();
   const {open, setOpen, comparing, setComparing, current, setCurrent, previous, setPrevious, review, prior, quiz, clear} = state;
@@ -85,7 +119,7 @@ export function MembershipReview({ state, disabled, onPrepare }: {
       aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => setOpen(!open)}>
       <ChartNoAxesColumn size={19} aria-hidden />
       <span><strong>Monthly membership review</strong>
-        <small>Find where a gym loses leads and prepare a follow-up quiz.</small></span>
+        <small>Find where a gym loses leads and prepare {onTracker ? "a quiz or checklist" : "a follow-up quiz"}.</small></span>
       <ChevronDown size={16} aria-hidden />
     </button>
     <div id={id} hidden={!open} className={s.body}>
@@ -119,11 +153,15 @@ export function MembershipReview({ state, disabled, onPrepare }: {
       </div>
       <div className={s.prepare}>
         {quiz && <strong>{quiz.question}</strong>}
-        <small id={id + "-scope"}>Counts stay in this tab. Clear them before switching gyms. Only sample quiz wording goes into a new draft. No client is selected and nothing is shared.</small>
-        <button type="button" className={operator.cta} disabled={disabled || !quiz}
+        <small id={id + "-scope"}>Preparing a draft clears both months. Only sample wording carries over. No client is selected and nothing is shared.</small>
+        {onPrepare && <button type="button" className={operator.cta} disabled={disabled || !quiz}
           aria-describedby={id + "-scope"} onClick={() => { if (quiz) onPrepare(quiz); }}>
           Prepare follow-up quiz
-        </button>
+        </button>}
+        {open && onTracker && quiz && !("error" in review) && review.focus !== null &&
+          (trackersFull ? <small>Tracker library full. Withdraw a tracker in Trackers to make room.</small> :
+            <TrackerChoice key={[...current, ...previous, comparing].join("/")} quiz={quiz}
+              stage={review.focus} disabled={disabled} prepare={onTracker} />)}
       </div>
     </div>
   </div>;

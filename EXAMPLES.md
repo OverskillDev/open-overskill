@@ -113,7 +113,7 @@ A home services agency wants the contractors it serves to handle routine changes
 
 ### Import or reuse an existing tracker
 
-In **Admin → Trackers**, choose **Import tracker** to review a `.tracker.txt` file from **Save tracker prompt** on the invitation demo. Or save the text below as `estimate.tracker.txt` and import it. A file imports as an unshared draft. Check the title and every step for identifying details before selecting recipients. An operator can keep up to 12 trackers in this local library. Use a title of up to 47 characters and 2–6 different plain-text steps of up to 90 characters each. For a built app the client name and title together must fit in 60 characters.
+In **Admin → Trackers**, choose **Import tracker** to review a `.tracker.txt` file from **Save tracker prompt** on the invitation demo. Or save the text below as `estimate.tracker.txt` and import it. Keep the line `Client: Sample Client` unchanged. Each client adds their own name later. A file imports as an unshared draft. Check the title and every step for identifying details before selecting recipients. An operator can keep up to 12 trackers in this local library. Use a title of up to 47 characters and 2–6 different plain-text steps of up to 90 characters each. For a built app the client name and title together must fit in 60 characters.
 
 ```text
 Build a progress tracker.
@@ -144,6 +144,10 @@ Suppose your agency helps gyms turn inquiries into memberships. Each month you r
 6. Back in Alice’s Templates, review a second gym with 100 leads, 86 bookings, 76 visits and 27 memberships. Now the biggest loss is after the visit. Prepare *First week plan* and share it only with Cara. In Cara’s workspace, try it for Peak Athletics with **Use sample offer**. The offer takes no payment. Check that each client sees only its own follow-up.
 
 **Try a client edit.** As Cara, change **Main button text** from “See sample offer” to “Plan my first week”. Replace **Booking or funnel URL** with the client’s approved offer address. Use a fictional address such as `https://peak.example.com/offer` for practice. Try all three answers. Under **Links by answer**, a custom answer keeps its own button and destination. Save and reopen the quiz to check the wording. Bob’s copy and Alice’s template stay unchanged.
+
+**Try a checklist instead.** In the installed demo, choose **Monthly membership review → Load sample counts**. Under **Sample answer**, choose *I missed my visit*. Review the three steps for *Plan your return visit*. Choose **Prepare tracker**. This clears both months and opens an editable draft in **Trackers**. No client is selected. Adjust the steps, select only Bob and choose **Share tracker**. Bob can use the [checklist instructions](#share-one-checklist-with-two-clients) to build a copy. For Cara, return to Templates and use the second gym’s counts from step 6. Choose *I want a coach* to prepare *Your first week*. Changing the counts clears the sample answer.
+
+The quiz helps visitors choose a next step. The tracker gives them a checklist for one example answer. They’re separate demo apps. No visitor data moves between them. Tracker sharing is available only in the local demo.
 
 With a real client, enter only aggregate totals for one group. Clear the counts before switching clients. No CRM is read or updated. Preparing a draft uses no AI or credits and copies only standard wording. Save your monthly counts in your own reporting system. For a live app, [verify the client’s own destination](WHITE_LABEL.md#verify-where-leads-arrive). Hosting, generation and publication require separate approval.
 
