@@ -124,13 +124,14 @@
   margin-top: 12px;
 }
 
-.tracker {
+.option {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
 
 .choice {
+  min-width: 0;
   position: relative;
   margin-top: 6px;
 }
@@ -142,8 +143,9 @@
   top: calc(50% - 8px);
 }
 
-.tracker select {
+.choice select {
   appearance: none;
+  text-overflow: ellipsis;
   cursor: pointer;
   width: 100%;
   min-height: 46px;
@@ -155,12 +157,13 @@
   border-radius: 9px;
 }
 
-.tracker select:focus-visible {
+.choice select:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
 }
 
 .steps {
+  overflow-wrap: anywhere;
   margin-top: 12px;
   padding: 14px;
   background: var(--background);

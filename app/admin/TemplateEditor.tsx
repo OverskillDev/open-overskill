@@ -8,7 +8,7 @@ import s from "./operator.module.css";
 
 type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; followUp?: boolean };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
-type Review = "needed" | "ready" | "changed" | "withdrawn" | "full";
+type Review = "needed" | "ready" | "changed" | "withdrawn" | "audience" | "full";
 type Props = {
   report: Dashboard;
   quizGuide?: boolean;
@@ -180,7 +180,17 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const [preview, showPreview] = useState(report.templates[0]);
   const membership = useMembershipReview();
   const canAddQuiz = report.templates.length < 25;
-  const showReview = canAddQuiz || !!onTracker;
+  // A monthly recommendation belongs to one client. Shared templates
+  // still use the regular editor, with the full audience impact review.
+  const revisions = report.templates.flatMap(template => {
+    if (template.recipients?.length !== 1) return [];
+    const [id] = template.recipients;
+    const slot = report.invitations?.find(s => s.active && (s.memberId ?? s.pendingRecipient) === id);
+    if (report.invitations && !slot) return [];
+    const client = slot?.label ?? report.members.find(m => m.id === id)?.name ?? id;
+    return [{ id: template.id, title: template.title, version: template.version, client }];
+  });
+  const showReview = canAddQuiz || !!onTracker || revisions.length > 0;
   const reviewing = showReview && membership.open;
   const [error, setError] = useState("");
   const [accounts, setAccounts] = useState<Accounts & {page:number}>({
@@ -227,7 +237,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
     const needsAudience = origin !== undefined || (!source && !!report.invitations);
-    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null,
+    const content = source && origin === "review"
+      ? { ...initial, title: source.title }
+      : editorContent(report,initial,source);
+    setDraft({ source, content, recipients:needsAudience ? undefined : source?.recipients ?? null,
       imported:origin === "import" ? initial : undefined, followUp:origin === "review" });
     if (source?.recipients) void browse(0);
     if (origin) onDirty(true);
@@ -316,6 +329,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         </button>)}
       </>}
       {showReview && <MembershipReview state={membership} disabled={busy || reading}
+        revisions={revisions} onRevise={(id, content) => {
+          const source = report.templates.find(template => template.id === id);
+          if (source && revisions.some(item => item.id === id)) open(source, content, "review");
+        }}
         onPrepare={canAddQuiz ? content=>open(undefined, content, "review") : undefined}
         onTracker={onTracker} trackersFull={(report.trackers?.length ?? 0) >= 12}/>}
     </div>
@@ -325,6 +342,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   </section>;
 
   const { source, content, recipients } = draft;
+  const revising = draft.followUp && !!source;
+  const recipient = revising ? source.recipients?.[0] : undefined;
   async function checkLatest(refreshInvitations = false) {
     if (!draft || busy || loading) return;
     // A new quiz with no selections can refresh its invitations in one
@@ -337,6 +356,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     showPreview(updated ?? latest.templates[0]);
     setError(""); setRosterError("");
     if (source && !updated) { setReview("withdrawn"); return; }
+    // Never carry a confirmation across a reassignment or wider audience.
+    if (revising && (updated?.recipients?.length !== 1 || updated.recipients[0] !== recipient)) {
+      setReview("audience"); return;
+    }
     // A first sign-in or another owner's share can change the audience alone.
     // Reload the current version and require a fresh selection in both cases.
     if (source && updated && (source.version !== updated.version || wordingChanges(source,updated).length > 0)) { setReview("changed"); return; }
@@ -360,7 +383,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const missing = (recipients || []).filter(id=>!eligible.some(m=>m.id===id));
   const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
   const unavailable = roster ? missing : [];
-  const needsAudience = (review === "ready" && recipients === undefined) ||
+  const client = eligible.find(person => person.id === recipient);
+  const needsAudience = (revising && (!recipient || !!rosterError || (roster && !client) ||
+    recipients?.length !== 1 || recipients[0] !== recipient)) || (review === "ready" && recipients === undefined) ||
     ((review === "ready" || !!roster) && recipients?.length === 0);
   const blocked = !!review && review !== "ready";
   const canRefreshInvitations = !source && !!roster && recipients?.length === 0 && !blocked;
@@ -405,7 +430,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   }}>
     <fieldset className={s.card} disabled={busy}>
       <h2 tabIndex={-1} ref={heading}>{source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
-      {draft.followUp && <p className={s.importStatus}>This draft contains only the suggested wording. The review counts have been cleared. Check the visitor preview, then choose who can use the quiz.</p>}
+      {revising ? <p className={s.importStatus}>Review the suggested wording for <bdi>{source.title}</bdi>. We kept the template name and cleared the counts. Confirm the original client to compare versions.</p>
+        : draft.followUp && <p className={s.importStatus}>This draft contains only the suggested wording. The review counts have been cleared. Check the visitor preview, then choose who can use the quiz.</p>}
       {draft.imported && <p className={s.importStatus}>Only the quiz wording came over. Your saved brand stays the same. Review each answer for private information and choose an audience. Publishing adds a new template and leaves existing copies alone.
         {quizGuide && <> Match the headline to the quiz in your other tab. For this demo, choose <strong>Selected creators</strong>. Match Bob’s account reference and check only his name. If he just signed in, choose <strong>Refresh accounts</strong>.</>}
       </p>}
@@ -451,6 +477,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         </> : review === "ready" ? <>
           <h3>Choose the audience again</h3>
           <p>{source ? "Version "+source.version+" is still current. " : ""}We kept your wording and cleared the audience. Check who should get this quiz before you publish.</p>
+        </> : review === "audience" ? <>
+          <h3>The audience changed</h3>
+          <p>This quiz no longer has the same single recipient. Nothing was published. Choose Download draft to keep your wording, then Cancel and check the client list.</p>
         </> : <>
           <h3>{review === "full" ? "Your library is full" : review === "changed" ? "This template changed" : "This template was withdrawn"}</h3>
           <p>Download draft to keep your wording, then choose Cancel to see the latest library. {review === "changed"
@@ -458,7 +487,26 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
             : "To start a separate quiz, import the draft when a slot is available."}</p>
         </>}
       </div>}
-      {!blocked && <fieldset className={s.audience}>
+      {!blocked && revising && <fieldset className={s.audience}>
+        <legend>Confirm the original client</legend>
+        {!recipient || (roster && !client) ? <p role="alert">This client is no longer available. Download your draft and check the client list before starting again.</p>
+          : <div className={s.accounts}>
+            <label>
+              <input type="checkbox" aria-label="Keep this client" aria-describedby="revision-client" disabled={loading || !!rosterError}
+                checked={recipients?.[0] === recipient}
+                onChange={event => update({recipients:event.currentTarget.checked ? [recipient] : undefined})}/>
+              <span>Keep this client
+                <span id="revision-client">
+                  <small><bdi>{client?.name ?? "Selected account"}</bdi>{roster && accounts.members.find(m=>m.id===recipient)?.paused ? " · Paused" : ""}</small>
+                  <small>{recipient.startsWith("pending_") ? "Awaiting first sign-in" : recipient}</small>
+                </span>
+              </span>
+            </label>
+          </div>}
+        {rosterError && <><p role="alert">{rosterError}</p>
+          <button type="button" className={s.inline} disabled={loading} onClick={()=>void browse(0)}>Refresh accounts</button></>}
+      </fieldset>}
+      {!blocked && !revising && <fieldset className={s.audience}>
         <legend>Who can use this template?</legend>
         <small>Only active creators with a workspace can make a copy. All active creators includes future clients.</small>
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
@@ -520,7 +568,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
           {extending ? <p className={s.importStatus} key="share">
             <strong>Keep version {source.version}.</strong> Existing clients can resume their saved quizzes. New clients get only the template.
           </p> : unchanged ? <p className={s.importStatus} key="current">
-            {source.recipients ? "To keep saved quizzes available, leave the wording and current clients in place when you add a client." : "All active creators can already use this version, including future clients."}
+            {revising ? "This follow-up already matches this template. Edit the wording or cancel to keep the current version."
+              : source.recipients ? "To keep saved quizzes available, leave the wording and current clients in place when you add a client." : "All active creators can already use this version, including future clients."}
           </p> : <p className={s.importStatus} key="replace">
             <strong>Built apps stay unchanged.</strong> Clients who keep access can review version {version} before replacing a saved quiz. They choose which custom buttons to reuse for each answer.
             {!keptAudience && " Removed clients can no longer resume this quiz."} Send a new quiz link after publishing.

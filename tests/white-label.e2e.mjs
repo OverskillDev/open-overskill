@@ -9240,3 +9240,260 @@ async function verifyMonthlyQuiz(owner,buyer,origin,open,state) {
   assert.equal(state.builds+state.publishes,0);
   assert.equal(state.paid,false);
 }
+
+test("hosted agency revises one monthly quiz while the other client keeps their original save",t=>
+  run(t,{fixture:true,hosted:true,operationReceipts:true,privateDraft:true,agencyPilot:true,scenario:verifyMonthlyRevision}));
+async function verifyMonthlyRevision(owner,buyer,origin,open,state) {
+  state.status="active";
+  const clients=[
+    {page:buyer,subject:"creator",label:"Northwind",business:"Northwind Athletics",color:"Iris",
+      question:"How would you like to start training?",main:"Choose a weekday session",slug:"weekday",save:"Save & review credits"},
+    {page:await open(390),subject:"second",label:"Cedar",business:"Cedar Fitness",color:"Peach",
+      question:"When can you come back for a class?",main:"Choose a weekend class",slug:"weekend",save:"Save for later"},
+  ];
+  const [north,cedar]=clients;
+  const report=()=>browserRead(owner,"/api/operator");
+  const home=c=>browserRead(c.page,"/api/workspace");
+  const field=(dialog,name)=>dialog.getByLabel(name,{exact:true});
+  const first=["18431","15921","6703","3145"], next=["17249","15427","13981","2763"];
+  const month=owner.getByRole("group",{name:"This month"});
+  const requests=[],writes=[];
+  owner.on("request",r=>{
+    requests.push(r.url()+" "+(r.postData()??""));
+    if(r.method()==="POST" && new URL(r.url()).pathname==="/api/operator") writes.push(r.postDataJSON());
+  });
+  async function enterCounts(values) {
+    await button(owner,"Monthly membership review").click();
+    for(const [i,label] of ["Leads","Booked","Attended","Joined"].entries()) {
+      assert.equal(await field(month,label).inputValue(),"");
+      await field(month,label).fill(values[i]);
+    }
+  }
+  // Separate one-client editions of the same starting quiz can diverge later.
+  await owner.goto(origin+"/admin");
+  await owner.getByRole("link",{name:"Sign in securely"}).click();
+  await button(owner,"Creators").click();
+  for(const c of clients) await button(owner,"Invite "+c.label).click();
+  await button(owner,"Templates").click();
+  // Count template writes separately from the two invitation actions.
+  writes.length=0;
+  for(const c of clients) {
+    await enterCounts(first);
+    await button(owner,"Prepare follow-up quiz").click();
+    c.title=c.label+" monthly follow-up";
+    await field(owner,"Template name").fill(c.title);
+    await field(owner,"Selected creators").check();
+    await owner.getByRole("checkbox",{name:new RegExp(c.label+".*Awaiting first sign-in")}).check();
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit "+c.title).waitFor();
+    const {recipients,...quiz}=(await report()).templates.find(t=>t.title===c.title);
+    assert.equal(recipients.length,1);
+    assert.equal(quiz.version,1);
+    assert.equal(quiz.question,"What would make it easier to come in?");
+    c.quiz=quiz;
+  }
+  assert.notEqual(north.quiz.id,cedar.quiz.id);
+  assert.deepEqual({...north.quiz,id:cedar.quiz.id,title:cedar.title},cedar.quiz);
+
+  for(const c of clients) {
+    const {page,quiz}=c;
+    c.posts=[];
+    page.on("request",r=>{
+      const path=new URL(r.url()).pathname;
+      if(r.method()==="POST" && path.startsWith("/api/workspace/"))
+        c.posts.push(path.endsWith("/quiz-draft") ? r.postDataJSON().action : path);
+    });
+    state.subject=c.subject;
+    await page.goto(origin+"/workspace#quiz="+quiz.id+".1");
+    await page.getByRole("link",{name:"Continue securely"}).click();
+    await checkSetupNotice(page,false);
+    await button(page,"Create workspace").click();
+    await button(page.getByRole("region",{name:"Quiz from your agency"}),"Try this quiz").click();
+    const dialog=page.getByRole("dialog");
+    c.url="https://book.example.com/"+c.slug;
+    c.route={cta:"Meet a coach",destination:c.url+"/coach"};
+    for(const [name,value] of [["Business name",c.business],["Question",c.question],["Main button text",c.main],["Booking or funnel URL",c.url]])
+      await field(dialog,name).fill(value);
+    await dialog.getByRole("radio",{name:c.color,exact:true}).check();
+    await button(dialog,"Links by answer").click();
+    await field(dialog,"Custom link for I have a question").check();
+    await field(dialog,"Button text for I have a question").fill(c.route.cta);
+    await field(dialog,"URL for I have a question").fill(c.route.destination);
+    await button(dialog,c.save).click();
+    await button(page,"Resume quiz").waitFor();
+    const data=await home(c);
+    c.id=data.user.id;
+    c.saved=data.quizDraft;
+    assert.ok(c.saved.revision);
+    assert.deepEqual(data.templates,[quiz]);
+    assert.equal(!!data.quizOnly,c===cedar);
+  }
+  assert.notEqual(north.saved.revision,cedar.saved.revision);
+  assert.notEqual(north.id,cedar.id);
+
+  // First sign-in bound each invitation to its own client. Read the current roster.
+  await owner.reload();
+  await button(owner,"Templates").click();
+  await enterCounts(next);
+  const question="How would you like to train?";
+  await owner.locator('aside[aria-label="Visitor preview"]').getByText(question,{exact:true}).waitFor();
+  const picker=owner.getByRole("combobox",{name:"Quiz to revise"});
+  await picker.selectOption(cedar.quiz.id);
+  await field(month,"Joined").fill("2764");
+  assert.equal(await picker.inputValue(),"");
+  assert.ok(await button(owner,"Prepare revision").isDisabled());
+  await field(month,"Joined").fill(next[3]);
+  await picker.selectOption(north.quiz.id);
+  await picker.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(owner,"monthly-revision-choose");
+  await owner.setViewportSize({width:390,height:844});
+  await owner.emulateMedia({reducedMotion:"reduce"});
+  const fits=async()=>assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await picker.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await fits();
+  await snapshot(owner,"monthly-revision-mobile");
+  await button(owner,"Prepare revision").click();
+  await owner.getByRole("heading",{name:"Edit template · v1"}).waitFor();
+  assert.equal(await field(owner,"Template name").inputValue(),north.title);
+  assert.equal(await field(owner,"Question").inputValue(),question);
+  const keep=owner.getByRole("checkbox",{name:"Keep this client",exact:true});
+  const publish=button(owner,"Publish version 2");
+  await keep.waitFor();
+  assert.equal(await keep.isChecked(),false);
+  assert.ok(await publish.isDisabled());
+  assert.match(await keep.evaluate(el=>el.getAttribute("aria-describedby").split(/\s+/).map(id=>document.getElementById(id).textContent).join(" ")),/Northwind/);
+  for(const label of ["All active creators","Selected creators"]) assert.equal(await field(owner,label).count(),0);
+  await keep.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await fits();
+  await snapshot(owner,"monthly-revision-confirm");
+  await keep.check();
+  const review=owner.locator("#template-review");
+  await review.getByText("Kept · 1").waitFor();
+  await review.getByText("Removed · 0").waitFor();
+  await review.getByText("Added · 0").waitFor();
+  assert.ok((await review.innerText()).includes(question));
+  assert.equal(writes.length,2);
+  await fits();
+  await publish.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(owner,"monthly-revision-audience");
+  await publish.click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  assert.equal(writes.length,3);
+  const {templates}=await report();
+  assert.equal(templates.length,2);
+  assert.deepEqual(templates.find(t=>t.id===cedar.quiz.id),{...cedar.quiz,recipients:[cedar.id]});
+  const {recipients,...revised}=templates.find(t=>t.id===north.quiz.id);
+  assert.deepEqual(recipients,[north.id]);
+  assert.equal(revised.version,2);
+  assert.equal(revised.title,north.title);
+  assert.equal(revised.question,question);
+  assert.equal(revised.choices[1].label,"I want a coach");
+  await button(owner,"Monthly membership review").click();
+  for(const label of ["Leads","Booked","Attended","Joined"]) assert.equal(await field(month,label).inputValue(),"");
+  for(const count of [...first,...next]) {
+    const number=new RegExp("(^|[^a-zA-Z0-9-])"+count+"([^a-zA-Z0-9-]|$)");
+    assert.ok(!requests.some(text=>number.test(text)),"Monthly counts must stay in the operator’s tab");
+  }
+
+  // Trying the new version cannot overwrite the last save or remap a custom
+  // coach link by position. The client has to choose its new answer.
+  await buyer.goto(origin+"/workspace");
+  const accept=button(buyer,"Review updated quiz");
+  await accept.waitFor();
+  const offered=await home(north);
+  assert.equal(offered.quizDraft.revision,north.saved.revision);
+  assert.deepEqual(offered.quizDraft.update,{title:north.title,version:2});
+  assert.deepEqual(offered.templates,[revised]);
+  const dialog=buyer.getByRole("dialog");
+  await accept.click();
+  assert.equal(await field(dialog,"Question").inputValue(),question);
+  await field(dialog,"Question").fill("Unsaved idea?");
+  await button(dialog,"Cancel").click();
+  await dialog.waitFor({state:"hidden"});
+  assert.deepEqual((await home(north)).quizDraft,offered.quizDraft);
+  await accept.click();
+  assert.equal(await field(dialog,"Question").inputValue(),question);
+  await button(dialog,"Use my saved question").click();
+  await dialog.getByRole("button",{name:/Use my saved button/}).click();
+  await button(dialog,"Links by answer").click();
+  for(const {label} of revised.choices) assert.equal(await field(dialog,"Custom link for "+label).isChecked(),false);
+  await field(dialog,"Custom link for I want a coach").check();
+  await field(dialog,"Saved button for I want a coach").selectOption("0");
+  assert.equal(await field(dialog,"URL for I want a coach").inputValue(),north.route.destination);
+  await snapshot(buyer,"monthly-revision-assign");
+  await button(dialog,"Replace saved quiz").click();
+  await dialog.waitFor({state:"hidden"});
+  await button(buyer,"Resume quiz").waitFor();
+
+  for(const c of clients) {
+    const {page}=c, updated=c===north, quiz=updated ? revised : c.quiz;
+    await page.goto(origin+"/workspace");
+    const response=page.waitForResponse(r=>r.url()===origin+"/api/workspace/quiz-draft" && r.request().method()==="POST");
+    await button(page,"Resume quiz").click();
+    const {draft}=await (await response).json();
+    const data=await home(c);
+    assert.deepEqual(data.apps,[]);
+    assert.deepEqual(data.templates,[quiz]);
+    assert.equal(data.quizDraft.revision,draft.revision);
+    if(updated) assert.notEqual(draft.revision,c.saved.revision);
+    else assert.deepEqual(data.quizDraft,c.saved);
+    assert.deepEqual(draft.template,quiz);
+    assert.deepEqual(draft.campaign.routes,updated ? [null,c.route,null] : [null,null,c.route]);
+    const modal=page.getByRole("dialog");
+    for(const [label,value] of [["Business name",c.business],["Question",c.question],["Main button text",c.main],["Booking or funnel URL",c.url]])
+      assert.equal(await field(modal,label).inputValue(),value);
+    assert.ok(await modal.getByRole("radio",{name:c.color,exact:true}).isChecked());
+    const preview=modal.getByRole("region",{name:"Campaign preview"});
+    await button(preview,updated ? "I want a coach" : "I have a question").click();
+    await preview.getByText(c.route.destination,{exact:true}).waitFor();
+    await preview.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+    await snapshot(page,"monthly-revision-resumed-"+c.subject);
+    assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
+    assert.deepEqual(c.posts,["/api/workspace/provision","save",...(updated ? ["review_update","review_update","replace"] : []),"resume"]);
+  }
+  // The same recommendation next month needs no new version.
+  for(const [i,label] of ["Leads","Booked","Attended","Joined"].entries()) await field(month,label).fill(next[i]);
+  await picker.selectOption(north.quiz.id);
+  await button(owner,"Prepare revision").click();
+  await keep.check();
+  await owner.getByText(/already matches this template/).waitFor();
+  const third=button(owner,"Publish version 3");
+  assert.ok(await third.isDisabled());
+  await third.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(owner,"monthly-revision-unchanged");
+  await field(owner,"Question").fill("What time is best for training?");
+  assert.ok(await third.isEnabled());
+  await button(owner,"Cancel").click();
+  assert.equal(writes.length,3);
+  assert.equal((await report()).templates.find(t=>t.id===north.quiz.id).version,2);
+
+  // A second admin tab shares the other template while a single-client
+  // revision is in progress. Even the same version now has a different audience.
+  await enterCounts(next);
+  await picker.selectOption(cedar.quiz.id);
+  await button(owner,"Prepare revision").click();
+  await keep.check();
+  const tab=await owner.context().newPage();
+  try {
+    await tab.goto(origin+"/admin");
+    await button(tab,"Templates").click();
+    await button(tab,"Edit "+cedar.title).click();
+    await tab.getByRole("checkbox",{name:/Northwind/}).check();
+    await button(tab,"Share version 1").click();
+    await tab.getByText(/Version 1 shared/).waitFor();
+  } finally { await tab.close(); }
+  await publish.click();
+  await button(owner,"Review latest template").click();
+  await owner.getByRole("heading",{name:"The audience changed"}).waitFor();
+  assert.equal(await keep.count(),0);
+  assert.ok(await publish.isDisabled());
+  assert.equal((await report()).templates.find(t=>t.id===cedar.quiz.id).version,1);
+  assert.deepEqual((await home(cedar)).quizDraft,cedar.saved);
+  await snapshot(owner,"monthly-revision-changed");
+  await button(owner,"Cancel").click();
+  await enterCounts(next);
+  assert.deepEqual(await picker.locator("option").evaluateAll(options=>options.map(option=>option.value)),["",north.quiz.id]);
+  assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
+  assert.equal(state.builds+state.publishes,0);
+  assert.equal(state.paid,false);
+}
