@@ -91,6 +91,19 @@ In the free local demo, use the **First appointment** template as a starting poi
 
 Each sample is part of the local preview. To send real visitors to your client’s own form, calendar or funnel, [replace the sample links and verify the destination](WHITE_LABEL.md#verify-where-leads-arrive).
 
+## Run a monthly membership review
+
+Suppose your agency helps gyms turn inquiries into memberships. Each month you review one gym’s numbers, choose one change to try and give that gym its own follow-up quiz. You run the builder. The gym controls its copy. Visitors see the quiz.
+
+1. [Start a clean demo](#start-a-clean-demo). Follow the [agency setup](#run-an-agency-with-two-clients) to save the builder brand as Alice and create separate sample workspaces as Bob and Cara. For this exercise, skip the shared Growth strategy quiz.
+2. As Alice, open **Admin → Templates → Monthly membership review**. Choose **Load sample counts**. Of 120 leads, 96 booked, 54 attended and 35 joined. The biggest loss by headcount is the 42 people who booked but didn’t attend.
+3. Choose **Compare previous month**. Try 100 leads, 80 bookings, 40 visits and 25 memberships. Attendance among people who booked rose from 50% to 56.3%. Use the same gym and the same 30 days of follow-up for each group. The rates alone can’t tell you why they changed.
+4. Choose **Prepare follow-up quiz**. This clears the counts and opens *Return to your visit* with no audience. Check all three answers. Select **Selected creators**, match Bob’s account reference and choose only Bob. **Publish template** makes the wording available in his workspace. It doesn’t send reminders or publish an app.
+5. As Bob, choose **Your apps → Refresh templates**. Use *Return to your visit* for Cedar Fitness. Choose **Use sample calendar** and build the demo. Edit the question, reopen the app and choose **Publish demo → Open demo**. The appointment times are fictional.
+6. Back in Alice’s Templates, review a second gym with 100 leads, 86 bookings, 76 visits and 27 memberships. Now the biggest loss is after the visit. Prepare *First week plan* and share it only with Cara. In Cara’s workspace, try it for Peak Athletics with **Use sample offer**. The offer takes no payment. Check that each client sees only its own follow-up.
+
+With a real client, enter only aggregate totals for one group. Clear the counts before switching clients. No CRM is read or updated. Preparing a draft uses no AI or credits and copies only standard wording. Save your monthly counts in your own reporting system. For a live app, [verify the client’s own destination](WHITE_LABEL.md#verify-where-leads-arrive). Hosting, generation and publication require separate approval.
+
 ## Baking school walkthrough
 
 ### 1. Set up the operator
