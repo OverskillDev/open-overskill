@@ -29,6 +29,8 @@ For a separate brand request, use `prepare_agency_brand` over MCP or `npm run --
 
 For a quiz file alone, or the second file in a pair, follow **Prepare a quiz from your own wording** in the bundled guide after installing dev dependencies. Pass public quiz text to `prepare_agency_quiz` over MCP or `npm run --silent agent:quiz` on stdin. Save the successful JSON result to a new `.quiz.json` file. No builder, login or client details needed. This file carries wording. Use the HTML walkthrough below for a playable example.
 
+For revisions, see **Revise an existing quiz**. Return a new file. The owner chooses **Update from file**.
+
 ## 2. Start on loopback
 
 Run `npm run setup` once, then `npm run --silent doctor -- --customer`. Require `ready: true`, `demo: true` and `target: "customer"`. Start `npm run dev` on the free default port 3577. If occupied, use the alternate port instructions in the bundled guide. Do not stop someone else's server.

@@ -1976,6 +1976,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       refresh: () => void refreshLimits(),
     } : undefined;
   const linked = showQuizLink && canManageQuiz && templates.find(item => quizFragment(item) === quizLink);
+  const currentCheck = appCheck && appCheck.apps === workspace?.apps ? appCheck : undefined;
+  // The agency shares a template version. Only this workspace can identify
+  // existing copies, and opening one still requires the normal app read.
+  const earlierQuizzes = linked && workspace && !refreshingTemplates && templateCheck !== "failed"
+    ? workspace.apps.flatMap(app => {
+        const copy = app.campaign;
+        return copy && copy.id === linked.id && copy.version < linked.version &&
+          confirmed(app, app.id) && app.status?.status === "completed" && app.deployState !== "queued" &&
+          !app.deployIssue && !app.publicationFailed && !currentCheck?.failed.has(app.id)
+          ? [{ app, copy }] : [];
+      }) : [];
   const linkedQuiz = showQuizLink && canManageQuiz &&
     <section className={styles.savedQuiz} aria-label="Quiz from your agency">
       <div role="status">
@@ -1984,16 +1995,30 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           : linked ? <>
             <small className={styles.sharedLabel}>Shared quiz · Version {linked.version}</small>
             <strong><bdi>{linked.title}</bdi></strong>
-            <p>{quiz ? "Trying this template won’t change your saved quiz. To continue your saved work, use the controls below."
+            <p>{earlierQuizzes.length ? <>Open your existing quiz, then choose <strong>Review template update</strong>. Opening it won’t spend credits or change what visitors see.</>
+              : quiz ? "Trying this template won’t change your saved quiz. To continue your saved work, use the controls below."
               : "Add your brand and try each answer for free. This won’t publish an app or spend credits."}</p>
+            {!!earlierQuizzes.length && quiz && <p>Your saved quiz is separate. You can still resume it below.</p>}
           </> : <>
             <strong>This quiz link is unavailable.</strong>
             <p>Check that you signed in with the invited account. Ask your agency for the current link.</p>
           </>}
       </div>
+      {!!earlierQuizzes.length && <div role="group" aria-label="Existing quizzes" className={styles.existingQuizzes}>
+        {earlierQuizzes.map(({ app, copy }) =>
+          <button key={app.id} type="button" className={styles.secondaryButton} disabled={busy}
+            onClick={() => void openApp(app)}>
+            <span>Open existing quiz · <bdi>{copy.business}</bdi> · v{copy.version}
+              <small>{appStatus(app)} · {relativeDate(app.updatedAt)} · <bdi>{copy.question}</bdi></small>
+            </span>
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>)}
+      </div>}
       {linked && !refreshingTemplates && templateCheck !== "failed" &&
-        <button type="button" className={styles.primaryButton} disabled={busy} aria-haspopup="dialog"
-          onClick={() => personalize(linked)}>Try this quiz <ArrowRight size={15} aria-hidden="true" /></button>}
+        <button type="button" className={earlierQuizzes.length ? styles.secondaryButton : styles.primaryButton}
+          disabled={busy} aria-haspopup="dialog" onClick={() => personalize(linked)}>
+          {earlierQuizzes.length ? "Start a new copy" : "Try this quiz"} <ArrowRight size={15} aria-hidden="true" />
+        </button>}
     </section>;
   const savedQuiz = quiz && canManageQuiz &&
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
@@ -2020,7 +2045,6 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     : "Let’s check your credits.";
 
   const checkingApps = action === "checkingApps";
-  const currentCheck = appCheck && appCheck.apps === workspace?.apps ? appCheck : undefined;
   const pendingApps = workspace?.apps.some(hasPendingProgress);
   const cardStatus = (app: WorkspaceApp) => currentCheck?.failed.has(app.id) ? "Status unavailable" : appStatus(app);
   const savedApps = workspace && !activeApp && !showCredits && <>

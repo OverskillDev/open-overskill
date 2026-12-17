@@ -74,6 +74,20 @@ Use a local build that includes the **Templates** tab. Use three browser profile
 
 If someone joins while the template editor is open, choose **Refresh accounts**. If a build is refused after a template or campaign changed, refresh the workspace or app, check the current version and link, then decide whether to submit again. Live generation uses credits. [See the operator handbook](WHITE_LABEL.md#share-agency-templates) for scope and recovery.
 
+### Update one quiz for two clients with a coding agent
+
+An agency can improve one quiz without rebuilding every client’s copy. Use three local browser profiles. The demo simulates generation, credits and publication. It sends no messages, leads or payments.
+
+1. In a [clean demo](#start-a-clean-demo), sign in as Alice. Save the agency brand. In **Admin → Templates**, customize **First appointment** and share it with both sample clients. Keep the template name.
+2. As Bob and Cara, each build a copy. Give them different business names, questions and sample destinations. In Bob’s quiz, set a custom button for the first answer. Publish both demos and keep each address open in its own profile.
+3. As Alice, choose **Download** on the library row. Check the wording for private details. Give only the public wording to your coding agent. Try this request.
+
+> Prepare a revision of this quiz using the bundled agency guide. Change the question to “What would help you start?” Swap the first two answers, keeping each result with its answer. Give me a new quiz JSON file and show me the changes. Stop before importing, choosing recipients, sending anything or publishing.
+
+4. Follow [Review an update from a file](WHITE_LABEL.md#review-an-update-from-a-file). Check the reordered answers, keep the same audience and publish version 2. Both existing demo addresses should still show version 1.
+5. Choose **Copy quiz link** and open it in each client profile. In Bob’s profile, choose **Open existing quiz → Review template update**. Keep his question and reassign his custom button to the answer that moved. Check the destinations, apply the update and inspect the preview. The existing demo still shows version 1 until Bob chooses **Publish demo** again.
+6. Reopen both original addresses. Bob’s quiz should have the new answer order and the original destination for each answer. Cara’s quiz should be unchanged. Neither client can open the other’s demo address.
+
 ### Practice a lead handoff without connecting accounts
 
 In the free local demo, use the **First appointment** template as a starting point for *Funnel review*. As Alice, choose **Customize First appointment**. Set **Template name** to *Funnel review* and **Button text** to *Check appointment times*. Set the headline to *Find your next step* and ask *How can we help with your funnel?* Prepare these answers and results. Publish the template to your sample client.
