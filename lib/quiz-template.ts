@@ -81,6 +81,13 @@ function text(value: unknown, name: string, max: number) {
 
 export function validateQuizContent(value: unknown): CampaignContent {
   const data = fields(value, ["title", "headline", "question", "choices", "cta"], "quiz content");
+  const { title, headline, choices, cta } = validateQuizLayout(data);
+  return { title, headline, question: text(data.question, "question", 130), choices, cta };
+}
+
+// A customer can substitute their own question using the personalization rules.
+// The rest of each historical quiz still has to pass the template rules.
+export function validateQuizLayout(data: Record<string, unknown>) {
   if (!Array.isArray(data.choices) || data.choices.length < 2 || data.choices.length > 5) {
     throw new QuizValidationError("Include two to five answers.");
   }
@@ -93,7 +100,7 @@ export function validateQuizContent(value: unknown): CampaignContent {
   }
   return {
     title: text(data.title, "template name", 56), headline: text(data.headline, "headline", 92),
-    question: text(data.question, "question", 130), choices, cta: text(data.cta, "button text", 42),
+    choices, cta: text(data.cta, "button text", 42),
   };
 }
 

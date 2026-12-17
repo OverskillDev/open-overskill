@@ -6,7 +6,7 @@ import { checkCreatorWrite, creatorBuilderAccess, isOperator, trackerReference, 
 import { builderConfig } from "./builder-config";
 import { parseTracker, trackerPreview, trackerStart } from "./tracker-demo";
 import { demoResponse, exampleBuild, examplePreview } from "./example-preview";
-import { buildBrief, campaignRequestText, personalization, quizDraftPersonalization, visibleTemplate, type Personalization } from "./campaigns";
+import { buildBrief, campaignRequestText, quizBrief, quizHistory, personalization, quizDraftPersonalization, visibleTemplate, type Personalization } from "./campaigns";
 import { campaignPreview } from "./campaign-preview";
 import { draftFile, type DraftRevision, type PublicationWindow } from "./draft-origin";
 import { consistentRefusal, generationBody, matchesBinding, payloadHash, receiptsEnabled, resolveOperation, trackedDeployBody, type DeploymentBody, type OperationKind, type ReceiptIntent } from "./operation-receipt";
@@ -94,7 +94,7 @@ export function publicWorkspaceApp(app: CustomerApp) {
   const hidePreview = privateDrafts() || app.status?.status === "failed" || app.status?.status === "cancelled";
   const messages = campaign ? app.messages.map(message =>
     message.role === "user" && message.content
-      ? { ...message, content: campaignRequestText(message.content, campaign) }
+      ? { ...message, content: campaignRequestText(message.content, campaign, app.quizBriefs, message.id) }
       : message) : app.messages;
   const payload = { id: app.id, name: app.name, prompt: app.prompt, jobId: app.jobId,
     ...(app.simulated && app.demoExample?.id === "tracker" && {tracker:true as const}),
@@ -782,12 +782,15 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   const partner = user.mode === "live" ? livePartnerSlug() :
     process.env.OVERSKILL_PARTNER_SLUG || "open-overskill";
   if (!partner) throw new PilotError(503, "operator_access_unknown", "Contact your agency. No build was requested.");
+  // An explicit reset must remove earlier links in the generated app as well.
+  const brief = custom && campaign ? buildBrief({ ...campaign, routes: custom.routes }, !!existing) : undefined;
+  const quizBriefs = campaign && user.mode === "live"
+    ? quizHistory(existing, brief ? quizBrief(brief, campaign.title) : undefined) : [];
   const generation = (settings: Settings | null) => ({
     ...(privateDrafts() ? { requiredPreview: "inline_v1" as const } : {}),
     ...(db.boundedAgency ? { requiredModelPolicy: "lite_low_v1" as const } : {}),
     ...(pilot === "1" ? { requestedModel: "overskill-lite" as const, thinkingEffort: "low" } : {}),
-    // An explicit reset must remove earlier links in the generated app as well.
-    prompt: custom && campaign ? buildBrief({ ...campaign, routes: custom.routes }, !!existing) : prompt, appId: existing?.appId, name,
+    prompt: brief ?? prompt, appId: existing?.appId, name,
     partnerContext: ["Build the app described by this customer. Customer data and app access are isolated to the authenticated creator workspace.", settings?.instructions].filter(Boolean).join("\n"),
     attribution: { partner, display_name: settings?.name || builderConfig.name, powered_by: "Overskill", show_attribution: true }
   });
@@ -798,6 +801,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     ...(existing?.demoDomains ? { demoDomains: existing.demoDomains } : {}),
     ...(existing && user.mode === "demo" ? { demoPublication: publishedDemo(user, existing) } : {}),
     ...(existing?.domainRequest ? { domainRequest: existing.domainRequest } : {}),
+    ...(quizBriefs.length ? { quizBriefs } : {}),
     ...(campaign ? { campaign } : {}), prompt, status: null, messages: [], publishedUrl: null,
     deployState: "idle", createdAt: existing?.createdAt || time, updatedAt: time, simulated: user.mode === "demo", submissionState: "pending" }, existing,
     user.mode === "live" && receiptsEnabled() ? settings => operationIntent(user,session,existing ? "edit" : "build",
