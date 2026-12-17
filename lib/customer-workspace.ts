@@ -535,14 +535,17 @@ export async function workspaceQuizDraft(req: Request, user: CustomerRecord, inp
   }
   let proposal = action === "resume" ? saved?.campaign : input.campaign;
   let updatedTemplate: CampaignTemplate | undefined;
+  let previousQuestion: string | undefined;
   let previousLinks: { cta: string; destination: string }[] | undefined;
   if (review && saved) {
     if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
       throw new PilotError(400, "invalid_input", "Choose the new template version.");
     }
-    const { id, business, color, destination, routes } = quizDraftPersonalization(saved.campaign);
+    const { id, business, color, destination, question, routes } = quizDraftPersonalization(saved.campaign);
     updatedTemplate = campaignSource(user, { id, version });
     proposal = { id, version, business, color, destination, question: updatedTemplate.question };
+    // Only the current creator's saved copy can supply the earlier wording.
+    if (question !== updatedTemplate.question) previousQuestion = question;
     // The agency may have reordered or replaced the answers. Show the client's
     // custom links for reference only, with no assignment to the new choices.
     previousLinks = routes?.flatMap(route => route ? [route] : []);
@@ -559,7 +562,7 @@ export async function workspaceQuizDraft(req: Request, user: CustomerRecord, inp
   const template = updatedTemplate ?? campaignSource(user, campaign);
   const secrets = [session.creatorKey || "", process.env.OVERSKILL_PARTNER_API_KEY || "", process.env.OPEN_OVERSKILL_OPERATOR_TOKEN || ""];
   const content = { template, campaign, ...(review && { update: true }),
-    ...(previousLinks?.length && { previousLinks }) };
+    ...(previousQuestion && { previousQuestion }), ...(previousLinks?.length && { previousLinks }) };
   if (JSON.stringify(redactSecrets(content, secrets)) !== JSON.stringify(content)) {
     throw new PilotError(400, "invalid_campaign", "Use public quiz text and links without credentials.");
   }

@@ -3961,7 +3961,7 @@ test('quiz draft review keeps the client’s main link and leaves reordered answ
   const proposed=params(template,{question:update.question});
   const response=await postQuizDraft(client,review);
   assert.equal(response.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await response.json(),{draft:{revision,template,campaign:proposed,update:true,previousLinks:[campaign.routes[1]]}});
+  assert.deepEqual(await response.json(),{draft:{revision,template,campaign:proposed,update:true,previousQuestion:campaign.question,previousLinks:[campaign.routes[1]]}});
   assert.equal(save.mock.callCount(),0);
   assert.equal(usage.mock.callCount()+credits.mock.callCount(),0);
   assert.equal((await post({action:'resume',revision})).code,'stale_template');
@@ -3997,6 +3997,44 @@ test('quiz draft review keeps the client’s main link and leaves reordered answ
   assert.doesNotMatch(JSON.stringify(submissions),/funnel\.example|Which project/);
   assert.equal(reopened.quizDraft(user.id),null);
   assert.equal(reopened.workspaceLimits(user.id).builds,1);
+});
+
+test('a retained client alone can reuse their private question after another recipient is removed',async()=>{
+  const owner=await demo('alice'), bob=await demo('bob'), cara=await demo('cara');
+  const manage=body=>admin(owner.req,owner.user,body);
+  const post=async(who,body)=>(await postQuizDraft(who,body)).json();
+  const db=persistence.getCustomerStore(), limits=db.workspaceLimits(bob.user.id);
+  const [template]=(await manage(publishQuiz(0,[bob.user.id,cara.user.id]))).templates;
+  const save=(who,question)=>post(who,{action:'save',revision:null,campaign:params(template,{question,destination:''})});
+  const {draft:original}=await save(bob,'Which Cedar class works best?');
+  const {draft:peer}=await save(cara,'What does Northwind need?');
+  const {id}=template, review={action:'review_update',revision:original.revision,version:2};
+  const report=await manage({...publishQuiz(1,[bob.user.id]),id,version:1});
+  const {draft}=await post(bob,review);
+  assert.equal(draft.previousQuestion,original.campaign.question);
+  assert.equal(draft.campaign.question,quiz.question);
+  assert.ok(!Object.hasOwn(draft,'previousLinks'));
+  assert.deepEqual(db.quizDraft(bob.user.id),{revision:original.revision,campaign:original.campaign});
+  const removed=await post(cara,{...review,revision:peer.revision});
+  assert.equal(removed.code,'stale_template');
+  const foreign=await post(cara,review);
+  assert.equal(foreign.code,'draft_changed');
+  const summaries=await Promise.all([bob,cara].map(async who=>(await homeRoute.GET(who.req)).json()));
+  assert.doesNotMatch(JSON.stringify([report,removed,foreign,...summaries]),/previousQuestion|Cedar class|Northwind need/);
+  assert.doesNotMatch(JSON.stringify(draft),/Northwind need/);
+  const campaign={...draft.campaign,question:draft.previousQuestion};
+  const {draft:saved}=await post(bob,{action:'replace',revision:original.revision,campaign});
+  assert.deepEqual(saved.campaign,{...original.campaign,version:2});
+  assert.ok(!Object.hasOwn(saved,'previousQuestion'));
+  const reopened=restartStore(db), returned=await demo('bob');
+  assert.deepEqual(await post(returned,{action:'resume',revision:saved.revision}),{draft:saved});
+  assert.deepEqual(reopened.workspaceLimits(bob.user.id),limits);
+  assert.deepEqual(reopened.quizDraft(cara.user.id),{revision:peer.revision,campaign:peer.campaign});
+  // If the next agency question already matches the client's save, omit the extra field.
+  await manage({...publishQuiz(2,[bob.user.id],{...quiz,question:campaign.question}),id,version:2});
+  const {draft:next}=await post(returned,{...review,revision:saved.revision,version:3});
+  assert.equal(next.campaign.question,campaign.question);
+  assert.ok(!Object.hasOwn(next,'previousQuestion'));
 });
 
 test('quiz draft replacement requires the latest shared version of the same quiz and preserves a blank main link',async()=>{

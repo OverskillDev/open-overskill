@@ -5770,6 +5770,8 @@ test("a client can compare stale quiz drafts and app edits without replaying a b
 
 test("a client reviews an updated quiz and reassigns a saved button only after checking the new answers",t=>
   run(t,{scenario:verifyUpdatedQuiz}));
+test("WebKit keeps a client’s saved wording when quiz answers move",t=>
+  run(t,{engine:webkit,scenario:verifyUpdatedQuiz}));
 async function verifyUpdatedQuiz(owner,page,origin) {
   const title="First appointment", business="Cedar Fitness";
   const question="Which class fits your schedule?", updated="How can we help you get started?";
@@ -5843,9 +5845,11 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   await snapshot(page,"quiz-update-offer-mobile");
 
   const preview=modal.getByRole("region",{name:"Campaign preview"});
-  async function checkFields() {
+  const mine=button(modal,"Use my saved question"), agency=button(modal,"Use agency question");
+  async function checkFields(expected=updated) {
     assert.equal(await field("Business name").inputValue(),business);
-    assert.equal(await field("Question").inputValue(),updated);
+    assert.equal(await field("Question").inputValue(),expected);
+    await preview.getByText(expected,{exact:true}).waitFor();
     assert.ok(await color.isChecked());
     assert.equal(await url.inputValue(),main);
     const labels=await preview.getByRole("button").allTextContents();
@@ -5866,6 +5870,19 @@ async function verifyUpdatedQuiz(owner,page,origin) {
     }
   }
   await openReview();
+  assert.equal(await agency.getAttribute("aria-pressed"),"true");
+  assert.equal(await mine.getAttribute("aria-pressed"),"false");
+  assert.ok((await mine.innerText()).includes(question));
+  await field("Question").fill("bad@wording");
+  await button(modal,"Replace saved quiz").click();
+  assert.equal(await field("Question").evaluate(el=>el.validity.valid),false);
+  await mine.press("Enter");
+  assert.equal(await field("Question").evaluate(el=>el.validity.valid),true);
+  assert.equal(await mine.getAttribute("aria-pressed"),"true");
+  await checkFields(question);
+  await agency.click();
+  await checkFields();
+  await field("Question").fill("Unsaved question?");
   await field("Business name").fill("Unsaved preview");
   await button(modal,"Cancel").click();
   await modal.waitFor({state:"hidden"});
@@ -5875,6 +5892,11 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   assert.deepEqual(drafts.slice(1),[readUpdate]);
   await page.reload();
   await openReview();
+  await mine.click();
+  await modal.evaluate(el=>el.scrollTop=0);
+  await snapshot(page,"quiz-update-my-question");
+  await checkFields(question);
+  for(const item of choices) assert.equal(await custom(item).isChecked(),false);
   await custom(first).check();
   assert.equal(await field("URL for "+first.label).inputValue(),"");
   await field("Saved button for "+first.label).selectOption("0");
@@ -5893,14 +5915,15 @@ async function verifyUpdatedQuiz(owner,page,origin) {
   assert.notEqual(replaced.quizDraft.revision,saved.quizDraft.revision);
   assert.equal(replaced.quizDraft.update,undefined);
   const replacement={action:"replace",revision:saved.quizDraft.revision,campaign:{
-    id:original.id,version:2,business,question:updated,color:"peach",destination:main,
+    id:original.id,version:2,business,question,color:"peach",destination:main,
     routes:[null,{cta,destination:special},null],
   }};
   assert.deepEqual(drafts.slice(1),[readUpdate,readUpdate,replacement]);
   await page.reload();
   await button(page,"Resume quiz").click();
   await modal.getByRole("heading",{name:"Resume your quiz",exact:true}).waitFor();
-  await checkFields();
+  await checkFields(question);
+  assert.equal(await mine.count()+await agency.count(),0);
   assert.ok(await custom(first).isChecked());
   assert.equal(await custom(second).isChecked(),false);
   for(const item of choices) {
