@@ -298,6 +298,8 @@ Before initialization, the host sets `OPEN_OVERSKILL_CREATOR_SUBJECTS` privately
 
 **Billing and continuity.** Use Billing to review renewal, receipts and the effective date before changing or canceling a plan. Contact the account representative for negotiated plans. If eligibility ends, clients with current workspace credentials and sign-in access can review saved work and receipts. New setup, builds, publishing and purchases are blocked. Preserve records, communicate service changes and arrange customer access with support before canceling. Cancellation does not automatically refund packs, transfer ownership, delete customer data or take published apps offline. Check the applicable agreement with Sales.
 
+**A client paid just before the plan expired.** An earlier payment can still add credits to that client’s workspace while the agency plan is inactive. Ask the buyer to check the original receipt and balance in **Credits & account**. For a pending order, choose **Refresh purchase**. Avoid old checkout links and duplicate payments. A pause does not confirm a refund. Send mismatches privately to the billing contact. Client credits cannot renew the agency plan. Builds and edits stay paused until access returns.
+
 **After the agency regains access.** In Admin choose **Check activation** for the original operator workspace. Ask each client to select **Refresh access** in their own tab. Check the available balance and any holds before resuming work. A client whose credential also expired needs to [verify their original account](CUSTOMER_AUTH.md#renew-expired-access). A separate client pause stays in effect until an administrator lifts it.
 
 **If you see Restored pilot**, your host recovered this installation from a backup. Compare the current list of approved clients and pauses with your own records before reinviting anyone. Ask support to reconcile payments and unfinished work. Sign in again and check the original invitation, app and receipt references. Recent work may be missing. A new invitation or a plan change cannot authorize a purchase, build, edit or publication on this copy. Use **Recovery help** for the client instructions.
@@ -360,6 +362,8 @@ Open **Your apps → Refresh**. Each check reads the original jobs for up to fou
 **Status unavailable** means the check failed. Keep the saved app and try Refresh again. **Needs review** means a submission needs its own receipt check. Follow the instructions on that request before trying to build, pay or publish again.
 
 ### Can I get help without losing my edits?
+
+**Checking credits mid-edit?** Open **Credits & account**, then choose **Return to** with your app’s name. This reopens the exact app, even if two apps have the same name. Check the latest preview before sending. Returning costs no credits and sends no edits. Under **Your apps**, look for **Unsent edit · this tab** to find any other unfinished edits.
 
 With an unsent idea or edit, **Help** opens in a separate tab. Return to the original workspace tab to finish. Text you haven’t sent stays in that tab. Closing it, reloading it or signing out discards that text. Your saved apps remain available.
 

@@ -804,7 +804,45 @@
 .campaignLibrary .sectionHeading { flex-wrap:wrap; gap:6px 18px; }
 .campaignLibrary h2 { scroll-margin-block:100px; }
 .campaignLibrary h2:focus-visible { outline:2px solid var(--accent-strong); outline-offset:4px; }
-.continueBuilding + .pageDescription { margin-top:18px; }
+.continueBuilding + .pageDescription, .returnApp + .pageDescription { margin-top:18px; }
+.returnApp {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+  gap: 9px;
+  padding: 10px 14px;
+  margin-top: 18px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.returnApp svg { color: var(--accent-strong); flex-shrink: 0; }
+.unsentEdit {
+  display: block;
+  width: fit-content;
+  border-radius: 5px;
+  padding: 4px 7px;
+  margin: -5px 0 12px;
+  background: var(--workspace-accent-wash);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+@media (hover: hover) {
+  .returnApp:enabled:hover { border-color: var(--accent-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .returnApp { transition: border-color var(--duration-quick) ease-in-out; }
+  .unsentEdit { animation: appStatusEnter var(--duration-quick) ease-in-out; }
+}
 .templateRefresh {
   display:flex; flex-wrap:wrap; gap:2px 12px; align-items:center;
   color:var(--muted-foreground); font-size:12px; line-height:1.5;
