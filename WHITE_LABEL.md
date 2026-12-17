@@ -230,6 +230,18 @@ The standard quiz sends visitors to the link. The destination can see the path y
 
 If a link crosses client accounts, stop traffic and alert the client. Protect any visitor information. Have the creator correct the existing app, publish the edit and repeat the signed-out checks. Changing the agency template or removing builder access leaves a published app in place.
 
+### Review an update from a file
+
+**Have an agent revise a quiz.** In **Admin → Templates**, find the original quiz and choose **Download**. Check that all wording is safe to share. Give your agent only public text and the [file instructions](SETUP_WITH_AN_AGENT.md#revise-an-existing-quiz). Keep the original file. No credentials, account references, links or customer data are needed.
+
+1. In the original template’s row, choose **Update from file**. Select the revised quiz JSON up to 16 KB. The browser checks it locally. This works even when all 25 slots are full. Use **Import quiz** for a separate template or an original offline HTML example.
+2. Check the library name and the file’s title. The row you chose determines which template changes. The file supplies wording only. Check the proposed changes beside the published wording and try every answer in **Visitor preview**.
+3. Verify the current audience. **All active creators** includes future clients. If the audience is wrong, cancel and review sharing separately in **Edit**. For different wording for just one client, create a separate template. If the wording already matches, no new version is needed.
+4. Only the owner should confirm **Keep current audience** and choose **Publish version 2** or the next number shown. Editing the text clears confirmation. If anything changed elsewhere, choose **Review latest template**. A changed template or audience requires a fresh review. Save your wording with **Download draft** before canceling.
+5. Choose **Copy quiz link**. Share it privately with the intended clients. The link grants no access. The new version goes to the library. Each client decides whether to edit and publish an app.
+
+**Returning as a client?** Open the new link in your signed-in workspace. Choose **Open existing quiz** for the business, question and version you recognize, then **Review template update**. If you pasted the link over an editor, finish your work first and return to **Your apps**. **Start a new copy** opens a separate draft. If your existing quiz is missing, check the account and refresh templates before building anything. A pilot with a used build approval keeps the existing supervised review process. Hosted edits need available credits and applicable approvals. Opening a quiz spends no credits.
+
 ### Move a quiz between agency builders
 
 **Starting with the [local agency demo](EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client)?** Choose **Download offline quiz** to play the quiz in a browser. In this version, an agency admin can also open that original, unmodified HTML file in **Admin → Templates → Import quiz**. Check the name and headline in **Review imported quiz**, remove private details and choose an audience before publishing. Import creates a separate draft and leaves the original file and quiz alone.

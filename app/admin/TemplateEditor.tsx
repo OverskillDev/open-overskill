@@ -6,7 +6,7 @@ import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/
 import { MembershipReview, useMembershipReview } from "./MembershipReview";
 import s from "./operator.module.css";
 
-type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; followUp?: boolean };
+type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; followUp?: boolean; fileTitle?: string; audienceConfirmed?: boolean };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
 type Review = "needed" | "ready" | "changed" | "withdrawn" | "audience" | "full";
 type Props = {
@@ -51,6 +51,25 @@ function CopyQuizLink({ template, disabled }: { template: ManagedCampaign; disab
   </>;
 }
 
+function UpdateFromFile({template, disabled, onFile}: {
+  template: ManagedCampaign; disabled: boolean; onFile: (file: File) => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  return <>
+    <button type="button" className={s.fileAction} disabled={disabled}
+      aria-label={"Update from file for "+template.title} onClick={()=>picker.current?.click()}>
+      <Upload size={15} aria-hidden/>Update from file
+    </button>
+    <input ref={picker} type="file" hidden className={s.filePicker} accept=".json,application/json"
+      aria-label={"Quiz JSON update for "+template.title}
+      onChange={e=>{
+        const file=e.currentTarget.files?.[0];
+        e.currentTarget.value="";
+        if (file) onFile(file);
+      }}/>
+  </>;
+}
+
 // Compare the text that will actually be published. Answers have no stable
 // identifiers, so a reorder must show the new wording at each affected position.
 function wordingChanges(original: CampaignContent, latest: CampaignContent) {
@@ -71,6 +90,11 @@ function wordingChanges(original: CampaignContent, latest: CampaignContent) {
 }
 
 type Audience = ManagedCampaign["recipients"];
+
+function sameAudience(a: Audience, b: Audience) {
+  if (!a || !b) return a === b;
+  return a.length === b.length && a.every(id => b.includes(id));
+}
 
 function AudienceReview({ before, after, people }: {
   before?:Audience; after:Audience; people:{id:string; name:string}[];
@@ -205,6 +229,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const [loading, setLoading] = useState(false);
   const [reading, setReading] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
+  const [fileErrorFor, setFileErrorFor] = useState<string>();
   const inFlight = useRef<File | null>(null);
   useEffect(() => () => { inFlight.current = null; }, []);
   async function browse(page: number) {
@@ -230,24 +255,26 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     heading.current?.scrollIntoView({block:"nearest", behavior:"instant"});
   }, [editing]);
 
-  function open(source?: ManagedCampaign, initial = example, origin?: "import" | "review") {
+  function open(source?: ManagedCampaign, initial = example, origin?: "import" | "review" | "update") {
     membership.clear();
     membership.setOpen(false);
     setError("");
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
-    const needsAudience = origin !== undefined || (!source && !!report.invitations);
-    const content = source && origin === "review"
+    const needsAudience = origin === "import" || origin === "review" || (!source && !!report.invitations);
+    const content = source && (origin === "review" || origin === "update")
       ? { ...initial, title: source.title }
       : editorContent(report,initial,source);
     setDraft({ source, content, recipients:needsAudience ? undefined : source?.recipients ?? null,
-      imported:origin === "import" ? initial : undefined, followUp:origin === "review" });
+      imported:origin === "import" ? initial : undefined, followUp:origin === "review",
+      fileTitle:origin === "update" ? initial.title : undefined });
     if (source?.recipients) void browse(0);
     if (origin) onDirty(true);
     onOpen();
   }
-  async function importQuiz(file: File) {
-    if (inFlight.current || busy || report.templates.length >= 25) return;
+  async function importQuiz(file: File, target?: ManagedCampaign) {
+    if (inFlight.current || busy || (!target && !canAddQuiz)) return;
+    setFileErrorFor(target?.id);
     setError("");
     if (file.size > QUIZ_FILE_LIMIT) {
       setError("Choose a quiz file of 16 KB or less.");
@@ -260,8 +287,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
       if (inFlight.current !== file) return;
       const offline = bytes[0] === 0x3c; // Our offline download starts with <!doctype html>.
       // Read text locally. The file never becomes a page, an attachment or a template permission.
-      const content = offline ? readOfflineQuizV1(bytes) : parseQuizFile(bytes);
-      open(undefined, content, "import");
+      const content = offline && !target ? readOfflineQuizV1(bytes) : parseQuizFile(bytes);
+      open(target, content, target ? "update" : "import");
     } catch (e) {
       if (inFlight.current === file) setError(e instanceof QuizValidationError ? e.message : "Couldn’t open this file. Try downloading a fresh copy from Templates.");
     } finally {
@@ -295,10 +322,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
           }}/>
       </div>
       <small id="import-hint">Use the original offline quiz (.html) or quiz data (.json), up to 16 KB. Only the wording carries over.</small>
-      {error && <p role="alert" className={s.templateError}>{error}</p>}
+      {error && !fileErrorFor && <p role="alert" className={s.templateError}>{error}</p>}
       {report.templates.length>=25 && <small>Library full. Withdraw one of your 25 templates before adding another.</small>}
       {report.templates.length>0 && <h3 className={s.libraryHeading}>Your library · {report.templates.length}</h3>}
-      {report.templates.length > 0 && <small>Copy a quiz link to point a client to this version after sign-in. It won’t invite anyone or publish an app.</small>}
+      {report.templates.length > 0 && <small>Choose Update from file for revised quiz JSON. Import quiz starts a separate template. A quiz link opens one version after sign-in and grants no access.</small>}
       {report.templates.map(template => <article key={template.id} className={s.libraryEntry}>
         <strong><bdi>{template.title}</bdi></strong>
         <small className={s.libraryQuestion}><bdi>{template.question}</bdi></small>
@@ -311,15 +338,18 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
           <button type="button" className={s.fileAction} disabled={busy || reading} aria-label={"Download "+template.title}
             onClick={()=>{
               setError("");
+              setFileErrorFor(undefined);
               try { downloadQuiz(template); }
               catch (e) { setError(e instanceof QuizValidationError ? e.message : "Couldn’t prepare this quiz. Check its fields and try again."); }
             }}><Download size={15}/>Download</button>
+          <UpdateFromFile template={template} disabled={busy || reading} onFile={file=>void importQuiz(file,template)}/>
           <button type="button" disabled={busy || reading} aria-label={"Withdraw "+template.title} onClick={()=>{
             if (window.confirm("Withdraw “"+template.title+"” from the library? Clients will lose access to saved quizzes they haven’t built. Apps they already built stay available."))
               void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Built apps are unchanged.");
           }}>Withdraw</button>
           <CopyQuizLink key={template.version} template={template} disabled={busy || reading} />
         </div>
+        {error && fileErrorFor===template.id && <p role="alert" className={s.templateError}>{error}</p>}
       </article>)}
       {report.templates.length < 25 && <>
         <h3 className={s.libraryHeading}>Create a new template from an example</h3>
@@ -343,6 +373,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
 
   const { source, content, recipients } = draft;
   const revising = draft.followUp && !!source;
+  const fileUpdate = !!source && draft.fileTitle !== undefined;
   const recipient = revising ? source.recipients?.[0] : undefined;
   async function checkLatest(refreshInvitations = false) {
     if (!draft || busy || loading) return;
@@ -357,18 +388,24 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     setError(""); setRosterError("");
     if (source && !updated) { setReview("withdrawn"); return; }
     // Never carry a confirmation across a reassignment or wider audience.
-    if (revising && (updated?.recipients?.length !== 1 || updated.recipients[0] !== recipient)) {
+    if ((fileUpdate && updated && !sameAudience(source.recipients, updated.recipients)) ||
+        (revising && (updated?.recipients?.length !== 1 || updated.recipients[0] !== recipient))) {
       setReview("audience"); return;
     }
     // A first sign-in or another owner's share can change the audience alone.
     // Reload the current version and require a fresh selection in both cases.
     if (source && updated && (source.version !== updated.version || wordingChanges(source,updated).length > 0)) { setReview("changed"); return; }
     if (!source && latest.templates.length >= 25) { setReview("full"); return; }
-    setDraft({...draft,source:updated,recipients:refreshInvitations ? [] : undefined});
+    setDraft({...draft,source:updated,audienceConfirmed:false,
+      recipients:fileUpdate ? updated?.recipients : refreshInvitations ? [] : undefined});
     onDirty(true);
     setReview(refreshInvitations ? undefined : "ready");
   }
-  const update = (next: Partial<Draft>) => { setError(""); setDraft({...draft,...next}); onDirty(true); };
+  const update = (next: Partial<Draft>) => {
+    setError("");
+    setDraft({...draft,...next,...(fileUpdate && next.content && {audienceConfirmed:false})});
+    onDirty(true);
+  };
   const edit = (next: Partial<CampaignContent>) => update({content:{...content,...next}});
   function choose(id: string) {
     if (recipients) update({recipients:recipients.includes(id) ? recipients.filter(r=>r!==id) : [...recipients,id]});
@@ -384,13 +421,15 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
   const unavailable = roster ? missing : [];
   const client = eligible.find(person => person.id === recipient);
-  const needsAudience = (revising && (!recipient || !!rosterError || (roster && !client) ||
+  const needsAudience = (fileUpdate && (!draft.audienceConfirmed || recipients === undefined ||
+    !sameAudience(source.recipients,recipients))) || (revising && (!recipient || !!rosterError || (roster && !client) ||
     recipients?.length !== 1 || recipients[0] !== recipient)) || (review === "ready" && recipients === undefined) ||
     ((review === "ready" || !!roster) && recipients?.length === 0);
   const blocked = !!review && review !== "ready";
   const canRefreshInvitations = !source && !!roster && recipients?.length === 0 && !blocked;
   const conflict = blocked ? "" : recipients && rosterError ? rosterError
-    : unavailable.length ? "Remove unavailable recipients before publishing. Built apps stay unchanged." : "";
+    : unavailable.length ? fileUpdate ? "A client is unavailable. Cancel and check the audience in Edit before updating from a file."
+      : "Remove unavailable recipients before publishing. Built apps stay unchanged." : "";
   const version = (source?.version ?? 0)+1;
   const original = draft.imported;
   const matchingTitle = (name:string) => report.templates.find(t=>titleKey(t.title) === titleKey(name));
@@ -429,7 +468,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     else if (problem?.stale) { setError(""); setReview("needed"); }
   }}>
     <fieldset className={s.card} disabled={busy}>
-      <h2 tabIndex={-1} ref={heading}>{source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      <h2 tabIndex={-1} ref={heading}>{fileUpdate ? "Review file update · v"+source.version : source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      {fileUpdate && <p className={s.importStatus}>Review the wording from “<bdi>{draft.fileTitle}</bdi>” for <strong><bdi>{source.title}</bdi></strong>. The library name and audience stay the same. Check each change below before publishing.</p>}
       {revising ? <p className={s.importStatus}>Review the suggested wording for <bdi>{source.title}</bdi>. We kept the template name and cleared the counts. Confirm the original client to compare versions.</p>
         : draft.followUp && <p className={s.importStatus}>This draft contains only the suggested wording. The review counts have been cleared. Check the visitor preview, then choose who can use the quiz.</p>}
       {draft.imported && <p className={s.importStatus}>Only the quiz wording came over. Your saved brand stays the same. Review each answer for private information and choose an audience. Publishing adds a new template and leaves existing copies alone.
@@ -440,7 +480,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         <strong>A template already uses this name.</strong>{" "}
         “<bdi>{match.title}</bdi>” {differs ? "has different wording." : "has the same wording."} Check the new name below.
       </div>}
-      <label>Template name<input ref={titleInput} autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
+      <label>Template name<input ref={titleInput} readOnly={fileUpdate} autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
       <label>Headline<input required maxLength={92} value={content.headline} onChange={e=>edit({headline:e.target.value})}/></label>
       {original && <div className={s.nameAction}>
         <button type="button" className={s.inline} disabled={!!nameHint}
@@ -475,11 +515,12 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
             </button>
           </div>
         </> : review === "ready" ? <>
+          {fileUpdate ? <p>Version {source.version} and its audience are unchanged. Review your edits and confirm the audience again.</p> : <>
           <h3>Choose the audience again</h3>
-          <p>{source ? "Version "+source.version+" is still current. " : ""}We kept your wording and cleared the audience. Check who should get this quiz before you publish.</p>
+          <p>{source ? "Version "+source.version+" is still current. " : ""}We kept your wording and cleared the audience. Check who should get this quiz before you publish.</p></>}
         </> : review === "audience" ? <>
           <h3>The audience changed</h3>
-          <p>This quiz no longer has the same single recipient. Nothing was published. Choose Download draft to keep your wording, then Cancel and check the client list.</p>
+          <p>{fileUpdate ? "This file was reviewed for a different audience." : "This quiz no longer has the same single recipient."} Nothing was published. Choose Download draft to keep your wording, then Cancel and check the client list.</p>
         </> : <>
           <h3>{review === "full" ? "Your library is full" : review === "changed" ? "This template changed" : "This template was withdrawn"}</h3>
           <p>Download draft to keep your wording, then choose Cancel to see the latest library. {review === "changed"
@@ -506,7 +547,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         {rosterError && <><p role="alert">{rosterError}</p>
           <button type="button" className={s.inline} disabled={loading} onClick={()=>void browse(0)}>Refresh accounts</button></>}
       </fieldset>}
-      {!blocked && !revising && <fieldset className={s.audience}>
+      {!blocked && !revising && !fileUpdate && <fieldset className={s.audience}>
         <legend>Who can use this template?</legend>
         <small>Only active creators with a workspace can make a copy. All active creators includes future clients.</small>
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
@@ -568,13 +609,26 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
           {extending ? <p className={s.importStatus} key="share">
             <strong>Keep version {source.version}.</strong> Existing clients can resume their saved quizzes. New clients get only the template.
           </p> : unchanged ? <p className={s.importStatus} key="current">
-            {revising ? "This follow-up already matches this template. Edit the wording or cancel to keep the current version."
+            {fileUpdate ? "The wording already matches this template. Edit a field or cancel to keep the current version."
+              : revising ? "This follow-up already matches this template. Edit the wording or cancel to keep the current version."
               : source.recipients ? "To keep saved quizzes available, leave the wording and current clients in place when you add a client." : "All active creators can already use this version, including future clients."}
           </p> : <p className={s.importStatus} key="replace">
             <strong>Built apps stay unchanged.</strong> Clients who keep access can review version {version} before replacing a saved quiz. They choose which custom buttons to reuse for each answer.
             {!keptAudience && " Removed clients can no longer resume this quiz."} Send a new quiz link after publishing.
           </p>}
         </div>}
+      {fileUpdate && showImpact && !unchanged && <fieldset className={s.audience}>
+        <legend>Confirm this update</legend>
+        <div className={s.accounts}><label>
+          <input type="checkbox" disabled={loading} aria-label="Keep current audience"
+            checked={!!draft.audienceConfirmed} onChange={e=>update({audienceConfirmed:e.currentTarget.checked})}/>
+          <span>Keep current audience<small>{source.recipients
+            ? source.recipients.length+" selected. Use Edit separately to change who gets this quiz."
+            : "All active creators, including future clients."}</small></span>
+        </label></div>
+      </fieldset>}
+      {fileUpdate && !blocked && rosterError && <button className={s.inline} type="button" disabled={loading}
+        onClick={()=>void browse(0)}>Refresh accounts</button>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
         <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged ||

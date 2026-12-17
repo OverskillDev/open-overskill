@@ -18,6 +18,7 @@ Use the files in the user's own checkout together. The links below track the lat
 
 ## Optional
 
+- [Revise an existing agency quiz](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/SETUP_WITH_AN_AGENT.md) — Prepare a new quiz JSON file. The owner uses Update from file on the original template. Leave audience confirmation and publishing to the owner.
 - [Share a checklist with two sample clients](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/EXAMPLES.md) — See “Reuse an agency progress tracker” in the local demo. Review a neutral tracker draft in Admin. The agency selects recipients. Each client adapts and builds a separate copy.
 - [Operator handbook](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/WHITE_LABEL.md) — Branding, templates, permissions, credits and recovery. Read “Help a client finish workspace setup” for setup holds. Leave private references with the client and their agency.
 - [Account setup](https://raw.githubusercontent.com/OverskillDev/open-overskill/main/CUSTOMER_AUTH.md) — Understand the difference between sample users and verified identities.

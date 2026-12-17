@@ -139,7 +139,7 @@ serveStdio(() => {
 
   server.registerTool("prepare_agency_quiz", {
     title: "Prepare a quiz for Admin",
-    description: "Return one importable quiz JSON object from public wording. Use plain text without links or identities. Save only structuredContent as a new .quiz.json file. The owner reviews the draft and chooses recipients in Admin. Nothing is saved or shared here.",
+    description: "Return one importable quiz JSON object from public wording. Use plain text without links or identities. Save only structuredContent as a new .quiz.json file. For a new quiz the owner chooses recipients in Admin. For revisions the owner chooses Update from file on the original quiz and confirms the audience. Nothing is saved or shared here.",
     annotations,
     inputSchema: quizInput,
     outputSchema: quizOutput,

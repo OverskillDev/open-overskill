@@ -1652,10 +1652,7 @@ async function verifyFirstBuildChoice(page,state,origin,restart,owner) {
   if(adopt) {
     await owner.goto(origin+"/admin");
     await button(owner,"Templates").click();
-    await button(owner,"Edit "+pilotQuiz.title).click();
-    await owner.getByLabel("Question",{exact:true}).fill(pilotQuiz.revised);
-    await button(owner,"Publish version 2").click();
-    await owner.getByText(/Version 2 published/).waitFor();
+    await publishAgentRevision(owner,pilotQuiz.title,pilotQuiz.revised);
     assert.equal(await button(page,"Review template update").count(),0);
   }
   await page.setViewportSize({width:1360,height:920});
@@ -9540,6 +9537,11 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   };
   await owner.goto(origin+"/admin");
   await button(owner,"Explore as Alice").click();
+  await button(owner,"Builder").click();
+  await owner.getByLabel("Builder name",{exact:true}).fill("Forma Studio");
+  await owner.getByLabel("Initials",{exact:true}).fill("FS");
+  await button(owner,"Save changes").click();
+  await owner.getByText(/Saved. Changes/).waitFor();
   await button(owner,"Templates").click();
   await button(owner,"Customize "+title).click();
   await button(owner,"Publish template").click();
@@ -9575,18 +9577,47 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   assert.notEqual(cedar.url,peak.url);
   assert.equal(cedar.before.campaign.id,peak.before.campaign.id);
   const [first,second,third]=cedar.before.campaign.choices, reordered=[second,first,third];
-  await button(owner,"Edit "+title).click();
-  await owner.getByLabel("Question",{exact:true}).fill(update);
-  for(const [i,item] of reordered.slice(0,2).entries()) {
-    await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(item.label);
-    await owner.getByRole("textbox",{name:"Result "+(i+1)}).fill(item.result);
+  const beforeLink=(await browserRead(page,"/api/workspace")).limits.builds;
+  await publishAgentRevision(owner,title,update,reordered,capture);
+  await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+    value:{writeText:async text=>{window.quizUrl=text;}}}));
+  await button(owner,"Copy quiz link for "+title).click();
+  await owner.getByText(/Quiz link copied/).first().waitFor();
+  const shared=await owner.evaluate(()=>window.quizUrl);
+  assert.equal(shared,origin+"/workspace#quiz="+cedar.before.campaign.id+".2");
+  const region=tab=>tab.getByRole("region",{name:"Quiz from your agency"});
+  const existing=tab=>region(tab).getByRole("button",{name:/^Open existing quiz/});
+  for(const c of clients) {
+    const {tab}=c;
+    // A fragment pasted over the editor must leave that editor open.
+    // A client opening the link from a message lands on the chooser.
+    if(c===peak && !web) {
+      await tab.goto(shared);
+      await button(tab,"Review template update").waitFor();
+      await button(tab,"Your apps").click();
+    } else {
+      await tab.goto("about:blank");
+      await tab.goto(shared);
+    }
+    await existing(tab).waitFor();
+    assert.equal(await existing(tab).count(),1);
+    assert.ok((await existing(tab).innerText()).includes(c.name));
+    assert.ok(!(await region(tab).innerText()).includes(c===cedar?peak.name:cedar.name));
+    assert.equal(await button(tab,"Start a new copy").count(),1);
+    await existing(tab).scrollIntoViewIfNeeded();
+    if(c===cedar) await capture(tab,"existing");
+    assert.equal(await published(c),c.original);
   }
-  await button(owner,"Publish version 2").click();
-  await owner.getByText(/Version 2 published/).waitFor();
-  if(web) {
-    await page.goto(origin+"/workspace");
-    await page.getByRole("heading",{name:cedar.name+" · "+title}).click();
-  } else await button(page,"Refresh templates").click();
+  await button(peak.tab,"Start a new copy").click();
+  await button(peak.tab.getByRole("dialog"),"Cancel").click();
+  assert.equal((await browserRead(peak.tab,"/api/workspace")).apps.length,1);
+  await existing(page).click();
+  await button(page,"Review template update").waitFor();
+  const reopened=await browserRead(page,"/api/workspace");
+  assert.equal(reopened.apps.length,1);
+  assert.equal(reopened.apps[0].id,cedar.before.id);
+  assert.equal(reopened.apps[0].jobId,cedar.before.jobId);
+  assert.equal(reopened.limits.builds,beforeLink);
   // Keep an ordinary edit in Chromium and a competing adoption in WebKit.
   // Neither may merge destinations into a different set of answers.
   const other=await page.context().newPage();
@@ -9677,4 +9708,166 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   assert.equal(await published(peak),peak.original);
   assert.deepEqual((await app(peak)).campaign,peak.before.campaign);
   for(const other of [owner,peak.tab]) assert.equal((await other.request.get(cedar.url)).status(),404);
+  await page.goto("about:blank");
+  await page.goto(shared);
+  await button(region(page),"Try this quiz").waitFor();
+  assert.equal(await existing(page).count(),0);
+  await peak.tab.goto(shared.slice(0,-1)+"1");
+  await region(peak.tab).getByText("This quiz link is unavailable.").waitFor();
+  assert.equal(await existing(peak.tab).count(),0);
+  assert.equal(await published(peak),peak.original);
+}
+
+async function publishAgentRevision(owner,title,question,choices,capture) {
+  const report=async()=> (await browserRead(owner,"/api/operator")).templates;
+  const library=await report(), source=library.find(t=>t.title===title);
+  const content={title:"Agency draft",question,headline:source.headline,choices:choices ?? source.choices,cta:source.cta};
+  const buffer=execFileSync(process.execPath,[join(import.meta.dirname,"../scripts/agent-quiz.mjs")],{input:JSON.stringify(content)});
+  const [picker]=await Promise.all([
+    owner.waitForEvent("filechooser"),button(owner,"Update from file for "+title).click(),
+  ]);
+  await picker.setFiles({name:"next.quiz.json",mimeType:"application/json",buffer});
+  await owner.getByRole("heading",{name:"Review file update · v1"}).waitFor();
+  assert.equal(await owner.getByLabel("Template name").inputValue(),title);
+  assert.equal(await owner.getByLabel("Template name").isEditable(),false);
+  const keep=owner.getByRole("checkbox",{name:"Keep current audience"});
+  const publish=button(owner,"Publish version 2");
+  assert.ok(await publish.isDisabled());
+  await owner.locator("#template-review").getByText(question,{exact:true}).waitFor();
+  await keep.check();
+  await owner.getByLabel("Question",{exact:true}).fill(question+" ");
+  assert.equal(await keep.isChecked(),false);
+  await owner.getByLabel("Question",{exact:true}).fill(question);
+  await keep.check();
+  await publish.scrollIntoViewIfNeeded();
+  if(capture) await capture(owner,"file");
+  assert.deepEqual(await report(),library);
+  await publish.click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  const after=await report();
+  assert.deepEqual(after,library.map(t=>t.id===source.id?{...t,question,choices:content.choices,version:2}:t));
+}
+
+test("local agency checks file updates in a full library and stops when another tab expands the audience",t=>
+  run(t,{scenario:verifyFileUpdateAudience}));
+
+async function verifyFileUpdateAudience(owner,bob,origin,open) {
+  const title="First appointment", next="Which class should we prepare for your visit?";
+  const report=()=>browserRead(owner,"/api/operator");
+  const box=(tab,id)=>tab.getByRole("checkbox",{name:new RegExp(id)});
+  const keep=owner.getByRole("checkbox",{name:"Keep current audience",exact:true});
+  const publish=button(owner,"Publish version 2");
+  async function enter(page,name) {
+    await page.goto(origin+"/workspace");
+    await page.getByText("Continue as "+name,{exact:true}).click();
+    await button(page,"Create demo workspace").click();
+    await button(page,"Build app").waitFor();
+    return (await browserRead(page,"/api/workspace")).user.id;
+  }
+  const first=await enter(bob,"Bob"), second=await enter(await open(1360),"Cara");
+  assert.notEqual(first,second);
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+title).click();
+  await owner.getByLabel("Selected creators").check();
+  await box(owner,first).check();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+title).waitFor();
+  const initial=await report();
+  const {id,version,recipients,...content}=initial.templates[0];
+  assert.deepEqual(recipients,[first]);
+  assert.equal(version,1);
+
+  // Fill the library through ordinary Admin writes. A revision must use
+  // the selected template's existing slot, even when no slots remain.
+  const me=(await browserRead(owner,"/api/customer/me")).user;
+  await owner.evaluate(async({user,revision,content})=>{
+    for(let i=1;i<25;i++) {
+      const response=await fetch("/api/operator",{method:"POST",
+        headers:{"Content-Type":"application/json","X-Open-Overskill-Customer":user},
+        body:JSON.stringify({action:"template",revision,recipients:null,content:{...content,title:"Agency sample "+i}})});
+      if(!response.ok) throw new Error("Unable to prepare template "+i);
+      revision=(await response.json()).revision;
+    }
+  },{user:me.id,revision:initial.revision,content});
+  await owner.reload();
+  await button(owner,"Templates").click();
+  assert.ok(await button(owner,"Import quiz").isDisabled());
+  const full=await report();
+  assert.equal(full.templates.length,25);
+  const writes=[];
+  owner.on("request",req=>{
+    if(req.method()==="POST" && new URL(req.url()).pathname==="/api/operator") writes.push(req.postDataJSON());
+  });
+  async function review(question) {
+    const [picker]=await Promise.all([
+      owner.waitForEvent("filechooser"),button(owner,"Update from file for "+title).click(),
+    ]);
+    const file={format:"open-overskill-quiz",version:1,content:{...content,question}};
+    await picker.setFiles({name:"agent-revision.quiz.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(file))});
+    await owner.getByRole("heading",{name:"Review file update · v1",exact:true}).waitFor();
+    assert.equal(await owner.locator('input[name="audience"]').count(),0);
+    if(question===content.question) {
+      assert.equal(await keep.count(),0);
+      await owner.getByText(/wording already matches/).waitFor();
+      return;
+    }
+    await keep.waitFor();
+    assert.equal(await keep.isChecked(),false);
+    assert.ok(await publish.isDisabled());
+    await keep.check();
+  }
+  const [invalid]=await Promise.all([
+    owner.waitForEvent("filechooser"),button(owner,"Update from file for "+title).click(),
+  ]);
+  await invalid.setFiles({name:"invalid.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await owner.getByRole("article").filter({hasText:title}).getByRole("alert").waitFor();
+  assert.equal(writes.length,0);
+  await review(content.question);
+  assert.ok(await publish.isDisabled());
+  await button(owner,"Cancel").click();
+  await review(next);
+  const impact=owner.locator("#template-review");
+  await impact.getByText("Kept · 1").waitFor();
+  await impact.getByText(next,{exact:true}).waitFor();
+  assert.ok(await publish.isEnabled());
+  assert.equal(writes.length,0);
+  assert.deepEqual((await report()).templates,full.templates);
+
+  // The other tab changes the audience without changing the quiz version.
+  const tab=await owner.context().newPage();
+  try {
+    await tab.goto(origin+"/admin");
+    await button(tab,"Templates").click();
+    await button(tab,"Edit "+title).click();
+    await box(tab,second).check();
+    await button(tab,"Share version 1").click();
+    await tab.getByText(/Version 1 shared/).waitFor();
+  } finally { await tab.close(); }
+  const shared=await report();
+  const target=shared.templates.find(t=>t.id===id);
+  assert.deepEqual([...target.recipients].sort(),[first,second].sort());
+  assert.deepEqual(target,{...initial.templates[0],recipients:target.recipients});
+  await publish.click();
+  await button(owner,"Review latest template").click();
+  await owner.getByRole("heading",{name:"The audience changed"}).waitFor();
+  assert.ok(await publish.isDisabled());
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].recipients,[first]);
+  assert.equal(writes[0].id,id);
+  assert.deepEqual((await report()).templates,shared.templates);
+  await snapshot(owner,"quiz-file-audience-changed");
+
+  // The owner can deliberately reopen the same file for the new audience.
+  await button(owner,"Cancel").click();
+  await review(next);
+  await impact.getByText("Kept · 2").waitFor();
+  await publish.click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  assert.equal(writes.length,2);
+  const final=await report();
+  assert.equal(final.templates.length,25);
+  assert.deepEqual(final.templates.find(t=>t.id===id),{...target,question:next,version:2});
+  assert.deepEqual(final.templates.filter(t=>t.id!==id),full.templates.filter(t=>t.id!==id));
 }
