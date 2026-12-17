@@ -102,6 +102,8 @@ Suppose your agency helps gyms turn inquiries into memberships. Each month you r
 5. As Bob, choose **Your apps → Refresh templates**. Use *Return to your visit* for Cedar Fitness. Choose **Use sample calendar** and build the demo. Edit the question, reopen the app and choose **Publish demo → Open demo**. The appointment times are fictional.
 6. Back in Alice’s Templates, review a second gym with 100 leads, 86 bookings, 76 visits and 27 memberships. Now the biggest loss is after the visit. Prepare *First week plan* and share it only with Cara. In Cara’s workspace, try it for Peak Athletics with **Use sample offer**. The offer takes no payment. Check that each client sees only its own follow-up.
 
+**Try a client edit.** As Cara, change **Main button text** from “See sample offer” to “Plan my first week”. Replace **Booking or funnel URL** with the client’s approved offer address. Use a fictional address such as `https://peak.example.com/offer` for practice. Try all three answers. Under **Links by answer**, a custom answer keeps its own button and destination. Save and reopen the quiz to check the wording. Bob’s copy and Alice’s template stay unchanged.
+
 With a real client, enter only aggregate totals for one group. Clear the counts before switching clients. No CRM is read or updated. Preparing a draft uses no AI or credits and copies only standard wording. Save your monthly counts in your own reporting system. For a live app, [verify the client’s own destination](WHITE_LABEL.md#verify-where-leads-arrive). Hosting, generation and publication require separate approval.
 
 ## Baking school walkthrough

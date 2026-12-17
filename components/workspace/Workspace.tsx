@@ -38,7 +38,7 @@ type WorkspaceApp = {
 };
 type BuilderAccess = "active" | "inactive" | "unknown";
 type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput;
-  update?: true; previousQuestion?: string; previousLinks?: { cta: string; destination: string }[] };
+  update?: true; previousQuestion?: string; previousButton?: string; previousLinks?: { cta: string; destination: string }[] };
 type QuizSummary = { revision: string; title?: string; needsDestination?: true; update?: { title: string; version: number } };
 type WorkspaceData = { quizOnly?: true; privatePreview?: true; quizDraft?: QuizSummary; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
 type BuildReference = { requestId: string; appId?: string };
@@ -2499,7 +2499,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
             comparison={campaign.comparison} quizOnly={quizOnly} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
             saved={campaign.saved?.campaign} saving={action === "save"}
-            updating={campaign.saved?.update} previousQuestion={campaign.saved?.previousQuestion} previousLinks={campaign.saved?.previousLinks}
+            updating={campaign.saved?.update} previousQuestion={campaign.saved?.previousQuestion} previousButton={campaign.saved?.previousButton}
+            previousLinks={campaign.saved?.previousLinks}
             onSave={canSaveQuiz ? details => void quizAction("save", details) : undefined}
             busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate}
             error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access."

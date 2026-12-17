@@ -7,7 +7,7 @@ import { appointmentQuiz } from "@/lib/quiz-starters";
 import { isExampleAddress, isPracticeAddress, palettes, practiceButton, practiceDestination, practiceDestinations, sampleButtonConflict, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
-export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
+export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes"> & {cta?: string};
 type Routes = NonNullable<CampaignCopy["routes"]>;
 type Color = Brand["color"];
 export type QuizComparison = { original: CampaignInput; attempted: CampaignInput };
@@ -293,7 +293,7 @@ type Props = {
   quizOnly?: boolean;
   supervised?: "closed" | "one" | "used" | "restored";
   saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
-  updating?: boolean; previousQuestion?: string; previousLinks?: NonNullable<Routes[number]>[];
+  updating?: boolean; previousQuestion?: string; previousButton?: string; previousLinks?: NonNullable<Routes[number]>[];
   busy: boolean; canGenerate: boolean; error: string; stale: boolean;
   funding?: WorkspaceFundingState | "checking"; onRefreshCredits: () => void;
   onSubmit: (event: FormEvent, details: CampaignInput) => void;
@@ -304,12 +304,25 @@ type Props = {
 // Keep a custom button and its destination together when recovering an answer.
 function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { original, attempted }: QuizComparison) {
   const changes: { label: string; latest: string; mine: string; use: (draft: CampaignInput) => void }[] = [];
-  const labels = {business:"Business name", question:"Question", color:"Accent color", destination:"Booking or funnel URL"};
+  const labels = {business:"Business name", question:"Question", color:"Accent color"};
   for (const key of Object.keys(labels) as (keyof typeof labels)[]) {
     if (attempted[key] !== original[key] && attempted[key] !== current[key]) {
       changes.push({label:labels[key], latest:current[key], mine:attempted[key],
         use: draft => Object.assign(draft, { [key]:attempted[key] })});
     }
+  }
+  // Recover a main label and its URL as one decision. Combining a newer URL
+  // with an old label could direct visitors to the wrong place.
+  const originalText = original.cta ?? template.cta;
+  const mineText = attempted.cta ?? originalText;
+  const latestText = current.cta ?? template.cta;
+  if ((attempted.destination !== original.destination || mineText !== originalText) &&
+      (attempted.destination !== current.destination || mineText !== latestText)) {
+    const paired = latestText !== mineText;
+    const main = (text: string, link: string) => paired ? text + " · " + (link || "No link yet") : link;
+    changes.push({label: paired ? "Main button and URL" : "Booking or funnel URL",
+      latest:main(latestText, current.destination), mine:main(mineText, attempted.destination),
+      use: draft => { draft.destination = attempted.destination; draft.cta = mineText; }});
   }
   const describe = (route: Routes[number]) => route ? route.cta + " · " + route.destination : "Use the main link";
   template.choices.forEach(({label}, i) => {
@@ -343,7 +356,7 @@ function PracticePicker({ value, field, answer, main, change }: {
   </label>;
 }
 
-export function CampaignEditor({ template, copy, saved, updating, previousQuestion, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
+export function CampaignEditor({ template, copy, saved, updating, previousQuestion, previousButton, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
   funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
@@ -356,6 +369,9 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
   const questionField = useRef<HTMLInputElement>(null);
   const [question, setQuestion] = useState(initial?.question ?? template.question);
   const [color, setColor] = useState(initial?.color ?? defaultColor);
+  const mainField = useRef<HTMLInputElement>(null);
+  const [button, setButton] = useState(initial?.cta ?? template.cta);
+  const cta = button.trim();
   const [destination, setDestination] = useState(initial?.destination ?? "");
   const [choice, setChoice] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(Boolean(saved?.routes?.some(Boolean)));
@@ -369,15 +385,16 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     !customCount && template.choices.length === sampleButtons.answers.length && template.cta === appointmentQuiz.cta;
   const normalized = routes.map(route => route && { cta: route.cta.trim(), destination: route.destination.trim() });
   const link = destination.trim();
-  const mainSample = demo ? practiceButton(template.cta) : undefined;
-  const wrongMain = demo && customCount < routes.length && sampleButtonConflict(template.cta, link);
+  const mainSample = demo ? practiceButton(cta) : undefined;
+  const wrongMain = demo && customCount < routes.length && sampleButtonConflict(cta, link);
+  const sampleText = cta === sampleButtons.answers[2].cta || cta === sampleButtons.answers[0].cta;
   const wrongAnswers = demo ? template.choices.flatMap(({label}, i) => {
     const route = normalized[i];
     return route && sampleButtonConflict(route.cta, route.destination) ? ["“" + label + "”"] : [];
   }) : [];
   const selected = choice === null ? null : normalized[choice];
   const previewLink = selected?.destination ?? link;
-  const unchanged = copy && copy.business === business.trim() && copy.destination === link &&
+  const unchanged = copy && copy.business === business.trim() && copy.destination === link && copy.cta === cta &&
     copy.question === question.trim() && copy.color === color &&
     normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
   const needsLink = Boolean(onSave) && !link;
@@ -435,6 +452,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     const next = { ...initial, routes: template.choices.map((_, i) => initial.routes?.[i] ?? null) };
     selectedChanges.forEach(index => changes[index].use(next));
     setBusiness(next.business); setQuestion(next.question); setColor(next.color);
+    setButton(next.cta ?? template.cta);
     setDestination(next.destination); setRoutes(next.routes); setExpanded(next.routes.some(Boolean));
     setChanges([]);
     requestAnimationFrame(() => formStart.current?.focus());
@@ -447,6 +465,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     };
     plain("business", business);
     plain("question", question);
+    field("main-button").setCustomValidity(validButtonText(button) ? "" : "Enter plain button text without links or credentials.");
     const linkError = "Enter a public HTTPS link with a simple path, such as https://book.example.com/join.";
     field("destination").setCustomValidity((action === "save" && !link) || validCampaignLink(link) ? "" : linkError);
     normalized.forEach((route, i) => {
@@ -459,6 +478,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     if (!form.reportValidity()) return;
     return {
       id: template.id, version: template.version, business: business.trim(), color, destination: link, question: question.trim(),
+      ...(cta !== template.cta ? { cta } : {}),
       ...(customCount || copy?.routes?.some(Boolean) ? { routes: normalized } : {}),
     };
   }
@@ -532,11 +552,33 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
               </span>{key[0].toUpperCase() + key.slice(1)}
             </label>)}
           </fieldset>
+          <label>Main button text
+            <input ref={mainField} required name="main-button" maxLength={42} value={button} aria-describedby="main-button-hint"
+              onChange={e => { e.currentTarget.setCustomValidity(""); setButton(e.currentTarget.value); setChoice(null); }} />
+          </label>
+          <p id="main-button-hint">{customCount === routes.length
+            ? "All answers have their own buttons. Uncheck a custom link to use the main button."
+            : "Answers without a custom link use this button and the URL below. Changes apply only to your copy."}</p>
+          {updating && previousButton && <div className={styles.questionOptions} role="group" aria-label="Compare main buttons">
+            {[
+              { label: "Use agency button", text: template.cta },
+              { label: "Use my saved button", text: previousButton },
+            ].map(({ label, text }) => <button key={label} type="button" aria-pressed={button === text} onClick={() => {
+              mainField.current?.setCustomValidity("");
+              setButton(text);
+              setChoice(null);
+            }}>
+              <strong>{label}{button === text && <Check size={15} aria-hidden="true" />}</strong>
+              <bdi>{text}</bdi>
+            </button>)}
+          </div>}
           <label>Booking or funnel URL
             <input required={!onSave} type="url" name="destination" maxLength={300} placeholder="https://book.example.com/join" value={destination}
               spellCheck={false} aria-describedby="destination-hint"
               onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
           </label>
+          {sampleText && customCount < routes.length && validCampaignLink(link) && !isPracticeAddress(link) &&
+            <p className={styles.sampleWarning} role="status">Your main button still says “{cta}”. Edit Main button text to describe your own page before sharing.</p>}
           {demo && <PracticePicker value={link} field="destination" main={mainSample} change={url=>{setDestination(url);setChoice(null);}}/>}
           {mainSample && (wrongMain || (mainSample.id === "checklist" && !link && !customCount)) &&
             <div className={styles.samplePlan}>
@@ -547,7 +589,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
                 setChoice(null);
               }}>Use sample {mainSample.id}</button>
               <p id="main-sample" role="status">{wrongMain && "This sample doesn’t match the main button. "}
-                “{template.cta}” uses the {mainSample.label.toLowerCase()} sample. For another destination, set a custom button under Links by answer.</p>
+                “{cta}” uses the {mainSample.label.toLowerCase()} sample. For another destination, change the main button text or set a custom button under Links by answer.</p>
             </div>}
           <p id="destination-hint">{demo && <>Samples stay in the demo. </>}{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
             Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
@@ -584,7 +626,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
                 return <div className={styles.routeRow} key={index}>
                   <label className={styles.routeChoice}>
                     <input type="checkbox" aria-label={`Custom link for ${label}`} checked={!!route}
-                      onChange={e => updateRoute(index, e.currentTarget.checked ? { cta: template.cta, destination: "" } : null, demo && e.currentTarget.checked)} />
+                      onChange={e => updateRoute(index, e.currentTarget.checked ? { cta, destination: "" } : null, demo && e.currentTarget.checked)} />
                     {label}
                   </label>
                   {route && <div className={styles.routeFields} onFocus={() => setChoice(index)}>
@@ -618,8 +660,8 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
                     {demo && <PracticePicker value={route.destination.trim()} field={"link-"+index} answer={label}
                       change={url=>{
                         const follow = suggested.current.has(index);
-                        const cta = follow ? practiceDestination(url)?.cta ?? template.cta : route.cta;
-                        updateRoute(index, { cta, destination: url }, follow);
+                        const text = follow ? practiceDestination(url)?.cta ?? cta : route.cta;
+                        updateRoute(index, { cta: text, destination: url }, follow);
                       }}/>}
                     {sample && route.cta !== sample.cta && <button type="button" className={styles.sampleWording}
                       aria-label={"Use sample wording for "+label} onClick={event=>{
@@ -644,7 +686,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
           </button>)}
           <div aria-live="polite">
             {choice !== null && <p>{template.choices[choice].result}</p>}
-            <strong>{selected ? validButtonText(selected.cta) ? selected.cta : "Your button text" : template.cta}</strong>
+            <strong>{validButtonText(selected?.cta ?? cta) ? selected?.cta ?? cta : "Your button text"}</strong>
             <small>{validCampaignLink(previewLink) ? previewLink : "Your booking or funnel link"}</small>
             {demo && practiceDestination(previewLink) && <small>Demo · {practiceDestination(previewLink)?.label}</small>}
           </div>
