@@ -1462,6 +1462,19 @@ async function saveFirstQuiz(page,state) {
   assert.equal(state.builds,0);
 }
 
+async function verifyProtectedBrief(page,prompt) {
+  const text=await prompt.inputValue();
+  assert.ok(text.trim());
+  for(const name of ["A service estimator","A client portal","A course companion"]) {
+    const idea=button(page,name);
+    await idea.waitFor();
+    // A native click would replace the client's unsent brief if enabled.
+    await idea.evaluate(node=>node.click());
+    assert.equal(await prompt.inputValue(),text,name+" replaced the unsent brief");
+    assert.ok(await idea.isDisabled());
+  }
+}
+
 async function verifyFirstBuildChoice(page,state,origin,restart) {
   await button(page,"Continue on Whop").waitFor();
   // Start from a pending order without a payment-return URL or an explicit
@@ -1503,6 +1516,7 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
     await page.emulateMedia({reducedMotion:"reduce"});
   }
   await prompt.fill("Garden planner");
+  await verifyProtectedBrief(page,prompt);
   await button(page,"Resume quiz").waitFor();
   await page.getByRole("heading",{name:"Continue your quiz",exact:true}).waitFor();
   await snapshot(page,"agency-saved-choice-"+state.firstBuildChoice);
@@ -1633,8 +1647,18 @@ async function verifyPromptCheckout(page,state,origin) {
     if(returning) assert.equal(await prompt.inputValue(),text);
     else {
       assert.equal(await prompt.inputValue(),"");
+      await button(page,"A client portal").click();
+      assert.match(await prompt.inputValue(),/client portal/);
+      await button(page,"A service estimator").click();
+      assert.match(await prompt.inputValue(),/service estimator/);
       await prompt.fill(text);
       assert.ok(await button(page,"Build app").isDisabled());
+    }
+    await verifyProtectedBrief(page,prompt);
+    if(!returning) {
+      await prompt.fill("");
+      assert.ok(await button(page,"A client portal").isEnabled());
+      await prompt.fill(text);
     }
     await account.click();
   }
@@ -1648,7 +1672,7 @@ async function verifyPromptCheckout(page,state,origin) {
     assert.deepEqual(departures,[]);
     assert.equal(await page.evaluate(s=>JSON.stringify([localStorage,sessionStorage,history.state]).includes(s),marker),false);
   }
-  const fresh=marker+" first gym schedule";
+  const fresh=marker+" first gym schedule\nShow the next three classes.";
   await review(fresh,false);
   await button(page,"Buy existing pack").click();
   await guard();

@@ -1563,7 +1563,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const demoIdeas = [...examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
     .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name)),
     {title:"Progress tracker", prompt:trackerExample, icon:Check}];
-  const customDemoPrompt = demo && (!!trackerSource || (!!prompt && !demoIdeas.some(idea => idea.prompt === prompt)));
+  const suggestions = demo ? demoIdeas : ideas;
+  const customPrompt = !!trackerSource || (!!prompt && !suggestions.some(idea => idea.prompt === prompt));
   const suggestion = demo && activeApp?.simulated && !activeApp.campaign
     ? examples.find(item => item.title === activeApp.name && item.prompt === activeApp.prompt)
     : undefined;
@@ -2532,7 +2533,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </form>
               {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
-              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setNewDraft({text:idea.prompt}); promptRef.current?.focus(); }} disabled={busy || customDemoPrompt}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
+              {!restricted && <div className={styles.ideas}>{suggestions.map(idea => <button key={idea.title} onClick={() => { setNewDraft({text:idea.prompt}); promptRef.current?.focus(); }} disabled={busy || customPrompt}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
               </>}
               {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly}
                 showWaitingExample={Boolean(quizOnly && canManageQuiz && firstApp && !quiz && !quizLink && !campaign &&
