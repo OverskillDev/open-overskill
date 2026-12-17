@@ -426,11 +426,18 @@ For example, your free consultation might move from the first answer to the seco
 
 If the agency releases another update during review, refresh and check the latest answers again. A withdrawn quiz, a different template with the same title or a restored pilot cannot replace this save. Existing apps keep their own copies.
 
+**I already built the quiz. How do I use a newer version?** Open the existing app in **Your apps** and choose **Refresh templates**. To make your own changes to the current version, use **Edit campaign**. To try the agency’s newer version of this same template, choose **Review template update**. The agency cannot push changes into your app.
+
+1. Check the proposed question, answers and main button. Your business name, color and main destination carry over. You can restore your own question and button. A new answer order can change which link belongs where.
+2. Under **Links by answer**, check each answer that needs its own destination and choose a saved button or enter a new one. All other answers use the main button. Confirm the list under **Where each answer goes**. Cancel to leave the app alone.
+3. **Apply changes** requests an edit on this app. Hosted edits use workspace credits. A matching result needs no edit. If the template changes or sharing ends during review, refresh the app and templates before trying again.
+4. Check the actual preview, including every result and destination. Publication is separate. In the local demo, the existing demo URL continues to show the previous release until you choose **Publish demo**. In the supervised pilot, only one separately approved edit before first publication is available. Once published, that pilot app cannot be edited again.
+
 **Two tabs changed the quiz.** Keep the older tab open. In the quiz dialog choose **Refresh workspace** for a saved quiz or **Refresh app** for a finished build. Use the button in the dialog. Reloading the browser loses unsent changes.
 
 For example, you reworded the question on your phone and changed the calendar on your laptop. Under **Compare your edits**, check **Question** and leave the calendar unchecked. Choose **Review selected edits**. The form now uses your question and the newer calendar. Check each answer, then save or apply once. **Keep latest version** drops your unsent edits. Comparing uses no credits. A live build or edit does.
 
-A different template or a removed quiz cannot be combined with the older form. Check the current quiz before closing the older tab. If a request has a pending receipt, check its status before trying another change.
+If another tab changes template versions or you lose access to an update, look for **Keep your edits before closing**. Copy your unsent details before choosing **Close and refresh**. Open the current quiz and match each destination again. Answers can move between versions. A different template or a removed quiz cannot be combined with the older form. Check the current quiz before closing the older tab. If a request has a pending receipt, check its status before trying another change.
 
 **For the host.** The builder stores the saved fields encrypted on its private volume until discarded or used in a confirmed submission. Volume backups can retain earlier saves. Use a version of the restore checker that supports a blank main link for unfinished quizzes. Earlier versions reject these backups. Restoring an older backup can bring back an older version. Check access and reconcile any subsequent orders and builds before resuming. The administrator’s template download omits client answers and destinations. After a build the hosted preview has separate visibility rules. Keep using fictional data in this pilot.
 

@@ -1329,7 +1329,7 @@ function acceptOperation(req,res,state,kind,body,appId) {
       const copy=JSON.parse(body.prompt.split("\n").at(-1));
       assert.equal(copy.question,pilotQuiz.revised);
       assert.equal(copy.destination,"https://book.example.com/new-project");
-    } else if(state.firstBuildChoice==="resume") {
+    } else if(["resume","adopt"].includes(state.firstBuildChoice)) {
       assert.ok(["build","edit"].includes(kind));
       const copy=JSON.parse(body.prompt.split("\n").at(-1));
       assert.equal(copy.question,kind==="build"?pilotQuiz.question:pilotQuiz.revised);
@@ -1564,7 +1564,8 @@ async function verifyQuizApproval(page,state,origin,restart) {
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
 }
 
-async function verifyFirstBuildChoice(page,state,origin,restart) {
+async function verifyFirstBuildChoice(page,state,origin,restart,owner) {
+  const adopt=state.firstBuildChoice==="adopt";
   await button(page,"Continue on Whop").waitFor();
   // Start from a pending order without a payment-return URL or an explicit
   // account selection. The first positive balance must not hide the receipt.
@@ -1582,7 +1583,7 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   await restart(state.purchaseId);
   const prompt=page.getByLabel("Describe your new app"), build=button(page,"Build app");
   const editor=page.getByRole("dialog"), submit=button(editor,"Build from template");
-  const writes=[], dialogs=[], resume=state.firstBuildChoice==="resume";
+  const writes=[], dialogs=[], resume=adopt || state.firstBuildChoice==="resume";
   let accept=false;
   page.on("request",req=>{
     if(req.method()==="POST" && req.url()===origin+"/api/workspace/generate") writes.push(req.postDataJSON());
@@ -1648,6 +1649,15 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   // Returning focus from a cross-origin preview starts an access check between
   // pointerdown and click. Keep the first click, but block writes until approval.
   const [app]=home.apps;
+  if(adopt) {
+    await owner.goto(origin+"/admin");
+    await button(owner,"Templates").click();
+    await button(owner,"Edit "+pilotQuiz.title).click();
+    await owner.getByLabel("Question",{exact:true}).fill(pilotQuiz.revised);
+    await button(owner,"Publish version 2").click();
+    await owner.getByText(/Version 2 published/).waitFor();
+    assert.equal(await button(page,"Review template update").count(),0);
+  }
   await page.setViewportSize({width:1360,height:920});
   await restart(state.purchaseId,{stage:"edit",appId:state.draft.appId,expectedJobId:app.jobId,previewReviewed:true});
   await page.getByRole("heading",{name:app.name,exact:true}).click();
@@ -1677,12 +1687,17 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   };
   await page.route(accessUrl,cap,{times:1});
   try {
-    await Promise.all([page.waitForRequest(accessUrl),button(page,"Edit campaign").click()]);
+    await Promise.all([page.waitForRequest(accessUrl),button(page,adopt?"Review template update":"Edit campaign").click()]);
     await editor.waitFor({timeout:4000});
-    assert.equal(await question.inputValue(),pilotQuiz.question);
-    await question.fill(pilotQuiz.revised);
+    if(adopt) {
+      assert.equal(await question.inputValue(),pilotQuiz.revised);
+      await editor.getByRole("checkbox",{name:"I checked the answers and links"}).check();
+    } else {
+      assert.equal(await question.inputValue(),pilotQuiz.question);
+      await question.fill(pilotQuiz.revised);
+    }
     await noWrite();
-    await snapshot(page,"agency-editor-checking-access");
+    await snapshot(page,adopt?"agency-update-checking-access":"agency-editor-checking-access");
   } finally {
     releaseAccess();
   }
@@ -1702,6 +1717,9 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   assert.equal(updated.id,app.id);
   assert.equal(updated.jobId,"job2");
   assert.equal(updated.campaign.question,pilotQuiz.revised);
+  assert.equal(updated.campaign.version,adopt?2:1);
+  assert.equal(writes[1].adoptTemplate,adopt?true:undefined);
+  if(adopt) assert.deepEqual(writes[1].campaign.routes,updated.campaign.choices.map(()=>null));
   assert.equal(updated.campaign.destination,pilotQuiz.destination);
   assert.equal(await button(page,"Edit campaign").count(),0);
   assert.equal(writes.length,2);
@@ -8154,7 +8172,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           if(stage) await page.locator("#supervised-pilot").waitFor();
         };
         if(firstBuildChoice) {
-          await verifyFirstBuildChoice(page,state,origin,restart);
+          await verifyFirstBuildChoice(page,state,origin,restart,owner);
           assert.deepEqual(state.errors,[]);
           return;
         }
@@ -8519,6 +8537,8 @@ test("hosted agency protects an unsent first prompt before leaving for checkout"
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
 test("hosted agency checks first build approval in an open quiz and waits for explicit submission",t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice:"refresh"}));
+test("hosted agency adopts a reviewed quiz version with one approved edit before publication",t=>
+  run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice:"adopt"}));
 for(const firstBuildChoice of ["resume","prompt"]) test("hosted agency first build choice with a saved quiz · "+firstBuildChoice,t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice}));
 test("hosted agency first build declined keeps the original receipt and approval spent on a phone after restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declineFirstBuild:true}));
@@ -9496,4 +9516,165 @@ async function verifyMonthlyRevision(owner,buyer,origin,open,state) {
   assert.equal(state.calls.includes("creator_credit_pack_checkouts"),false);
   assert.equal(state.builds+state.publishes,0);
   assert.equal(state.paid,false);
+}
+
+for(const engine of [chromium,webkit]) test("local agency adopts a newer quiz while keeping both published URLs · "+engine.name(),t=>
+  run(t,{engine,scenario:verifyPublishedQuizAdoption}));
+
+async function verifyPublishedQuizAdoption(owner,page,origin,open) {
+  const web=page.context().browser().browserType()===webkit;
+  const capture=(tab,name)=>snapshot(tab,"quiz-adopt-"+(web?"webkit-":"")+name);
+  const title="First appointment", update="Which service would you like to try?";
+  const clients=[
+    {tab:page,user:"Bob",name:"Cedar Fitness",question:"How can we help you start?",cta:"Choose a class"},
+    {tab:await open(1360),user:"Cara",name:"Peak Athletics",question:"When would you like to visit?",cta:"Plan your visit"},
+  ];
+  const [cedar,peak]=clients, special={cta:"Meet a trainer",destination:"https://book.example.com/intro"};
+  const link=tab=>tab.getByRole("link",{name:"Open demo",exact:true});
+  const frame=tab=>tab.frameLocator('iframe[title="App preview"]');
+  const app=async c=>(await browserRead(c.tab,"/api/workspace")).apps[0];
+  const published=async c=>{
+    const response=await c.tab.request.get(c.url);
+    assert.equal(response.status(),200);
+    return response.text();
+  };
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+title).click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+title).waitFor();
+  for(const c of clients) {
+    const {tab,user,name,question,cta}=c;
+    await tab.goto(origin+"/workspace");
+    await tab.getByText("Continue as "+user).click();
+    await button(tab,"Create demo workspace").click();
+    await button(tab,"Use "+title).click();
+    const field=name=>tab.getByRole("dialog").getByLabel(name,{exact:true});
+    c.destination="https://book.example.com/"+user.toLowerCase();
+    await field("Business name").fill(name);
+    await field("Question").fill(question);
+    await field("Main button text").fill(cta);
+    await field("Booking or funnel URL").fill(c.destination);
+    if(c===cedar) {
+      await button(tab,"Links by answer").click();
+      const first="I’m just exploring";
+      await field("Custom link for "+first).check();
+      await field("Button text for "+first).fill(special.cta);
+      await field("URL for "+first).fill(special.destination);
+    }
+    await button(tab,"Build from template").click();
+    await frame(tab).getByText(question,{exact:true}).waitFor();
+    await button(tab,"Publish demo").click();
+    c.url=origin+await link(tab).getAttribute("href");
+    c.original=await published(c);
+    c.before=await app(c);
+    assert.ok(c.original.includes(question) && c.original.includes(c.destination));
+    assert.equal(c.before.campaign.version,1);
+  }
+  assert.notEqual(cedar.url,peak.url);
+  assert.equal(cedar.before.campaign.id,peak.before.campaign.id);
+  const [first,second,third]=cedar.before.campaign.choices, reordered=[second,first,third];
+  await button(owner,"Edit "+title).click();
+  await owner.getByLabel("Question",{exact:true}).fill(update);
+  for(const [i,item] of reordered.slice(0,2).entries()) {
+    await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(item.label);
+    await owner.getByRole("textbox",{name:"Result "+(i+1)}).fill(item.result);
+  }
+  await button(owner,"Publish version 2").click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  if(web) {
+    await page.goto(origin+"/workspace");
+    await page.getByRole("heading",{name:cedar.name+" · "+title}).click();
+  } else await button(page,"Refresh templates").click();
+  // Keep an ordinary edit in Chromium and a competing adoption in WebKit.
+  // Neither may merge destinations into a different set of answers.
+  const other=await page.context().newPage();
+  other.setDefaultTimeout(12000);
+  await other.goto(origin+"/workspace");
+  await other.getByRole("heading",{name:cedar.name+" · "+title}).click();
+  await button(other,web?"Review template update":"Edit campaign").click();
+  const older=other.getByRole("dialog");
+  await older.getByLabel("Question",{exact:true}).fill("Keep this question from my other tab?");
+  if(web) await older.getByRole("checkbox",{name:"I checked the answers and links"}).check();
+  const review=button(page,"Review template update"), dialog=page.getByRole("dialog");
+  const field=name=>dialog.getByLabel(name,{exact:true});
+  await review.waitFor();
+  await review.scrollIntoViewIfNeeded();
+  await capture(page,"offer");
+  await review.click();
+  await dialog.getByRole("heading",{name:"Review template update",exact:true}).waitFor();
+  assert.equal(await field("Question").inputValue(),update);
+  await capture(page,"mobile");
+  await button(dialog,"Cancel").click();
+  assert.equal((await app(cedar)).jobId,cedar.before.jobId);
+  assert.equal(await published(cedar),cedar.original);
+  await review.click();
+  await button(dialog,"Use my saved question").click();
+  await dialog.getByRole("button",{name:/Use my saved button/}).click();
+  assert.equal(await field("Question").inputValue(),cedar.question);
+  assert.equal(await field("Main button text").inputValue(),cedar.cta);
+  assert.equal(await field("Booking or funnel URL").inputValue(),cedar.destination);
+  await button(dialog,"Links by answer").click();
+  for(const item of reordered) assert.ok(!await field("Custom link for "+item.label).isChecked());
+  await field("Custom link for "+first.label).check();
+  await field("Saved button for "+first.label).selectOption("0");
+  assert.equal(await field("URL for "+first.label).inputValue(),special.destination);
+  await capture(page,"routes");
+  const apply=button(dialog,"Apply changes");
+  assert.ok(await apply.isDisabled());
+  const consent=dialog.getByRole("checkbox",{name:"I checked the answers and links"});
+  await consent.check();
+  await field("Question").fill("A different question?");
+  assert.ok(!await consent.isChecked() && await apply.isDisabled());
+  await field("Question").fill(cedar.question);
+  await consent.check();
+  await apply.scrollIntoViewIfNeeded();
+  await capture(page,"confirm");
+  await apply.click();
+  await dialog.waitFor({state:"hidden"});
+  await frame(page).locator("label").first().getByText(second.label,{exact:true}).waitFor();
+  const edited=await app(cedar);
+  assert.equal(edited.id,cedar.before.id);
+  assert.notEqual(edited.jobId,cedar.before.jobId);
+  assert.equal(edited.campaign.version,2);
+  assert.deepEqual(edited.campaign.routes,[null,special,null]);
+  assert.equal(await published(cedar),cedar.original);
+  await capture(page,"preview");
+  const before=(await browserRead(page,"/api/workspace")).limits.builds;
+  await button(older,"Apply changes").click();
+  if(!web) await button(older,"Refresh app").click();
+  const unsent=older.getByLabel("Your unsent quiz");
+  await unsent.waitFor();
+  assert.ok((await unsent.inputValue()).includes("Keep this question from my other tab?"));
+  if(!web) assert.ok((await unsent.inputValue()).includes(first.label+" → "+special.cta+" · "+special.destination));
+  await unsent.scrollIntoViewIfNeeded();
+  await capture(other,"conflict");
+  await button(older,"Close and refresh").click();
+  await older.waitFor({state:"hidden"});
+  await button(other,"Edit campaign").click();
+  assert.equal(await older.getByLabel("Question",{exact:true}).inputValue(),cedar.question);
+  await other.close();
+  assert.equal((await browserRead(page,"/api/workspace")).limits.builds,before);
+  assert.equal(await published(cedar),cedar.original);
+  await button(page,"Publish demo").click();
+  assert.equal(origin+await link(page).getAttribute("href"),cedar.url);
+  const [visitor]=await Promise.all([page.waitForEvent("popup"),link(page).click()]);
+  await visitor.getByText(cedar.question,{exact:true}).waitFor();
+  assert.equal(visitor.url(),cedar.url);
+  assert.deepEqual(await visitor.locator("label span").allTextContents(),reordered.map(item=>item.label));
+  for(const item of reordered) {
+    const route=item===first ? special : cedar;
+    await visitor.getByRole("radio",{name:item.label,exact:true}).check();
+    await visitor.getByText(item.result,{exact:true}).waitFor();
+    const summary=visitor.locator("summary:visible");
+    assert.equal(await summary.innerText(),route.cta);
+    await summary.click();
+    assert.equal(await visitor.locator("code:visible").innerText(),route.destination);
+    if(item===first) await capture(visitor,"visitor");
+  }
+  assert.notEqual(await published(cedar),cedar.original);
+  assert.equal(await published(peak),peak.original);
+  assert.deepEqual((await app(peak)).campaign,peak.before.campaign);
+  for(const other of [owner,peak.tab]) assert.equal((await other.request.get(cedar.url)).status(),404);
 }

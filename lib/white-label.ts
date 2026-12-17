@@ -39,6 +39,17 @@ export type CampaignCopy = CampaignTemplate & {
   routes?: ({ cta: string; destination: string } | null)[];
 };
 
+// A new library version alone does not justify an edit. Compare the actual
+// visitor content, including the resolved destination of each ordered answer.
+export function sameQuizOutput(a: CampaignCopy, b: CampaignCopy): boolean {
+  return a.business === b.business && a.headline === b.headline && a.question === b.question &&
+    a.color === b.color && a.choices.length === b.choices.length && a.choices.every((choice, i) => {
+      const left = a.routes?.[i] ?? a, right = b.routes?.[i] ?? b;
+      return choice.label === b.choices[i].label && choice.result === b.choices[i].result &&
+        left.cta === right.cta && left.destination === right.destination;
+    });
+}
+
 // Reserved practice addresses store a choice in the demo’s existing route
 // field. The demo renders only local HTML. No service owns these addresses.
 const calendar = {id:"calendar", label:"Appointment calendar", cta:"Check appointment times", url:"https://sample.example/calendar"} as const;
