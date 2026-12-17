@@ -1589,6 +1589,134 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
 }
 
+// A supervised handoff leaves this tab. The checkout below is intercepted
+// entirely in the test browser. The loopback fixture never receives payment.
+async function verifyPromptCheckout(page,state,origin) {
+  const handoff=button(page,"Continue on Whop");
+  const lose=page.getByRole("checkbox",{name:"I’ve kept what I need. I’m ready to leave this tab.",exact:true});
+  const prompt=page.locator("#new-app-prompt");
+  const apps=page.getByRole("button",{name:/^Your apps/});
+  const account=button(page,"Credits & account");
+  const order=async()=> (await browserRead(page,"/api/workspace/purchases")).purchase;
+  const url="https://whop.com/checkout/fixture";
+  const departures=[];
+  await page.context().route("https://whop.com/**",route=>{
+    const req=route.request();
+    departures.push([req.method(),req.url()]);
+    return route.fulfill({contentType:"text/html",body:"<h1>Simulated checkout</h1>"});
+  });
+  const marker="CedarPromptOnlyInThisTab";
+  let leaked=false;
+  page.on("request",r=>{ if((r.url()+" "+(r.postData()||"")).includes(marker)) leaked=true; });
+  async function review(text,returning) {
+    await apps.click();
+    await prompt.waitFor();
+    if(returning) assert.equal(await prompt.inputValue(),text);
+    else {
+      assert.equal(await prompt.inputValue(),"");
+      await prompt.fill(text);
+      assert.ok(await button(page,"Build app").isDisabled());
+    }
+    await account.click();
+  }
+  async function guard() {
+    await handoff.waitFor();
+    await page.getByText("Keep your unsent work",{exact:true}).waitFor();
+    await lose.waitFor();
+    assert.ok(!await lose.isChecked());
+    assert.ok(await handoff.isDisabled());
+    assert.equal(await whopLinks(page).count(),0);
+    assert.deepEqual(departures,[]);
+    assert.equal(await page.evaluate(s=>JSON.stringify([localStorage,sessionStorage,history.state]).includes(s),marker),false);
+  }
+  const fresh=marker+" first gym schedule";
+  await review(fresh,false);
+  await button(page,"Buy existing pack").click();
+  await guard();
+  const original=await order();
+  assert.equal(original.receiptId,state.purchaseId);
+  assert.equal(original.checkoutUrl,url);
+  await page.evaluate(()=>{
+    window.copiedIdeas=[];
+    navigator.clipboard.writeText=async text=>{ window.copiedIdeas.push(text); };
+  });
+  await button(page,"Copy app idea").click();
+  await page.getByText("App idea copied. Paste it somewhere private before continuing.",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.copiedIdeas),[fresh]);
+  await lose.evaluate(n=>n.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(page,"agency-copy-before-payment");
+  assert.ok(!await lose.isChecked());
+  assert.ok(await handoff.isDisabled());
+  await lose.check();
+  await handoff.and(page.locator(":enabled")).waitFor();
+  // The receipt check can finish after the buyer has returned to the
+  // composer. Do not let that delayed response navigate away from new text.
+  const checked=Promise.withResolvers(), release=Promise.withResolvers();
+  const timer=setTimeout(()=>checked.reject(Error("Expected an order check")),12000);
+  state.beforeReceipt=()=>{ delete state.beforeReceipt;checked.resolve();return release.promise; };
+  try {
+    const response=page.waitForResponse(r=>r.url()===origin+"/api/workspace/purchases" && r.request().method()==="GET");
+    await handoff.click();
+    await checked.promise;
+    await apps.click();
+    await prompt.waitFor();
+    assert.equal(await prompt.inputValue(),fresh);
+    await prompt.fill(fresh+" later");
+    release.resolve();
+    const latest=await (await response).json();
+    assert.equal(latest.purchase.checkoutUrl,url);
+    await account.click();
+    await guard();
+    await lose.check();
+  } finally { clearTimeout(timer);release.resolve();delete state.beforeReceipt; }
+  // Leaving Credits clears permission to discard. Returning restores the text.
+  await review(fresh+" later",true);
+  await guard();
+  await page.reload();
+  await handoff.waitFor();
+  assert.equal(await lose.count(),0);
+  const resumed=marker+" revised class list";
+  await review(resumed,false);
+  await guard();
+  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error("Copy unavailable");};});
+  await button(page,"Copy app idea").click();
+  await page.getByText("Copy from Your apps instead.",{exact:true}).waitFor();
+  assert.ok(await handoff.isDisabled());
+  const size=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  await lose.evaluate(n=>n.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(page,"agency-unsent-before-checkout");
+  await page.setViewportSize(size);
+  await lose.check();
+  await handoff.and(page.locator(":enabled")).waitFor();
+  state.buildUnavailable=true;
+  await handoff.click();
+  await receiptCard(page).getByRole("heading",{name:"Checkout on hold"}).waitFor();
+  assert.equal((await order()).checkoutUrl,null);
+  assert.deepEqual(departures,[]);
+  state.buildUnavailable=false;
+  await button(page,"Refresh purchase").click();
+  await guard();
+  await review(resumed,true);
+  await guard();
+  assert.equal((await order()).id,original.id);
+  assert.equal(state.calls.filter(c=>c==="creator_credit_pack_checkouts").length,1);
+  await lose.check();
+  const reads=state.calls.filter(c=>c==="creator_credit_pack_checkouts/"+state.purchaseId).length;
+  await handoff.click();
+  await page.getByRole("heading",{name:"Simulated checkout"}).waitFor();
+  assert.equal(page.url(),url);
+  assert.deepEqual(departures,[["GET",url]]);
+  assert.ok(state.calls.filter(c=>c==="creator_credit_pack_checkouts/"+state.purchaseId).length>reads);
+  await page.goto(origin+"/workspace?purchase_id="+original.receiptId);
+  await verifyWaitingForPayment(page,state);
+  assert.equal((await order()).id,original.id);
+  assert.equal(state.calls.filter(c=>c==="creator_credit_pack_checkouts").length,1);
+  assert.equal(state.builds,0);
+  assert.equal(state.publishes,0);
+  assert.equal(leaked,false);
+}
+
 async function verifyPilotPayment(page,state,restart,checkBalanceRecovery) {
   const home=await browserRead(page,"/api/workspace");
   const limits=async()=> (await browserRead(page,"/api/workspace?view=limits")).limits.supervised;
@@ -6522,7 +6650,7 @@ async function inviteFromPrivateQuiz(owner,origin) {
   }};
 }
 
-async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,firstBuildChoice,scenario,engine=chromium}={}) {
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,promptCheckout=false,firstBuildChoice,scenario,engine=chromium}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
   async function stop() {
@@ -7504,6 +7632,11 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         await staleTab.goto(origin+"/workspace");
         await button(staleTab,"Buy existing pack").waitFor();
       }
+      if(agencyPilot && promptCheckout) {
+        await verifyPromptCheckout(page,state,origin);
+        assert.deepEqual(state.errors,[]);
+        return;
+      }
       await button(page,"Buy existing pack").click();
       if(agencyPilot) {
         // Each approval starts from the original quote. A publication's
@@ -7875,6 +8008,8 @@ test("conflicting refusals keep the original build, edit and publication pending
 test("separate OIDC agency and client, simulated pack, approved qualifier, build, edit, publish and renewal",t=>run(t,{fixture:true,campaign:true}));
 test("hosted agency behind loopback TLS, OIDC admission, simulated pack, publication, custom domains, restart and two isolated creators",t=>run(t,{fixture:true,campaign:true,hosted:true}));
 test("hosted agency private draft uses separate TLS origins and stops serving after sign-out, retries creator capacity refusals only on click",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true}));
+test("hosted agency protects an unsent first prompt before leaving for checkout",t=>
+  run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,promptCheckout:true}));
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
 for(const firstBuildChoice of ["resume","prompt"]) test("hosted agency first build choice with a saved quiz · "+firstBuildChoice,t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice}));

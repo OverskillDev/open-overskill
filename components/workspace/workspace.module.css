@@ -399,6 +399,25 @@
 .purchaseCard .purchaseFootnote { font-size: 11px; margin-top: 12px; }
 .purchaseActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 19px; }
 .purchaseActions > a, .purchaseActions > button { font-size: 12px; }
+.unsentCheckout {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 9px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 14px;
+}
+.unsentCheckout p { margin: 4px 0 8px; }
+.unsentCheckout button { min-height: 44px; font-size: 13px; }
+.unsentCheckout [role=status]:not(:empty) { display: block; margin-top: 8px; font-size: 13px; line-height: 1.5; }
+.unsentCheckout .paymentCheck { margin-top: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .unsentCheckout [role=status]:not(:empty) { animation: workspaceReveal var(--duration-quick) var(--ease-smooth-out) both; }
+}
+.paymentCheck { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; line-height: 1.5; cursor: pointer; }
+.paymentCheck input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent-strong); }
+.paymentCheck input:focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; }
 .purchaseActions a[aria-disabled="true"] { opacity: .55; pointer-events: none; }
 .billingHelp { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; color: var(--accent-strong); font-weight: 550; margin-left: auto; }
 .billingHelp svg { transition: transform var(--duration-fast) var(--ease-smooth-out); }
