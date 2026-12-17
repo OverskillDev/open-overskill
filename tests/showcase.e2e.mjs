@@ -943,3 +943,38 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     assert.deepEqual(errors,[]);
   });
 }
+
+for (const engine of [chromium, webkit]) test(engine.name() + " · reuse the agency's tracker without sharing a workspace", async t => {
+  const origin = await startStarter(t);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const client = async name => {
+    const page = await browser.newPage({viewport:{width:390,height:844}, reducedMotion:"reduce"});
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await page.goto(origin + "/workspace");
+    await page.getByText("Continue as " + name).click();
+    await button(page, "Create demo workspace").click();
+    return page;
+  };
+  const first = await client("Bob");
+  await button(first, "Progress tracker").click();
+  await button(first, "Build app").click();
+  const frame = first.frameLocator('iframe[title="App preview"]');
+  await frame.getByRole("heading", {name:"Your first week"}).waitFor();
+  await frame.getByLabel("Plan your next visit").check();
+  await frame.getByText("1 of 3 complete").waitFor();
+  await frame.getByLabel("Book a welcome tour").check();
+  await frame.getByLabel("Try a beginner class").check();
+  await frame.getByText(/All steps complete/).waitFor();
+  await button(frame, "Start again").click();
+  await frame.getByText("0 of 3 complete").waitFor();
+  await button(first, "Reuse tracker").click();
+  const brief = await first.getByLabel("Reusable tracker prompt").inputValue();
+  assert.doesNotMatch(brief, /Cedar Fitness/);
+  const second = await client("Cara");
+  await second.getByLabel("Describe your new app").fill(brief.replace("Sample Client", "Peak Athletics"));
+  await button(second, "Build app").click();
+  await second.frameLocator('iframe[title="App preview"]').getByText("Peak Athletics").waitFor();
+  await frame.getByText("Cedar Fitness").waitFor();
+  await snapshot(second, engine.name() + "-tracker");
+});
