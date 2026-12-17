@@ -10,10 +10,9 @@ import s from "./agency-example.module.css";
 
 // The sample routes are labels. Never open a CRM, contact a service or
 // include a destination or account in downloaded quiz files.
-export const sampleClients = [
-  {name:"Northwind Design", fileLabel:"consultation", domain:"quiz.northwind.example", initial:"N", service:"HighLevel", destination:"Consultation calendar"},
-  {name:"Cedar Fitness", fileLabel:"fitness", domain:"quiz.cedar.example", initial:"C", service:"ClickFunnels", destination:"Intro offer"},
-] as const;
+const peak = {name:"Peak Athletics", fileLabel:"consultation", domain:"quiz.peak.example", initial:"P", service:"ClickFunnels", destination:"Intro offer"} as const;
+const cedar = {name:"Cedar Fitness", fileLabel:"fitness", domain:"quiz.cedar.example", initial:"C", service:"HighLevel", destination:"Consultation calendar"} as const;
+export const sampleClients = [peak, cedar] as const;
 const library = [appointmentQuiz, funnelQuiz];
 const setupGuide = sourceUrl + "/blob/main/EXAMPLES.md#take-a-quiz-from-the-preview-to-a-client";
 export const initialBrand = "Forma Studio";
@@ -32,6 +31,13 @@ export function useAgencyQuiz(client:number) {
       {label:"I’m just exploring",result:"Take a short tour. We’ll show you the space and talk through your goals."},
       {label:"I want a workout plan",result:"Try a one-on-one session. Bring your goals and we’ll plan your first week."},
       {label:"I’m already a client",result:"Book a check-in to review your progress and adjust your plan."},
+    ],
+  } : preset === 0 ? {
+    question: "What would you like to try first?",
+    choices: [
+      appointmentQuiz.choices[0],
+      {label:"I’d like a group class",result:"Try a beginner class. Ask the coach which session fits your schedule."},
+      appointmentQuiz.choices[2],
     ],
   } : {})};
   let issue = "";
@@ -67,12 +73,12 @@ export function AgencyExample({mode, brand, setBrand, client, setClient, onReset
   const result = useRef<HTMLHeadingElement>(null);
   const start = useRef<HTMLHeadingElement>(null);
   const account = sampleClients[client];
-  const audience = quiz.edited ? "Visitor" : preset === 1 ? "Marketing team" : client === 1 ? "Gym member" : "Design client";
+  const audience = quiz.edited ? "Visitor" : preset === 1 ? "Marketing team" : "Gym member";
   const example = quiz.edited ? "You’re editing this sample client’s copy. Switch clients to compare their quizzes." : preset === 1
     ? "The team could ask AI, “Build a quiz that gives us a checklist to fix our funnel.”"
     : client === 1
       ? "The gym could ask AI, “Make a quiz that helps new members pick their first workout.”"
-      : "The studio could ask AI, “Make a quiz that helps visitors choose a design consultation.”";
+      : "Peak could use your quiz template to help visitors choose their first class.";
   const display = brand.trim() || initialBrand;
   function jump(target: HTMLDivElement | null) {
     target?.focus({preventScroll:true});

@@ -53,9 +53,9 @@ npm run doctor -- --customer
 
 Check for `ready: true`, `demo: true` and `target: "customer"` before running `npm run dev`. Use the exact configured origin. `127.0.0.1` and `localhost` are different origins. The included server scripts bind to loopback. `setup` creates a demo `.env.local` without overwriting an existing file or printing secrets.
 
-**Try the agency workflow first.** Open [One template, two client quizzes](http://127.0.0.1:3577/?example=agency#agency). Expand **Edit this client’s quiz** and change Northwind’s headline. Switch to **Cedar Fitness** to check its copy, then return to **Northwind Design**. Both clients are fictional. Reloading clears preview edits.
+**Try the agency workflow first.** Open [One template, two client quizzes](http://127.0.0.1:3577/?example=agency#agency). Expand **Edit this client’s quiz** and change Peak’s headline. Switch to **Cedar Fitness** to check its copy, then return to **Peak Athletics**. Both clients are fictional. Reloading clears preview edits.
 
-Choose **Download offline quiz**. Open `northwind-design-first-appointment.html` in a browser to play it. Nothing gets booked. Keep the original file to import the same quiz into this local demo.
+Choose **Download offline quiz**. Open `peak-athletics-first-appointment.html` in a browser to play it. Nothing gets booked. Keep the original file to import the same quiz into this local demo.
 
 **Using a hosted builder?** Check the hint under **Admin → Templates → Import quiz**. If it mentions offline quizzes, use that same original download. If your installation asks for JSON, choose **Need a JSON file? → Download quiz data (JSON)** in the demo editor for `consultation-first-appointment.quiz.json`. Only the wording carries over. Check each answer and the selected client before sharing.
 
@@ -63,7 +63,7 @@ Choose **Download offline quiz**. Open `northwind-design-first-appointment.html`
 
 1. Choose **Open agency admin** to open [quiz setup](http://127.0.0.1:3577/admin?example=agency&walkthrough=quiz) in a new tab. Your edits stay in the original tab. Nothing transfers automatically. Choose **Explore as Alice**, then **Load Forma Studio → Save changes** or keep your existing brand.
 2. In a separate private browser profile, open [the workspace](http://127.0.0.1:3577/workspace). Choose **Continue as Bob → Create demo workspace**. Find Bob’s full account reference in **Credits & account**.
-3. In Alice’s Admin tab, choose **Continue to Templates → Import quiz**. Open the original `northwind-design-first-appointment.html`. In **Review imported quiz**, check the template name and headline. Only the quiz wording carries over. Remove any private details you typed. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**.
+3. In Alice’s Admin tab, choose **Continue to Templates → Import quiz**. Open the original `peak-athletics-first-appointment.html`. In **Review imported quiz**, check the template name and headline. Only the quiz wording carries over. Remove any private details you typed. Choose **Selected creators**, match Bob’s full reference and check only **Bob Demo**. Choose **Publish template**.
 4. As Bob, open **Your apps → Refresh templates**. Find **First appointment** under **Campaign templates**. If Alice saved a different name, look for that name. Your saved brand and published templates persist locally.
 
 For an existing copy, read the [upgrade notes](HOSTED_PILOT.md#choose-the-right-upgrade-path) before moving any data.

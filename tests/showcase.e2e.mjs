@@ -443,11 +443,11 @@ async function playOfflineQuiz(browser, path, viewport, headline, cta) {
     quiz.setDefaultTimeout(8000);
     await quiz.goto(url);
     await quiz.getByRole("heading",{name:headline, exact:true}).waitFor();
-    assert.match(await quiz.locator("header").innerText(), /Northwind Design/);
+    assert.match(await quiz.locator("header").innerText(), /Peak Athletics/);
     assert.match(await quiz.locator("footer").innerText(), /Private sample studio/);
     assert.equal(await quiz.locator("a,form,script,iframe,[src],[href]").count(),0);
-    await quiz.getByText("I have a specific project",{exact:true}).click();
-    await quiz.getByText(/Choose a planning session/).waitFor();
+    await quiz.getByText("I’d like a group class",{exact:true}).click();
+    await quiz.getByText("Try a beginner class. Ask the coach which session fits your schedule.",{exact:true}).waitFor();
     const answer = quiz.locator('details[name="answer"][open]');
     await answer.getByText(cta,{exact:true}).click();
     await answer.getByText("Tuesday at 10 am",{exact:true}).click();
@@ -491,15 +491,15 @@ test("installed agency can keep one playable quiz for Admin and offers JSON for 
   assert.equal(await link(agency,"Open agency admin").getAttribute("target"),"_blank");
   await snapshot(page,"agency-import-setup-390");
   await agency.getByText("Edit this client’s quiz",{exact:true}).click();
-  await agency.getByLabel("Quiz headline",{exact:true}).fill("Find your first consultation");
-  await agency.getByLabel("Quiz question",{exact:true}).fill("What would you like to design?");
+  await agency.getByLabel("Quiz headline",{exact:true}).fill("Find your first class");
+  await agency.getByLabel("Quiz question",{exact:true}).fill("What would you like to learn?");
   await agency.getByText("Edit answers and results",{exact:true}).click();
-  await agency.getByLabel("Answer 1",{exact:true}).fill("A new logo");
-  await agency.getByLabel("Result 1",{exact:true}).fill("Book a branding session.");
+  await agency.getByLabel("Answer 1",{exact:true}).fill("How to use the equipment");
+  await agency.getByLabel("Result 1",{exact:true}).fill("Book a gym orientation.");
   const [playable] = await Promise.all([page.waitForEvent("download"),button(agency,"Download offline quiz").click()]);
-  assert.equal(playable.suggestedFilename(),"northwind-design-first-appointment.html");
-  assert.match(readFileSync(await playable.path(),"utf8"),/<h1>Find your first consultation<\/h1>/);
-  for(const wording of ["What would you like to design?","A new logo","Book a branding session."]) {
+  assert.equal(playable.suggestedFilename(),"peak-athletics-first-appointment.html");
+  assert.match(readFileSync(await playable.path(),"utf8"),/<h1>Find your first class<\/h1>/);
+  for(const wording of ["What would you like to learn?","How to use the equipment","Book a gym orientation."]) {
     assert.ok(readFileSync(await playable.path(),"utf8").includes(wording));
   }
   await agency.getByText(/Open the file to play the quiz, or choose Import quiz/).waitFor();
@@ -507,9 +507,9 @@ test("installed agency can keep one playable quiz for Admin and offers JSON for 
   const [file] = await Promise.all([page.waitForEvent("download"),button(agency,"Download quiz data (JSON)").click()]);
   assert.equal(file.suggestedFilename(),"consultation-first-appointment.quiz.json");
   const copy=JSON.parse(readFileSync(await file.path(),"utf8")).content;
-  assert.equal(copy.headline,"Find your first consultation");
-  assert.equal(copy.question,"What would you like to design?");
-  assert.deepEqual(copy.choices[0],{label:"A new logo",result:"Book a branding session."});
+  assert.equal(copy.headline,"Find your first class");
+  assert.equal(copy.question,"What would you like to learn?");
+  assert.deepEqual(copy.choices[0],{label:"How to use the equipment",result:"Book a gym orientation."});
   await agency.getByText(/Prepared .*Import quiz.*check the headline/).waitFor();
   await link(page.locator("#access"),"See quiz setup").click();
   await page.waitForURL(url=>url.hash==="#setup");
@@ -544,7 +544,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     const agencyUrl = origin + "/?example=agency#agency";
     await showcase.goto(agencyUrl, {waitUntil:"networkidle"});
     const agency = showcase.locator("#agency");
-    const title = "First appointment", headline = "Find your first consultation", cta = "Choose a time";
+    const title = "First appointment", headline = "Find your first class", cta = "Choose a time";
     const visitor = agency.getByRole("region",{name:"Visitor preview"});
     await agency.getByRole("heading",{name:"One template, two client quizzes",exact:true}).waitFor();
     await agency.getByText(/Your builder name appears on both quizzes.*Edits change only the selected client’s copy/).waitFor();
@@ -558,6 +558,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     assert.match(await offer.innerText(),/The paid pilot hasn’t opened.*invite clients.*Clients would buy their own AI credits/);
     assert.ok(await offer.evaluate(el=>el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom<=innerHeight),"show hosted availability before scrolling");
     await visitor.getByText("Visitor view",{exact:true}).waitFor();
+    await visitor.getByText("quiz.peak.example",{exact:true}).waitFor();
     const access = showcase.locator("#access");
     assert.ok(await access.getByRole("heading",{name:"Give a client your quiz"}).isVisible());
     assert.match(await access.locator("#starter-scope").innerText(),/offline quiz into a reusable template.*choose who gets a copy/);
@@ -585,13 +586,13 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     await agency.getByLabel("Quiz headline",{exact:true}).fill(headline);
     await agency.getByLabel("Button text",{exact:true}).fill(cta);
     if (width < 500) await button(agency,"Try quiz").click();
-    await button(visitor,"I have a specific project").click();
+    await button(visitor,"I’d like a group class").click();
     await button(visitor,cta).click();
     await button(visitor,"Tuesday at 10 am").click();
     await visitor.getByRole("status").getByText(/Tuesday at 10 am.*Nothing was booked or sent/).waitFor();
     await button(agency,"Cedar Fitness").click();
     await visitor.getByRole("heading",{name:"Which training session should you try?",exact:true}).waitFor();
-    await button(agency,"Northwind Design").click();
+    await button(agency,"Peak Athletics").click();
     await visitor.getByRole("heading",{name:headline,exact:true}).waitFor();
 
     const folder = mkdtempSync(join(tmpdir(),"agency-quiz-"));
@@ -603,7 +604,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
       await file.saveAs(path);
       return path;
     }
-    const offlinePath = await downloadQuiz("Download offline quiz","northwind-design-first-appointment.html");
+    const offlinePath = await downloadQuiz("Download offline quiz","peak-athletics-first-appointment.html");
     await playOfflineQuiz(browser,offlinePath,showcase.viewportSize(),headline,cta);
     if (width < 500) await button(visitor,"Go to editor").click();
     await snapshot(showcase,"agency-export-"+width);
@@ -618,16 +619,19 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     assert.equal(await visitor.getByRole("list",{name:"Funnel checklist"}).getByRole("listitem").count(),3);
     assert.match(await visitor.innerText(),/This checklist helps Cedar Fitness/);
     assert.doesNotMatch(await visitor.innerText(),/calendar|appointment|sample times|live quiz could link/i);
-    await button(agency,"Northwind Design").click();
+    await button(agency,"Peak Athletics").click();
     assert.equal(await agency.getByLabel("Starting template").locator("option:checked").innerText(),"First appointment");
     const jsonPath = await downloadQuiz("Download quiz data (JSON)","consultation-first-appointment.quiz.json");
-    await agency.getByText(/consultation-first-appointment\.quiz\.json for Northwind Design/).waitFor();
+    await agency.getByText(/consultation-first-appointment\.quiz\.json for Peak Athletics/).waitFor();
     const sample = readFileSync(jsonPath);
     const exported = JSON.parse(sample);
     assert.equal(exported.content.title,title);
     assert.equal(exported.content.headline,headline);
+    assert.equal(exported.content.question,"What would you like to try first?");
+    assert.deepEqual(exported.content.choices.map(choice=>choice.label),
+      ["I’m just exploring","I’d like a group class","I’m already a client"]);
     assert.equal(exported.content.cta,cta);
-    assert.doesNotMatch(sample.toString(),/Private sample studio|Northwind|Cedar|\.example\b|https?:|destination|recipients|audience/i);
+    assert.doesNotMatch(sample.toString(),/Private sample studio|Peak|Cedar|\.example\b|https?:|destination|recipients|audience/i);
     assert.equal(showcase.url(),agencyUrl.replace("#agency","#quiz-editor"));
     assert.deepEqual(requests,[]);
     const instructions = await agency.getByText("Templates → Import quiz",{exact:true}).locator("..").innerText();
@@ -644,7 +648,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     await owner.getByText(/Alice runs this demo agency/).waitFor();
     await button(owner,"Explore as Alice").click();
     await owner.getByRole("heading",{name:"Share your quiz with a client"}).waitFor();
-    assert.doesNotMatch(await owner.locator("body").innerText(), /Brand launch|Private sample studio|Find your first consultation/);
+    assert.doesNotMatch(await owner.locator("body").innerText(), /Brand launch|Private sample studio|Find your first class/);
     await button(owner,"Load Forma Studio").click();
     assert.equal(await button(owner,"Continue to Templates").count(),0);
     assert.ok(await button(owner,"Templates").isDisabled());
@@ -752,7 +756,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     const review = owner.getByRole("heading",{name:"Review imported quiz"});
     await owner.waitForFunction(()=>document.activeElement?.textContent === "Review imported quiz");
     assert.ok(await review.isVisible());
-    assert.doesNotMatch(await owner.locator("body").innerText(),/Private sample studio|Northwind Design|Cedar Fitness/);
+    assert.doesNotMatch(await owner.locator("body").innerText(),/Private sample studio|Peak Athletics|Cedar Fitness/);
     if (width < 500) assert.equal(await owner.getByText(/Only the quiz wording came over/).evaluate(el=>el.getAnimations().length),0);
     await snapshot(owner,"quiz-wording-review-"+width);
     await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
@@ -936,7 +940,7 @@ for (const [engine, width] of [[chromium, 1360], [webkit, 375]]) {
     assert.equal(result.status(),200);
     const html = await result.text();
     for(const text of [business,destination,headline,cta,"Built with Juniper Studio · Powered by Overskill"]) assert.ok(html.includes(text),text);
-    assert.doesNotMatch(html,/Private sample studio|Northwind|Cedar/);
+    assert.doesNotMatch(html,/Private sample studio|Peak|Cedar/);
     assert.equal((await other.request.get(url.href,{maxRedirects:0})).status(),404);
     assert.equal(requests.filter(path=>path==="/api/workspace/generate").length,1);
     assert.equal(requests.includes("/api/workspace/purchases"),false);
