@@ -42,13 +42,14 @@ export function CreditAccountNotice({ account, loading, error, demo, provisioned
         {readable && meter && (
           <>
             <p><strong>Recorded gross generation usage: {credits(meter.metrics.gross_recorded_generation_debits)}</strong><br />
-              <time dateTime={meter.window.from}>{date(meter.window.from)}</time> – <time dateTime={meter.window.through}>{date(meter.window.through)}</time> (UTC)
+              <time dateTime={meter.window.from}>{date(meter.window.from)}</time> – <time dateTime={meter.window.through}>{date(meter.window.through)} at {new Date(meter.window.through).toISOString().slice(11, 16)} UTC</time>
             </p>
             <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 12, marginBottom: 12 }}>
               <div><dt>Spendable balance</dt><dd style={{ margin: 0 }}>{credits(meter.metrics.spendable)}</dd></div>
               <div><dt>Pending holds</dt><dd style={{ margin: 0 }}>{credits(meter.metrics.reservations)}</dd></div>
               <div><dt>Available after holds</dt><dd style={{ margin: 0 }}>{credits(meter.metrics.available_for_admission)}</dd></div>
             </dl>
+            {!demo && meter.status === "ready" && <p>Usage can appear after a build finishes, even when no credits are on hold. Refresh here before starting more work.</p>}
           </>
         )}
       </div>

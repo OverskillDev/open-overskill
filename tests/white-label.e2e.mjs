@@ -772,6 +772,14 @@ async function verifyCreatorMeter(page,state) {
   const summary=page.locator("#first-app-balance");
   await summary.filter({hasText:/available after holds/i}).filter({hasText:/750\s*credits/i}).waitFor();
   assert.match(await summary.innerText(),/1,000 before holds · 250 on hold/i);
+  const creditsPanel=page.locator(".credit-account-notice");
+  async function checkUsageWindow() {
+    const through=creditsPanel.locator("time").nth(1);
+    const iso=new Date(await through.getAttribute("datetime")).toISOString();
+    assert.ok((await through.textContent()).endsWith(" at "+iso.slice(11,16)+" UTC"));
+    assert.ok((await creditsPanel.textContent()).includes("Usage can appear after a build finishes, even when no credits are on hold. Refresh here before starting more work."));
+  }
+  await checkUsageWindow();
   // With no pending holds, even a small remaining credit or debt must
   // agree with the detailed meter. These are exact binary fractions.
   for(const sign of [1,-1]) {
@@ -781,6 +789,7 @@ async function verifyCreatorMeter(page,state) {
     await amount(shown);
     assert.ok((await summary.innerText()).includes(shown));
     assert.ok((await page.locator(".credit-account-notice").textContent()).includes(shown+" credits"));
+    await checkUsageWindow();
   }
   Object.assign(meter,{held:250,spent:0});
   await button(page,"Refresh balance").click();
