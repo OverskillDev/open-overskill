@@ -441,7 +441,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       document.removeEventListener("visibilitychange",check);
     };
   },[review]);
-  const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; saved?: QuizDraft; comparison?: QuizComparison }) | null>(null);
+  const [campaign, setCampaign] = useState<(CampaignTemplate & { appId?: string; expectedJobId?: string | null; adopting?: true; saved?: QuizDraft; comparison?: QuizComparison }) | null>(null);
   const draftPanel = useRef<HTMLElement>(null);
   const [staleLinkJob, setStaleLinkJob] = useState<string>();
   const linkChange = useRef<BroadcastChannel | null>(null);
@@ -1104,9 +1104,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     finally { if (selectionRef.current === selection) setAppLoading(false); }
   }
 
-  function personalize(template: CampaignTemplate) {
+  function personalize(template: CampaignTemplate, adopting?: true) {
     setError(""); setCampaignStale(false);
-    setCampaign({ ...template, appId: activeApp?.id, expectedJobId: activeApp?.jobId });
+    setCampaign({ ...template, appId: activeApp?.id, expectedJobId: activeApp?.jobId, adopting });
   }
 
   // Only a definite version refusal can carry edits into a comparison. A lost
@@ -1116,7 +1116,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       id:campaign.id, version:campaign.version, business:"", color:brand.color, destination:"", question:campaign.question,
     } : undefined);
     const changed = activeApp ? "stale_campaign" : "draft_changed";
-    if (original && error.status === 409 && error.code === changed) {
+    if (!campaign?.adopting && original && error.status === 409 && error.code === changed) {
       if (activeApp?.jobId) setStaleLinkJob(activeApp.jobId);
       setCampaignStale({ original, attempted });
       setError("A newer version was saved. Refresh to compare your edits. Nothing was submitted.");
@@ -1130,8 +1130,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     if (!customerId || busy || writePending.current) return;
     if (typeof campaignStale !== "object" || uncertainWrite) {
       setCampaign(null);
-      if (activeApp) await openApp(activeApp);
-      else await load();
+      if (activeApp) {
+        await openApp(activeApp);
+        if (campaign?.adopting) await refreshLimits("templates");
+      } else await load();
       return;
     }
     if (!activeApp) {
@@ -1143,6 +1145,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       const latest = await openApp(activeApp);
       if (!mounted.current || customerIdRef.current !== customerId) return;
       const copy = latest?.campaign;
+      // A different version may have reordered or replaced the answers.
+      // Keep the old form readable, but never combine links by array index.
+      if (copy && campaign && copy.id === campaign.id && copy.version !== campaign.version) {
+        setCampaignStale(true);
+        setError("Another tab changed the template version. These answers can’t be combined automatically.");
+        return;
+      }
       if (!confirmed(latest, activeApp.id) || !copy || copy.id !== campaign?.id || copy.version !== campaign.version ||
           latest.jobId === campaign.expectedJobId || latest.status?.status !== "completed") {
         setError("Couldn’t confirm a newer finished quiz. Your edits are still here. Check the build and refresh again.");
@@ -1376,7 +1385,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     rememberBuild(customerId, ref);
     try {
       const body = { ...ref, setAsideDraftRevision, ...(details
-        ? { campaign: details, expectedJobId: campaign?.expectedJobId, draftRevision: campaign?.saved?.revision }
+        ? { campaign: details, expectedJobId: campaign?.expectedJobId, draftRevision: campaign?.saved?.revision,
+            ...(campaign?.adopting && { adoptTemplate: true }) }
         : { prompt: text, expectedJobId: activeApp?.jobId, ...(tracker && { tracker }) }) };
       const result = await request<BuildReceipt>("/api/workspace/generate", body, AbortSignal.timeout(90000), customerId);
       if (!acceptBuild(customerId, ref, result)) await recoverBuild(customerId, ref);
@@ -1752,6 +1762,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       : <>Your first build still needs approval. Ask your agency, then choose Refresh limits in <a href="#workspace-limits">Workspace limits</a>.</>}
   </p>;
   const templates = workspace?.templates ?? [];
+  const appQuiz = activeApp?.campaign;
+  const newerQuiz = appQuiz && activeApp.status?.status === "completed" && templateCheck !== "failed"
+    ? templates.find(t => t.id === appQuiz.id && t.version > appQuiz.version) : undefined;
   const trackers = demo && !restricted ? workspace?.trackers ?? [] : [];
   const trackerStale = !!trackerSource && !trackers.some(t => t.id === trackerSource.id && t.version === trackerSource.version);
   const templateCount = templates.length + trackers.length;
@@ -1764,6 +1777,19 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     : templateCheck !== "done" ? (templateCount ? "" : demo ? "Expecting a template from your agency?" : "Expecting a quiz from your agency?")
     : !templateCount ? "No templates are shared with you yet. Check with your agency."
     : templateCount === 1 ? "1 template available" : templateCount + " templates available";
+  const editQuizButton = (template: CampaignTemplate, adopting?: true) =>
+    <button className={styles.secondaryButton} type="button" disabled={!canEdit || !!(adopting && refreshingTemplates)}
+      onMouseDown={event => {
+        // Refocusing the builder checks access and can disable this button
+        // between mouse down and click. Open the form before that check.
+        if (event.button === 0 && document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) {
+          event.preventDefault();
+        }
+      }}
+      onClick={event => {
+        personalize(template, adopting);
+        if (document.activeElement instanceof HTMLIFrameElement) event.currentTarget.focus({ preventScroll: true });
+      }}>{adopting ? "Review template update" : "Edit campaign"}</button>;
   const templateRefresh = <div className={styles.templateRefresh}>
     <button type="button" className={styles.refreshLimits} onClick={() => void refreshLimits("templates")}
       aria-busy={refreshingTemplates} disabled={busy || limitsLoading || uncertainWrite || Boolean(reviewRequired)}>
@@ -2405,19 +2431,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 {activeApp.campaign && <div className={styles.savedCampaign}>
                   <div><span>Template v{activeApp.campaign.version} · {activeApp.campaign.title}</span><strong>{activeApp.campaign.business}</strong></div>
                   {(!supervised || pilotEdit) && <>
-                    <button className={styles.secondaryButton} type="button" disabled={!canEdit}
-                      onMouseDown={event => {
-                        // Refocusing the builder checks access and can disable this button
-                        // between mouse down and click. Open the form before that check.
-                        if (event.button === 0 && document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) {
-                          event.preventDefault();
-                        }
-                      }}
-                      onClick={event => {
-                        personalize(activeApp.campaign!);
-                        if (document.activeElement instanceof HTMLIFrameElement) event.currentTarget.focus({ preventScroll: true });
-                      }}>Edit campaign</button>
+                    {editQuizButton(activeApp.campaign)}
                     <p>{demo ? "Use Edit campaign to update this preview. Chat edits are simulated." : pilotEdit ? "Use Edit campaign to change the saved quiz and links. You can use your one edit here or in chat." : "Check the generated app and destination before publishing."}</p>
+                  </>}
+                  {(!supervised || pilotEdit) && activeApp.status?.status === "completed" && <>
+                    {newerQuiz && <section className={styles.quizOffer}>
+                      <strong>Agency update · v{newerQuiz.version}</strong>
+                      <p><bdi>{newerQuiz.headline}</bdi></p>
+                      {editQuizButton(newerQuiz, true)}
+                    </section>}
+                    {templateRefresh}
                   </>}
                   {publicationChecked && activeApp.status?.status === "completed" &&
                     (staleLinkJob && activeApp.jobId === staleLinkJob ? <div>
@@ -2557,7 +2580,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             </div>}
           </section>
           {campaign && !workspace.credential?.expired && <CampaignEditor key={campaign.expectedJobId ?? campaign.saved?.revision ?? "new"}
-            comparison={campaign.comparison} quizOnly={quizOnly} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
+            adopting={campaign.adopting} comparison={campaign.comparison} quizOnly={quizOnly} privatePreview={privateDraft} template={campaign} copy={activeApp?.campaign} defaultColor={brand.color} demo={demo} supervised={restoredPilot ? "restored" : supervised?.build}
             saved={campaign.saved?.campaign} saving={action === "save"}
             updating={campaign.saved?.update} previousQuestion={campaign.saved?.previousQuestion} previousButton={campaign.saved?.previousButton}
             previousLinks={campaign.saved?.previousLinks}
@@ -2569,7 +2592,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               : restricted && canSaveQuiz ? dailyFull ? "Daily build limit reached. You can still save your quiz for free."
                 : "App limit reached. You can still save your quiz for free."
               : restricted ? "Close this form to check your workspace limits before sending another request." : "")}
-            stale={!!campaignStale || uncertainWrite}
+            stale={!!campaignStale || uncertainWrite || !!(campaign.adopting &&
+              (activeApp?.jobId !== campaign.expectedJobId || activeApp?.id !== campaign.appId ||
+               newerQuiz?.version !== campaign.version || newerQuiz.id !== campaign.id))}
             funding={restricted || reviewRequired ? undefined : funding} onRefreshCredits={() => { setError(""); void refreshCredits(); }}
             onDismiss={() => { setCampaign(null); if (!uncertainWrite) setError(""); }}
             onRefresh={() => void refreshQuiz()} />}

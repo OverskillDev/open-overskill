@@ -947,6 +947,18 @@ export class CustomerStore {
   reserveBuild(id: string, app: CustomerApp, previous?: CustomerApp, prepare?: (settings: Settings | null) => ReceiptIntent,
     setAsideDraftRevision?: string, tracker?: TrackerReference) {
     return this.appTransaction(() => {
+      // An existing quiz normally edits its own copy even after withdrawal.
+      // Advancing the copy requires a current share at this exact reservation.
+      if (previous && app.campaign && (previous.campaign?.id !== app.campaign.id ||
+          previous.campaign.version !== app.campaign.version)) {
+        this.assertQuizUpdateAllowed();
+        const next = app.campaign, prior = previous.campaign;
+        const source = this.templates().find(t => t.id === next.id && t.version === next.version);
+        if (!prior || prior.id !== next.id || next.version <= prior.version || app.userId !== id ||
+            !source || (source.recipients !== null && !source.recipients.includes(id))) {
+          throw new PilotError(409, "stale_template", "This template changed or is no longer shared. Refresh your workspace.");
+        }
+      }
       // Recheck the share under the same write lock as admission. The copy
       // keeps only its own brief and never follows changes to the library.
       if (tracker && (previous || !app.simulated || app.campaign || app.userId !== id ||

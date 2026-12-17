@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, Pan
 import type { WorkspaceFundingState } from "@/lib/credit-account";
 import { compareQuizAddress, validButtonText, validCampaignLink, type AddressResult } from "@/lib/quiz-template";
 import { appointmentQuiz } from "@/lib/quiz-starters";
-import { isExampleAddress, isPracticeAddress, palettes, practiceButton, practiceDestination, practiceDestinations, sampleButtonConflict, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
+import { isExampleAddress, isPracticeAddress, sameQuizOutput, palettes, practiceButton, practiceDestination, practiceDestinations, sampleButtonConflict, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
 export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes"> & {cta?: string};
@@ -288,7 +288,7 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
 
 type Props = {
   template: CampaignTemplate; copy?: CampaignCopy; defaultColor: Color; demo: boolean;
-  comparison?: QuizComparison;
+  comparison?: QuizComparison; adopting?: true;
   privatePreview?: boolean;
   quizOnly?: boolean;
   supervised?: "closed" | "one" | "used" | "restored";
@@ -357,12 +357,20 @@ function PracticePicker({ value, field, answer, main, change }: {
   </label>;
 }
 
-export function CampaignEditor({ template, copy, saved, updating, previousQuestion, previousButton, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
+export function CampaignEditor({ template, copy, saved, updating, adopting, previousQuestion, previousButton, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
   approval, funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const refreshing = useRef(false);
-  const initial = copy ?? saved;
+  // The new answer order belongs to the agency. Never assign a client's
+  // existing links by position, even when the list has the same length.
+  const initial = adopting && copy ? { ...copy, question:template.question, cta:template.cta, routes:undefined } : copy ?? saved;
+  if (adopting && copy) {
+    previousQuestion = copy.question !== template.question ? copy.question : undefined;
+    previousButton = copy.cta !== template.cta ? copy.cta : undefined;
+    previousLinks = copy.routes?.flatMap(route => route ? [route] : []);
+  }
+  const [checkedQuiz, setCheckedQuiz] = useState("");
   const [changes, setChanges] = useState(() => initial && comparison ? choicesToRecover(template, initial, comparison) : []);
   const [selectedChanges, setSelectedChanges] = useState<number[]>([]);
   const formStart = useRef<HTMLInputElement>(null);
@@ -395,7 +403,10 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
   }) : [];
   const selected = choice === null ? null : normalized[choice];
   const previewLink = selected?.destination ?? link;
-  const unchanged = copy && copy.business === business.trim() && copy.destination === link && copy.cta === cta &&
+  const proposal = { ...template, business:business.trim(), question:question.trim(), color, cta, destination:link, routes:normalized };
+  const separateVersion = stale && copy && (adopting || copy.version !== template.version);
+  const reviewKey = adopting ? JSON.stringify([proposal.business, proposal.question, color, cta, link, normalized]) : "";
+  const unchanged = adopting && copy ? sameQuizOutput(copy, proposal) : copy && copy.business === business.trim() && copy.destination === link && copy.cta === cta &&
     copy.question === question.trim() && copy.color === color &&
     normalized.every((route, i) => route?.cta === copy.routes?.[i]?.cta && route?.destination === copy.routes?.[i]?.destination);
   const needsLink = Boolean(onSave) && !link;
@@ -404,7 +415,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     ...template.choices.flatMap(({label},i) => isExampleAddress(normalized[i]?.destination ?? "") ? ["“"+label+"”"] : []),
   ];
   const practiceOnly = !demo && (isPracticeAddress(link) || normalized.some(route=>route && isPracticeAddress(route.destination)));
-  const disabled = wrongMain || wrongAnswers.length > 0 || practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
+  const disabled = (adopting && checkedQuiz !== reviewKey) || wrongMain || wrongAnswers.length > 0 || practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
   const checkCredits = !approval && !updating && !quizOnly && !stale && funding && funding !== "ready";
 
   useEffect(() => {
@@ -480,7 +491,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     return {
       id: template.id, version: template.version, business: business.trim(), color, destination: link, question: question.trim(),
       ...(cta !== template.cta ? { cta } : {}),
-      ...(customCount || copy?.routes?.some(Boolean) ? { routes: normalized } : {}),
+      ...(adopting || customCount || copy?.routes?.some(Boolean) ? { routes: normalized } : {}),
     };
   }
 
@@ -516,8 +527,10 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
     </section> : <form onSubmit={submit} autoComplete="off" noValidate>
       <header>
         <span>Template v{template.version} · {template.title}</span>
-        <h2 id="campaign-heading">{updating ? "Review updated quiz" : copy ? "Edit your campaign" : saved ? "Resume your quiz" : "Personalize your copy"}</h2>
-        {updating && <p className={styles.updateIntro}>Your agency updated this template. Choose your wording and try each answer.
+        <h2 id="campaign-heading">{adopting ? "Review template update" : updating ? "Review updated quiz" : copy ? "Edit your campaign" : saved ? "Resume your quiz" : "Personalize your copy"}</h2>
+        {(adopting || updating) && <p className={styles.updateIntro}>{adopting && copy
+          ? <>Your app uses v{copy.version}. Try the new answers below. Your main link carries over. Applying changes creates a draft for you to preview before publishing.</>
+          : <>Your agency updated this template. Choose your wording and try each answer.</>}
           {!!previousLinks?.length && <> Answers can move. Open <strong>Links by answer</strong> to assign your saved buttons again.</>}</p>}
       </header>
       <div className={styles.campaignColumns}>
@@ -530,7 +543,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
             <input ref={questionField} required name="question" maxLength={130} value={question}
               onChange={e => { e.currentTarget.setCustomValidity(""); setQuestion(e.currentTarget.value); }} />
           </label>
-          {updating && previousQuestion && <div className={styles.questionOptions} role="group" aria-label="Compare questions">
+          {(adopting || updating) && previousQuestion && <div className={styles.questionOptions} role="group" aria-label="Compare questions">
             {[
               { label: "Use agency question", text: template.question },
               { label: "Use my saved question", text: previousQuestion },
@@ -560,7 +573,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
           <p id="main-button-hint">{customCount === routes.length
             ? "All answers have their own buttons. Uncheck a custom link to use the main button."
             : "Answers without a custom link use this button and the URL below. Changes apply only to your copy."}</p>
-          {updating && previousButton && <div className={styles.questionOptions} role="group" aria-label="Compare main buttons">
+          {(adopting || updating) && previousButton && <div className={styles.questionOptions} role="group" aria-label="Compare main buttons">
             {[
               { label: "Use agency button", text: template.cta },
               { label: "Use my saved button", text: previousButton },
@@ -693,6 +706,16 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
           </div>
         </section>
       </div>
+      {adopting && copy && <section className={styles.quizCheck} aria-label="Check updated destinations">
+        <strong>Where each answer goes</strong>
+        {template.choices.map(({label}, i) => {
+          const target = normalized[i] ?? proposal;
+          return <div key={label}><bdi>{label}</bdi><span><bdi>{target.cta}</bdi><small>{target.destination || "Add a link"}</small></span></div>;
+        })}
+        {unchanged ? <p role="status">This matches your current quiz. Cancel to keep it without using an edit.</p> :
+          <label><input type="checkbox" disabled={busy || stale} checked={checkedQuiz === reviewKey}
+            onChange={e => setCheckedQuiz(e.currentTarget.checked ? reviewKey : "")} />I checked the answers and links</label>}
+      </section>}
       {!updating && <p id="campaign-notice" className={styles.campaignNotice}>{demo
         ? "Local demo. Try an answer to see the result. Links stay inside the preview."
         : quizOnly ? "Try each answer in the preview. Use fictional details. Only you can resume this quiz in your workspace."
@@ -703,6 +726,16 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
             : approval ? "" : canGenerate ? "This uses your one approved build. Check every result and link before submitting." : "Building requires separate approval and confirmed credits."
           : "Check every result and link before publishing."}</>}</p>}
       {error && <div className={styles.error} role="alert"><CircleAlert size={16} /><span>{error}</span></div>}
+      {separateVersion && <section className={styles.quizCheck} aria-label="Unsent quiz changes">
+        <strong>Keep your edits before closing</strong>
+        <p>Copy any details you need. Closing clears this form. Open the latest quiz and match each link to its answer again.</p>
+        <textarea readOnly aria-label="Your unsent quiz" rows={6} onFocus={event => event.target.select()}
+          value={[proposal.business, color, proposal.question, cta + " · " + link,
+            ...template.choices.map(({label}, i) => {
+              const target = normalized[i] ?? proposal;
+              return label + " → " + target.cta + " · " + target.destination;
+            })].join("\n")} />
+      </section>}
       {checkCredits && <p className={styles.campaignNotice} role="status">
         {funding === "checking" ? "Checking your workspace credits…" :
           funding === "reserved" ? "Your credits are reserved for work in progress. Refresh after it finishes." :
@@ -752,7 +785,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
             if (details) onSave(details);
           }}>{saving ? "Saving…" : updating ? "Replace saved quiz" : checkCredits ? "Save & review credits" : "Save for later"}</button>}
         {stale ? <button className={styles.primaryButton} type="button" onClick={onRefresh} disabled={busy}>
-          {copy ? "Refresh app" : "Refresh workspace"}
+          {separateVersion ? "Close and refresh" : copy ? "Refresh app" : "Refresh workspace"}
         </button> : !quizOnly && !updating && <button ref={submitButton} className={styles.primaryButton} type="submit" aria-describedby="campaign-notice" disabled={disabled}>
           {busy && !saving ? <Loader2 size={16} className={styles.spinner} /> : <ArrowRight size={15} />}
           {busy && !saving ? "Starting…" : copy ? "Apply changes" : "Build from template"}

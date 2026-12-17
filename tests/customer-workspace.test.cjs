@@ -6572,3 +6572,138 @@ test('quiz link comparison returns only an outcome for one answer, even with sha
   for(const i of [-1,0.4,4]) assert.deepEqual(compareQuizAddress(copy,i,offer),{result:"invalid"});
   assert.deepEqual(compareQuizAddress({...copy,routes:undefined},0,main),{result:"match"});
 });
+
+test('adoptTemplate updates only the reviewed quiz in place and keeps its published URL on the old version until republished', async () => {
+  const owner = await demo('alice'), client = await demo('bob'), peer = await demo('cara');
+  const {req,user} = client, db = persistence.getCustomerStore();
+  const manage = body => admin(owner.req,owner.user,body);
+  const publish = (revision,content,ref) => manage({...publishQuiz(revision,[user.id],content),
+    ...(ref && {id:ref.id, version:ref.version})});
+  const [first] = (await publish(0,quiz)).templates;
+  const link = {cta:'Choose a designer',destination:'https://book.example.com/design'};
+  const original = await workspace.generateWorkspaceApp(req,user,{campaign:params(first,{routes:[link,null]})});
+  const {id,jobId} = original;
+  await complete(user,id);
+  const receipt = await workspace.deployWorkspaceApp(req,user,id,jobId);
+  const published = () => workspace.demoPreview(user,id,true);
+  const before = published(), stored = db.getApp(user.id,id), limits = db.workspaceLimits(user.id);
+  const changed = {...quiz,headline:'Plan your next project',choices:[...quiz.choices].reverse()};
+  const [next] = (await publish(1,changed,first)).templates;
+  const other = {...changed,title:'Separate service finder'};
+  const [unrelated] = (await publish(2,other)).templates;
+  const [newerOther] = (await publish(3,{...other,headline:'Pick a project'},unrelated)).templates;
+  const campaign = params(next,{question:quiz.question,routes:[null,link]});
+  const base = {appId:id,expectedJobId:jobId,campaign};
+  const adopt = {...base,adoptTemplate:true};
+  const send = body => workspace.generateWorkspaceApp(req,user,body);
+  const invalid = error => error.status === 400 || error.status === 409;
+  await assert.rejects(send(base),{code:'stale_template'});
+  await assert.rejects(send({...adopt,campaign:params(next)}),invalid);
+  await assert.rejects(send({...adopt,campaign:{...campaign,id:newerOther.id}}),invalid);
+  await assert.rejects(send({...adopt,campaign:{...campaign,version:first.version}}),invalid);
+  await assert.rejects(send({...adopt,expectedJobId:'old-job'}),{code:'stale_campaign'});
+  await assert.rejects(workspace.generateWorkspaceApp(peer.req,peer.user,adopt),{code:'app_not_found'});
+  assert.deepEqual(db.getApp(user.id,id),stored);
+  assert.deepEqual(db.workspaceLimits(user.id),limits);
+  const accepted = await send(adopt);
+  assert.equal(accepted.id,id);
+  assert.notEqual(accepted.jobId,jobId);
+  assert.equal(published(),before);
+  const draft = await complete(user,id);
+  assert.equal(db.getApp(user.id,id).appId,stored.appId);
+  assert.equal(db.workspaceLimits(user.id).builds,limits.builds+1);
+  assert.equal(draft.unpublishedChanges,true);
+  assert.deepEqual(draft.campaign,{...changed,...campaign});
+  assert.equal(published(),before);
+  const preview = workspace.demoPreview(user,id);
+  assert.match(preview,/Plan your next project/);
+  const released = await workspace.deployWorkspaceApp(req,user,id,accepted.jobId);
+  assert.equal(released.publishedUrl,receipt.publishedUrl);
+  assert.equal(published(),preview);
+});
+
+test('adoptTemplate refuses identical output, lost sharing and withdrawal at reservation without spending a build', async t => {
+  const owner = await demo('alice'), {req,user} = await demo('bob'), peer = await demo('cara');
+  const db = persistence.getCustomerStore(), manage = body => admin(owner.req,owner.user,body);
+  const [first] = (await manage(publishQuiz(0,[user.id]))).templates;
+  const send = body => workspace.generateWorkspaceApp(req,user,body);
+  const original = await send({campaign:params(first)});
+  const edit = {appId:original.id,expectedJobId:original.jobId};
+  await complete(user,original.id);
+  const stored = db.getApp(user.id,original.id), limits = db.workspaceLimits(user.id);
+  const requestId = '00000000-0000-4000-8000-000000000001';
+  const adopt = template => send({...edit,requestId,adoptTemplate:true,
+    campaign:params(template,{question:quiz.question,routes:[null,null]})});
+  const revise = async (version,recipient,content) => (await manage({
+    ...publishQuiz(version,[recipient.id],content),id:first.id,version,
+  })).templates[0];
+  const identical = await revise(1,user,quiz);
+  await assert.rejects(adopt(identical),error => error.status === 400 || error.status === 409);
+  const revised = {...quiz,headline:'Choose a class'};
+  const hidden = await revise(2,peer.user,revised);
+  await assert.rejects(adopt(hidden),{code:'stale_template'});
+  const visible = await revise(3,user,revised);
+  const reserve = db.reserveBuild.bind(db);
+  const hook = t.mock.method(db,'reserveBuild',(...args) => {
+    db.updateOperator(owner.user.id,4,{action:'withdraw',reference:{id:first.id,version:visible.version}});
+    return reserve(...args);
+  });
+  try {
+    await assert.rejects(adopt(visible),{code:'stale_template'});
+    assert.equal(hook.mock.callCount(),1);
+  } finally { hook.mock.restore(); }
+  await assert.rejects(adopt(visible),{code:'stale_template'});
+  assert.deepEqual(db.getApp(user.id,original.id),stored);
+  assert.deepEqual(db.workspaceLimits(user.id),limits);
+  db.assertNewBuildRequest(user.id,requestId);
+  const own = await send({...edit,requestId,campaign:params(first,{color:'peach'})});
+  assert.deepEqual(own.campaign,{...original.campaign,color:'peach'});
+});
+
+test('adoptTemplate uses the authorized edit and still requires a separate supervised publication',async t=>{
+  let source;
+  const {buyer,owner,read,approve,edit,publish,continuation,writes,calls,restart,url}=await reviewedAgency(t,10_000,
+    async({db,owner,buyer,build})=>{
+      db.updateOperator(owner.id,db.operatorSettings().revision,publishQuiz(0,[buyer.user.id]));
+      source=db.templates()[0];
+      return build(buyer,{prompt:undefined,campaign:quizPersonalization(source)});
+    });
+  const db=persistence.getCustomerStore();
+  assert.equal((await read()).status.status,'completed');
+  const revise=(version,content)=>db.updateOperator(owner.id,db.operatorSettings().revision,{
+    action:'template',reference:{id:source.id,version},content,recipients:[buyer.user.id],
+  });
+  const changed={...quiz,choices:[...quiz.choices].reverse()};
+  revise(1,changed);
+  const links=[quizPersonalization(source).routes[1],null];
+  const requestId=crypto.randomUUID();
+  const send=(version,expectedJobId='first-job')=>edit(buyer,{prompt:undefined,adoptTemplate:true,requestId,
+    expectedJobId,campaign:params({id:source.id,version},{question:'Where should we start?',routes:links})});
+  await supervisedRefusal(send(2),'build');
+  approve('edit');
+  const approval=await continuation();
+  revise(2,{...changed,headline:'Plan a project'});
+  const stale=await send(2);
+  assert.equal(stale.status,409);
+  assert.equal((await stale.json()).code,'stale_template');
+  assert.deepEqual(await continuation(),approval);
+  assert.equal(writes.length,1);
+  assert.equal((await send(3)).status,202);
+  const draft=await read();
+  assert.equal(draft.campaign.version,3);
+  assert.equal(draft.jobId,'second-job');
+  assert.equal(draft.publishedUrl,null);
+  const spec=JSON.parse(writes[1].input.prompt.split('\n').at(-1));
+  assert.deepEqual(spec.routes,links);
+  assert.deepEqual(spec.choices,changed.choices);
+  assert.equal(spec.headline,'Plan a project');
+  await supervisedRefusal(publish(),'publish');
+  approve('publish');
+  restart();
+  assert.equal((await publish()).status,202);
+  assert.equal((await read()).publishedUrl,url);
+  await supervisedRefusal(edit(buyer,{prompt:undefined,expectedJobId:'second-job',
+    adoptTemplate:true,campaign:params({id:source.id,version:4},{routes:links})}),'build');
+  assert.equal(calls.orders.length,1);
+  assert.deepEqual(writes.map(w=>w.kind),['build','edit','deploy']);
+});

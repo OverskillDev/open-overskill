@@ -10,7 +10,7 @@ import { buildBrief, campaignRequestText, personalization, quizDraftPersonalizat
 import { campaignPreview } from "./campaign-preview";
 import { draftFile, type DraftRevision, type PublicationWindow } from "./draft-origin";
 import { consistentRefusal, generationBody, matchesBinding, payloadHash, receiptsEnabled, resolveOperation, trackedDeployBody, type DeploymentBody, type OperationKind, type ReceiptIntent } from "./operation-receipt";
-import { isPracticeAddress, sampleButtonConflict, type CampaignTemplate, type Settings } from "./white-label";
+import { isPracticeAddress, sameQuizOutput, sampleButtonConflict, type CampaignTemplate, type Settings } from "./white-label";
 import { creatorCreditTeamId, normalizeCreditAccountUsage, readCreditAccountSnapshot, workspaceFundingState } from "./credit-account";
 import { PilotError, livePartnerSlug, inputString, redactSecrets, requireLiveConfiguration, type PilotSession } from "./pilot-security";
 import { config, getApp, getOperationReceipt, deployTracked, generate, getCreatorPackCapability, getCreatorUsage, getDeploymentStatus, getMessages, getStatus, getUsage, provisionCreator, renewalSupported, renewExpiredKey } from "./overskill";
@@ -643,7 +643,7 @@ function checkPracticeLinks(user: CustomerRecord, campaign?: Pick<Personalizatio
 
 export async function generateWorkspaceApp(req: Request, user: CustomerRecord, input: Record<string, unknown>) {
   const custom = "campaign" in input ? personalization(input.campaign) : undefined;
-  const allowed = custom ? ["appId","campaign","expectedJobId","requestId","draftRevision"] : ["appId","prompt","expectedJobId","requestId"];
+  const allowed = custom ? ["appId","campaign","expectedJobId","requestId","draftRevision","adoptTemplate"] : ["appId","prompt","expectedJobId","requestId"];
   const db = getCustomerStore();
   let share: TrackerReference | undefined;
   if ("tracker" in input) {
@@ -701,6 +701,16 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   if (existing && (existing.submissionState !== "confirmed" || ["queued", "processing"].includes(existing.status?.status || "queued"))) {
     throw new PilotError(409, "build_in_progress", "Wait for this build to finish, or refresh its current state before editing.");
   }
+  const adopt = "adoptTemplate" in input;
+  if (adopt) {
+    db.assertQuizUpdateAllowed();
+    if (input.adoptTemplate !== true || !custom?.routes || !existing?.campaign || existing.status?.status !== "completed") {
+      throw new PilotError(400, "invalid_campaign", "Review each answer and link before updating this completed quiz.");
+    }
+    if (existing.campaign.id !== custom.id || custom.version <= existing.campaign.version) {
+      throw new PilotError(409, "stale_template", "Choose a newer version of this quiz.");
+    }
+  }
   const editingTracker = existing?.demoExample?.id === "tracker";
   const wantsTracker = user.mode === "demo" && (share || editingTracker || requestText?.startsWith(trackerStart));
   const tracker = wantsTracker ? parseTracker(requestText ?? "") : null;
@@ -750,15 +760,18 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   if (db !== getCustomerStore()) accessChanged();
   // Resolve the version after the last remote check and before reserving a
   // build. The single-process store saves the new snapshot without yielding.
-  // Later edits resolve exclusively against the creator's own saved copy.
+  // Only an explicit update can read new wording from the shared library.
   let campaign = existing?.campaign;
   if (custom) {
-    const source = campaignSource(user, custom, existing);
+    const source = campaignSource(user, custom, adopt ? undefined : existing);
     if (existing?.campaign?.routes && !custom.routes) {
       throw new PilotError(409, "stale_campaign", "Reload this page and review the links for each answer before editing.");
     }
     campaign = { ...source, ...custom };
     if (!campaign.routes?.some(Boolean)) delete campaign.routes;
+    if (adopt && existing?.campaign && sameQuizOutput(existing.campaign, campaign)) {
+      throw new PilotError(400, "invalid_campaign", "This quiz already matches your app. No edit was submitted.");
+    }
   }
   checkDemoButtons(user, campaign);
   const prompt = requestText ?? `${existing ? "Update" : "Create"} ${campaign!.title} for ${campaign!.business}.`;

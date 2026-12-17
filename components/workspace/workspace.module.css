@@ -876,6 +876,22 @@
 .savedCampaign strong { display:block; margin-top:4px; font-size:13px; font-weight:600; }
 .savedCampaign span, .savedCampaign p { color:var(--muted-foreground); font-size:11px; line-height:1.5; }
 .savedCampaign button { font-size:11px; padding:8px 12px; }
+.savedCampaign .templateRefresh { flex:1 0 100%; margin:0; }
+.quizOffer, .quizCheck { display:grid; gap:8px; width:100%; padding:14px; border-radius:12px; border:1px solid var(--border); background:color-mix(in srgb,var(--accent-strong) 5%,var(--background)); overflow-wrap:anywhere; }
+.quizOffer strong { margin:0; }
+.quizOffer button { justify-self:start; min-height:44px; }
+.quizCheck { margin-top:16px; font-size:13px; line-height:1.5; }
+.quizCheck > div { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:12px; border-top:1px solid var(--border); padding-top:8px; }
+.quizCheck textarea { min-width:0; width:100%; padding:10px; border-radius:8px; border:1px solid var(--border); font:inherit; color:var(--foreground); background:var(--background); resize:vertical; }
+.quizCheck small { display:block; color:var(--muted-foreground); font-size:12px; }
+.quizCheck label { display:flex; gap:10px; align-items:center; min-height:44px; cursor:pointer; font-weight:600; }
+.quizCheck input { width:18px; height:18px; flex:none; accent-color:var(--accent-strong); }
+@media (max-width:540px) { .quizCheck > div { grid-template-columns:1fr; gap:2px; } }
+@media (prefers-reduced-motion:no-preference) {
+  .quizOffer { animation:appStatusEnter var(--duration-fast) var(--ease-smooth-out) both; }
+  .quizCheck { transition:border-color var(--duration-quick) ease-in-out; }
+}
+.quizCheck:has(input:checked) { border-color:var(--accent-strong); }
 .campaignDialog { margin:auto; width:min(750px, 94vw); max-width:none; max-height:92dvh; border:1px solid var(--border); padding:0; border-radius:18px; color:var(--foreground); background:var(--card); box-shadow:0 20px 80px #0002; overscroll-behavior:contain; overflow-wrap:anywhere; }
 .campaignDialog[open] { animation:campaignOpen var(--duration-fast) var(--ease-smooth-out) both; }
 @keyframes campaignOpen { from { opacity:0; transform:scale(.96); } to { opacity:1; transform:scale(1); } }
