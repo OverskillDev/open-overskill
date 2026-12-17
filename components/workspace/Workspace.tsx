@@ -411,7 +411,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const [retiringTo, setRetiringTo] = useState<string>();
   const [error, setError] = useState("");
   const [action, setAction] = useState("");
-  const [view, setView] = useState<"initial" | "apps" | "credits">("initial");
+  const [view, setView] = useState<"initial" | "apps" | "credits" | { creditsFrom: string }>("initial");
   const [quizLink, setQuizLink] = useState("");
   const [activeApp, setActiveApp] = useState<WorkspaceApp | null>(null);
   const [servedReview,setServedReview] = useState<PublicationReview>();
@@ -1607,7 +1607,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // template editor even at zero balance. canGenerate still gates all writes.
   const showQuizLink = quizLink && !restoredPilot && !pilotBuildUsed && !restricted && !reviewRequired &&
     !uncertainWrite && !unverifiedReturn && (demo || (purchaseLoaded && !purchasePending && !purchaseError && purchase?.readAvailable !== false));
-  const showCredits = view === "credits" || (view === "initial" && firstApp && !activeApp && !showQuizLink &&
+  // A round trip to the account stays in this tab. Resolve the ID against
+  // the current workspace and use the normal app read on return.
+  const returnApp = typeof view === "object" ? workspace?.apps.find(app => app.id === view.creditsFrom) : undefined;
+  const showCredits = typeof view === "object" || view === "credits" || (view === "initial" && firstApp && !activeApp && !showQuizLink &&
     (restoredPilot || ((!quizOnly || unverifiedReturn) && !(supervised && prompt) && funding !== "ready" && !(creditLoading && workspaceFundingState(account) === "ready"))));
   const busy = Boolean(action);
   const canEdit = canGenerate && !!activeApp?.jobId && !pollError && !activeApp.deployIssue && !busy && !isBuilding && !appLoading && activeApp.deployState !== "queued";
@@ -1703,6 +1706,11 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <RefreshCw size={14}/>Refresh purchase</button>;
   const canBuyPack = Boolean(pilotOrderAllowed && !demo && !actionsOnHold && !unverifiedReturn && packs?.checkoutAvailable && !packs.simulated && showPackOffers && !purchaseLoading && !busy);
   const onAccountPage = workspace?.provisioned && !workspace.credential?.expired && showCredits && !activeApp;
+  // A fresh tab can be watching a pending order without a checkout return.
+  // Keep its receipt visible when the first credits arrive. Explicit navigation wins.
+  useEffect(() => {
+    if (onAccountPage && purchasePending) setView(current => current === "initial" ? "credits" : current);
+  }, [onAccountPage, purchasePending]);
   const firstPackHold = supervised && !pilotBuildUsed && pilotPaid && funding !== "ready";
   const checkBalance = onAccountPage ? "Refresh balance" : creditBlock ? "Refresh credits" : "Credits & account → Refresh balance";
   const onboarding = firstApp && !restoredPilot && !unverifiedReturn && showPackOffers && !restricted;
@@ -1893,7 +1901,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   </section>;
 
   function showAccount() {
-    selectionRef.current += 1; setView("credits"); setActiveApp(null); setError("");
+    selectionRef.current += 1;
+    if (activeApp) setView({ creditsFrom: activeApp.id });
+    else if (typeof view !== "object") setView("credits");
+    setActiveApp(null); setError("");
     setAppLoading(false);
     void refreshLimits();
     if (!showCredits && !demo && workspace?.provisioned && !unverifiedReturn && !purchaseLoading && !purchaseWriting) void checkPurchase();
@@ -1972,7 +1983,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         <RefreshCw aria-hidden="true" className={checkingApps ? styles.spinner : undefined} size={15} /> {missingPilotApp ? "Refresh saved apps" : "Refresh"}
       </button>
     </div>
-    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span key={cardStatus(app)} className={styles.statusPill} data-working={hasPendingProgress(app)}>{cardStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : !missingPilotApp && <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
+    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p>
+      {editDrafts.has(app.id) && missingBuild?.appId !== app.id && !needsAttention(app) && <span className={styles.unsentEdit}>Unsent edit · this tab</span>}
+      <div><span key={cardStatus(app)} className={styles.statusPill} data-working={hasPendingProgress(app)}>{cardStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : !missingPilotApp && <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
   </>;
 
   if (retiringTo) return <main role="status">Session ended. <a href={retiringTo}>Return to the workspace</a></main>;
@@ -2181,7 +2194,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <p>{supervised ? "Builds are paused. Contact support to review any unexpected charges." : "Builds and edits are paused. Check unexpected charges with support before buying another pack."}</p>
                 <a href="/help#negative-balance" {...helpProps}>Review billing help</a>
               </div>}
-              {!guideBuyer && !limitsLoading && funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>{firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} /></button>}
+              {returnApp && !unverifiedReturn ? (
+                <button type="button" className={styles.returnApp} onClick={() => void openApp(returnApp)} disabled={busy}>
+                  <ArrowLeft size={16} aria-hidden="true" />
+                  <span>Return to {returnApp.name}</span>
+                </button>
+              ) : !guideBuyer && !limitsLoading && funding === "ready" && !unverifiedReturn && (!firstApp || canGenerate) && (
+                <button className={styles.continueBuilding} onClick={dashboard} disabled={busy}>
+                  {firstApp ? "Build your first app" : "Back to your apps"}<ArrowRight size={16} />
+                </button>
+              )}
               <p className={styles.pageDescription}>Account reference <code style={{overflowWrap:"anywhere"}}>{workspace.user.id}</code></p><div className={styles.accountGrid}><section className={styles.accountDetails} aria-label="Workspace credits" aria-describedby={guideBuyer ? "balance-next-step" : undefined} ref={balancePanel} tabIndex={-1}>
                 {firstApp ? <div id="first-app-balance">
                   <h2 className={styles.creditSummaryTitle}>{demo ? "Simulated demo balance" : splitBalance ? "Available after holds" : "Your workspace balance"}</h2>
@@ -2551,7 +2573,7 @@ function SupervisedCheckout({ idea, hasEdits, resumed, loading, onContinue }: {
     {hasText && <div className={styles.unsentCheckout}>
       <strong>Keep your unsent work</strong>
       <p id="checkout-text-notice">Whop opens in this tab. You’ll lose any unsent text.{hasEdits &&
-        " Open each app in Your apps to copy your unsent edits."}</p>
+        " In Your apps, copy any edits marked “Unsent edit” before leaving."}</p>
       {hasIdea && <>
         <button type="button" className={styles.secondaryButton} onClick={copyIdea}>
           <Copy size={14} aria-hidden/>Copy app idea

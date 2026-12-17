@@ -829,6 +829,10 @@ async function checkDraftHelp(page,link,drafts) {
   const [guide]=await Promise.all([page.waitForEvent("popup"),link.click()]);
   try {
     await guide.getByRole("heading",{name:"How can we help?"}).waitFor();
+    const answer=guide.locator("details").filter({hasText:"I paid just before the builder paused."});
+    await answer.locator("summary").click();
+    await answer.locator("p").waitFor();
+    assert.match(await answer.locator("p").innerText(),/^No\. .*original receipt and balance.*Refresh purchase.*refund.*Builds and edits stay paused/);
     assert.equal(guide.url(),new URL("/help",here).href);
     assert.equal(await guide.evaluate(()=>window.opener===null && !document.referrer),true);
     for(const tab of [page,guide]){
@@ -1003,6 +1007,12 @@ async function verifyCreatorMeter(page,state) {
   assert.equal(await page.locator("#edit-prompt").inputValue(),"Keep this unsent change");
   assert.equal(state.builds,1);
   await snapshot(page,"agency-resumed-with-holds");
+  await button(page,"Credits & account").click();
+  await page.getByRole("button",{name:/^Return to Garden planner/}).click();
+  await page.frameLocator("iframe").first().getByText("Fixture preview").waitFor();
+  assert.equal(await page.locator("#edit-prompt").inputValue(),"Keep this unsent change");
+  assert.ok(await button(page,"Send app changes").isDisabled());
+  assert.equal(state.builds,1);
   meter.held=0;
   await button(page,"Refresh credits").click();
   await amount(740);
@@ -1454,9 +1464,18 @@ async function saveFirstQuiz(page,state) {
 
 async function verifyFirstBuildChoice(page,state,origin,restart) {
   await button(page,"Continue on Whop").waitFor();
+  // Start from a pending order without a payment-return URL or an explicit
+  // account selection. The first positive balance must not hide the receipt.
+  if(state.firstBuildChoice==="resume") {
+    await page.goto(origin+"/workspace");
+    await receiptCard(page).getByRole("heading",{name:"Payment pending",exact:true}).waitFor();
+  }
   state.paid=true;
   await button(page,"Refresh purchase").click();
   await page.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  await button(receiptCard(page),"View balance").click();
+  await page.getByRole("region",{name:"Workspace credits",exact:true}).filter({hasText:/1,000/}).waitFor();
+  await receiptCard(page).getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
   await restart(state.purchaseId);
   const prompt=page.getByLabel("Describe your new app"), build=button(page,"Build app");
   const editor=page.getByRole("dialog"), submit=button(editor,"Build from template");
@@ -2977,8 +2996,7 @@ async function verifyStoppedPilotBuild(page,state,origin,id) {
     }
     await button(stopped,"Review credits").click();
     await page.getByText("Credits belong to this workspace.",{exact:false}).waitFor();
-    await button(page,"Back to your apps").click();
-    await page.getByRole("heading",{name:app.name,exact:true}).click();
+    await button(page,"Return to "+app.name).click();
     await stopped.getByRole("heading",{name:"Build cancelled"}).waitFor();
   } finally {
     await page.unroute(origin+path,read);
@@ -4010,6 +4028,10 @@ async function interruptBuildReplies(page,origin) {
       assert.equal(edit.saved.jobId,"job2");
       assert.ok(await button(page,"Send app changes").isDisabled());
       assert.ok(await button(page,"Publish").isDisabled());
+      await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+      await page.getByRole("heading",{name:"Garden planner",exact:true}).waitFor();
+      await check.waitFor();
+      assert.equal(await page.getByText("Unsent edit · this tab").count(),0,"a missing reply does not mean the edit was never sent");
       await page.reload();
       await check.waitFor();
       assert.deepEqual(reads,[read(first.requestId),read(edit.requestId)]);
@@ -5864,17 +5886,93 @@ async function verifyUnsentAppDrafts(_owner,page,origin) {
   await button(page,"Credits & account").click();
   await page.getByRole("heading",{name:"Your account",exact:true}).waitFor();
   await checkDraftHelp(page,help,[firstDraft,secondDraft]);
-  await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name:/Your apps/}).click();
+  await button(page,"Credits & account").click();
+  await button(page,"Return to "+first).click();
+  await preview(first);
+  assert.equal(await prompt.inputValue(),firstDraft);
+  await button(page,"Your apps").click();
+  const markers=page.getByText("Unsent edit · this tab",{exact:true});
+  assert.equal(await markers.count(),2);
+  await button(page,"Credits & account").click();
+  await button(page,"Back to your apps").click();
   await reopen(first,firstDraft);
   await button(page,"Your apps").click();
   await reopen(second,secondDraft);
   await button(page,"Sign out").click();
   await signIn();
+  await page.getByRole("heading",{name:first,exact:true}).waitFor();
+  assert.equal(await markers.count(),0);
   await reopen(first,"");
   assert.equal(await help.getAttribute("target"),null);
   await button(page,"Your apps").click();
   await reopen(second,"");
   assert.deepEqual(sent,[first,second],"only the two explicit builds should be submitted");
+}
+
+async function verifyCreditReturn(_owner,page,origin) {
+  // Both titles are truncated to the same 64 characters. The older app has
+  // its own unsent edit and must stay selected after the other tab finishes.
+  const title="Build a daily class schedule with a free consultation link for A";
+  const original=title+"ustin", other=title+"tlanta", draft="Move lunch to 12:30", newer="Add Saturday classes";
+  const idea=page.getByLabel("Describe your new app");
+  const prompt=page.locator("#edit-prompt");
+  const preview=(tab,text)=>tab.frameLocator('iframe[title="App preview"]').locator("p").filter({hasText:text}).waitFor();
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob",{exact:true}).click();
+  await button(page,"Create demo workspace").click();
+  for(const text of [original,other]) {
+    await idea.fill(text);
+    await button(page,"Build app").click();
+    await preview(page,text);
+    await button(page,"Your apps").click();
+  }
+  const {apps}=await browserRead(page,"/api/workspace");
+  assert.deepEqual(apps.map(a=>a.name),[title,title]);
+  const target=apps.find(a=>a.prompt===original).id;
+  const card=tab=>tab.getByRole("button").filter({hasText:original});
+  await card(page).click();
+  await preview(page,original);
+  await prompt.fill(draft);
+  await button(page,"Your apps").click();
+  await card(page).getByText("Unsent edit · this tab").waitFor();
+  assert.equal(await page.getByText("Unsent edit · this tab").count(),1);
+  assert.ok(!(await page.locator("body").innerText()).includes(draft));
+  await card(page).scrollIntoViewIfNeeded();
+  await snapshot(page,"app-with-unsent-edit");
+  await card(page).click();
+  await preview(page,original);
+  const writes=[];
+  page.on("request",req=>{if(req.method()==="POST") writes.push(req.url());});
+  await button(page,"Credits & account").click();
+  const back=button(page,"Return to "+title);
+  await back.waitFor();
+  await page.setViewportSize({width:375,height:812});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await back.scrollIntoViewIfNeeded();
+  await snapshot(page,"return-to-app-phone");
+  const peer=await page.context().newPage();
+  try {
+    await peer.goto(origin+"/workspace");
+    await card(peer).click();
+    await preview(peer,original);
+    await peer.locator("#edit-prompt").fill(newer);
+    await button(peer,"Send app changes").click();
+    await preview(peer,newer);
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+"/api/workspace/apps/"+target && r.request().method()==="GET"),
+      back.click()
+    ]);
+    assert.equal(response.status(),200);
+    await preview(page,newer);
+    await page.getByText(/This app changed since you started typing/).waitFor();
+    assert.equal(await prompt.inputValue(),draft);
+    await snapshot(page,"review-returned-edit");
+    await prompt.fill("");
+    await button(page,"Your apps").click();
+    await page.getByRole("heading",{name:title,exact:true}).first().waitFor();
+    assert.equal(await page.getByText("Unsent edit · this tab").count(),0);
+    assert.deepEqual(writes,[],"checking credits and returning must not submit anything");
+  } finally { await peer.close(); }
 }
 
 async function verifyStalePromptEdit(_owner,page,origin) {
@@ -8271,6 +8369,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
 test("local operator, isolated mobile creator, pause, build, edit, preview, publish and return",t=>run(t));
 test("managed agency matches same-name clients by business and requires explicit removal before republishing",t=>run(t,{scenario:verifyManagedAudience}));
 test("local agency limits, mobile client edits, paused access, independent usage and resumed builds",t=>run(t,{scenario:verifyAgencyLimits}));
+test("local credit return rechecks the right app when two titles match and another tab changed the draft",t=>run(t,{scenario:verifyCreditReturn}));
+test("WebKit keeps an unsent edit on the right app after checking credits",t=>run(t,{engine:webkit,scenario:verifyCreditReturn}));
 test("local unsent edits stay with each app across navigation and credits, and clear on sign-out",t=>run(t,{scenario:verifyUnsentAppDrafts}));
 test("local freeform edit keeps the stale tab's prompt until the client reviews the other tab's completed revision and resubmits",t=>run(t,{scenario:verifyStalePromptEdit}));
 test("local agency quiz keeps the published copy until the client reviews and republishes the new draft across tabs",t=>run(t,{scenario:verifyAgencyRepublish}));
