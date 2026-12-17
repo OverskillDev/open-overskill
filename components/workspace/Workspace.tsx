@@ -7,7 +7,8 @@ import {
   CircleAlert, Code2, Coins, Copy, Folder, Globe2, LayoutGrid, Loader2, LogOut,
   MessageSquare, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
-import { trackerExample, trackerStart } from "@/lib/tracker-demo";
+import { parseTracker, trackerExample, trackerStart } from "@/lib/tracker-demo";
+import type { TrackerTemplate } from "@/lib/white-label";
 import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
 import { brandStyle, quizFragment, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
@@ -42,7 +43,7 @@ type BuilderAccess = "active" | "inactive" | "unknown";
 type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput;
   update?: true; previousQuestion?: string; previousButton?: string; previousLinks?: { cta: string; destination: string }[] };
 type QuizSummary = { revision: string; title?: string; needsDestination?: true; update?: { title: string; version: number } };
-type WorkspaceData = { quizOnly?: true; privatePreview?: true; quizDraft?: QuizSummary; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
+type WorkspaceData = { quizOnly?: true; privatePreview?: true; quizDraft?: QuizSummary; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; trackers?: TrackerTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
 type BuildReference = { requestId: string; appId?: string };
 type BuildReceipt = { requestId: string; app: WorkspaceApp; limits: WorkspaceLimits };
 type ReceiptResult = { state: "accepted" | "held" | "rejected"; app: WorkspaceApp | null; requestId?: string };
@@ -215,7 +216,7 @@ function definiteBuildRefusal(error: unknown) {
   if (error.status === 503 && (error.code === "credits_unavailable" || error.code === "model_unverified" ||
       error.code === "draft_verification_failed" || accessRefusal(error))) return true;
   return error.status >= 400 && error.status < 500 && (accessRefusal(error) || [
-    "invalid_input", "invalid_campaign", "invalid_destination", "stale_campaign", "stale_template", "draft_changed",
+    "invalid_input", "invalid_campaign", "invalid_destination", "invalid_tracker", "stale_campaign", "stale_template", "draft_changed",
     "build_in_progress", "build_rejected", "workspace_changed", "workspace_required", "app_not_found",
     "credits_required", "credits_reserved", "submission_unresolved", "customer_session_changed", "session_ended", "receipt_access_changed",
     "customer_session_required", "credential_expired", "creator_access_denied",
@@ -446,7 +447,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const linkChange = useRef<BroadcastChannel | null>(null);
   const linkRevision = useRef(0);
   const [campaignStale, setCampaignStale] = useState<boolean | QuizComparison>(false);
-  const [prompt, setPrompt] = useState("");
+  // Keep the template version paired with its unsent wording. It is never
+  // applied to an edit, a quiz, or a different workspace.
+  const [newDraft, setNewDraft] = useState<{ text:string; tracker?:Pick<TrackerTemplate,"id"|"version"> }>({ text:"" });
+  const { text:prompt, tracker:trackerSource } = newDraft;
   // This component is remounted on sign-out or identity change. Keep unsent
   // text here only, never in a checkout URL, browser storage or an API read.
   const [editDrafts, setEditDrafts] = useState(() => new Map<string,{ text: string; jobId: string | null }>());
@@ -468,7 +472,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     submittedText.current = null;
     const appId = sent.appId;
     if (!appId) {
-      setPrompt(previous => previous.trim() === sent.text ? "" : previous);
+      setNewDraft(previous => previous.text.trim() === sent.text ? { text:"" } : previous);
       return;
     }
     setEditDrafts(previous => {
@@ -534,7 +538,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // event. Only an explicit workspace recheck may restore access.
   const holdBuilder = useCallback((access?: BuilderAccess) => {
     if (access === "inactive" || access === "unknown") {
-      setWorkspace(previous => previous ? { ...previous, builderAccess: access, templates: [] } : previous);
+      setWorkspace(previous => previous ? { ...previous, builderAccess: access, templates: [], trackers: [] } : previous);
     }
   }, []);
   const expireView = useCallback(() => {
@@ -822,6 +826,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         ...previous, limits: data.limits, builderAccess: live ? data.builderAccess : "active",
         ...(checkCredential ? { credential: data.credential } : {}),
         templates: held ? [] : data.templates ?? previous.templates,
+        trackers: held ? [] : library || restoring ? data.trackers ?? [] : previous.trackers,
         quizDraft: held ? undefined : restoring || library ? data.quizDraft : previous.quizDraft,
       } : previous);
       if (library || held || restoring) setTemplateCheck(library && !held ? "done" : "idle");
@@ -1355,6 +1360,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     const text = (activeApp ? editPrompt : prompt).trim();
     if (action === "checkingApps" || !customerId || (!details && !text) || writePending.current || activeApp?.deployState === "queued" || isBuilding || appLoading || !canGenerate) return;
     if (activeApp && !canEdit) return;
+    const tracker = !activeApp && !details && demo ? trackerSource : undefined;
+    if (tracker && (trackerStale || refreshingTemplates || templateCheck === "failed")) return;
     if (details && (!campaign || campaign.saved?.update || campaignStale || details.id !== campaign.id || details.version !== campaign.version || activeApp?.id !== campaign.appId)) return;
     // Resuming uses the saved answers. A fresh copy of the same template
     // is a different build, even when the two quizzes share a title.
@@ -1370,7 +1377,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     try {
       const body = { ...ref, setAsideDraftRevision, ...(details
         ? { campaign: details, expectedJobId: campaign?.expectedJobId, draftRevision: campaign?.saved?.revision }
-        : { prompt: text, expectedJobId: activeApp?.jobId }) };
+        : { prompt: text, expectedJobId: activeApp?.jobId, ...(tracker && { tracker }) }) };
       const result = await request<BuildReceipt>("/api/workspace/generate", body, AbortSignal.timeout(90000), customerId);
       if (!acceptBuild(customerId, ref, result)) await recoverBuild(customerId, ref);
     } catch (error) {
@@ -1380,6 +1387,13 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       }
       rememberBuild(customerId, null);
       if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (tracker && error instanceof RequestError && error.code === "stale_template") {
+        await refreshLimits("templates");
+        if (mounted.current && customerIdRef.current === customerId) {
+          setError("This tracker changed or was withdrawn. No app was built. Review your wording before choosing another version.");
+        }
+        return;
+      }
       if (separateBuild && error instanceof RequestError && error.code === "draft_changed") {
         // Refresh the saved quiz summary without replacing unsent text or
         // treating this separate form as an edit to the other tab's save.
@@ -1549,7 +1563,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const demoIdeas = [...examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
     .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name)),
     {title:"Progress tracker", prompt:trackerExample, icon:Check}];
-  const customDemoPrompt = demo && !!prompt && !demoIdeas.some(idea => idea.prompt === prompt);
+  const customDemoPrompt = demo && (!!trackerSource || (!!prompt && !demoIdeas.some(idea => idea.prompt === prompt)));
   const suggestion = demo && activeApp?.simulated && !activeApp.campaign
     ? examples.find(item => item.title === activeApp.name && item.prompt === activeApp.prompt)
     : undefined;
@@ -1737,15 +1751,18 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       : <>Your first build still needs approval. Ask your agency, then choose Refresh limits in <a href="#workspace-limits">Workspace limits</a>.</>}
   </p>;
   const templates = workspace?.templates ?? [];
+  const trackers = demo && !restricted ? workspace?.trackers ?? [] : [];
+  const trackerStale = !!trackerSource && !trackers.some(t => t.id === trackerSource.id && t.version === trackerSource.version);
+  const templateCount = templates.length + trackers.length;
   const refreshingTemplates = templateCheck === "checking" && limitsLoading;
   useEffect(() => {
     if (templateCheck === "done" && document.activeElement === document.body) templateTarget.current?.focus();
   }, [templateCheck]);
   const templateStatus = templateCheck === "failed" ? "Couldn’t check templates. Try again."
     : refreshingTemplates ? "Checking…"
-    : templateCheck !== "done" ? (templates.length ? "" : "Expecting a quiz from your agency?")
-    : !templates.length ? "No templates are shared with you yet. Check with your agency."
-    : templates.length === 1 ? "1 template available" : templates.length + " templates available";
+    : templateCheck !== "done" ? (templateCount ? "" : demo ? "Expecting a template from your agency?" : "Expecting a quiz from your agency?")
+    : !templateCount ? "No templates are shared with you yet. Check with your agency."
+    : templateCount === 1 ? "1 template available" : templateCount + " templates available";
   const templateRefresh = <div className={styles.templateRefresh}>
     <button type="button" className={styles.refreshLimits} onClick={() => void refreshLimits("templates")}
       aria-busy={refreshingTemplates} disabled={busy || limitsLoading || uncertainWrite || Boolean(reviewRequired)}>
@@ -2483,18 +2500,39 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <p>You can also start a new app below.</p>
               </div> : <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>}
               {savedQuiz}
+              {trackers.length > 0 && <TrackerLibrary key={customerId} items={trackers}
+                disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"}
+                onUse={({id, version}, text) => {
+                  if (prompt.trim() && prompt !== text && !window.confirm("Replace your unsent app description with these steps?")) return false;
+                  setNewDraft({text, tracker:{id,version}});
+                  setError("");
+                  requestAnimationFrame(() => promptRef.current?.focus());
+                  return true;
+                }} />}
               <form className={styles.newComposer} onSubmit={generate}>
+                {demo && trackerSource && <div className={styles.trackerDraft}>
+                  <span role="status">{trackerStale ? "This version is no longer shared. Save your wording before clearing it or choosing a new version."
+                    : templateCheck === "failed" ? "Refresh templates to check this version."
+                    : `Agency tracker · Version ${trackerSource.version}. Review your steps before building your copy.`}</span>
+                  <button type="button" disabled={busy} onClick={() => {
+                    if (prompt.trim() && !window.confirm("Clear this unsent tracker and your changes?")) return;
+                    setNewDraft({text:""}); setError(""); promptRef.current?.focus();
+                  }}>Clear tracker</button>
+                </div>}
                 <label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label>
-                <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={demo && prompt.startsWith(trackerStart) ? 7 : 3} maxLength={10000} disabled={busy} />
+                <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => {
+                  const text = event.target.value;
+                  setNewDraft(previous => text ? {...previous,text} : {text:""});
+                }} placeholder="An app for my business that…" rows={demo && prompt.startsWith(trackerStart) ? 7 : 3} maxLength={10000} disabled={busy} />
                 {demo && prompt.startsWith(trackerStart) && <p className={styles.inlineNote}>Use fictional names. Keep the first line, Client and Title. Add 2–6 different steps, each starting with a dash and a space. This demo turns your wording into a checklist without AI.</p>}
                 {!demo && <p id="build-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
                 <div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span>
-                  <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : creditBlock ? "credit-block build-cost" : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
+                  <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : creditBlock ? "credit-block build-cost" : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate || (!!trackerSource && (trackerStale || refreshingTemplates || templateCheck === "failed"))}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
                 </div>
               </form>
               {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
-              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy || customDemoPrompt}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
+              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setNewDraft({text:idea.prompt}); promptRef.current?.focus(); }} disabled={busy || customDemoPrompt}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
               </>}
               {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly}
                 showWaitingExample={Boolean(quizOnly && canManageQuiz && firstApp && !quiz && !quizLink && !campaign &&
@@ -2607,6 +2645,51 @@ function SupervisedCheckout({ idea, hasEdits, resumed, loading, onContinue }: {
 
 function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () => void }) {
   return <div className={styles.error} role="alert"><CircleAlert size={17} /><span>{message}</span><button onClick={onRefresh}><RefreshCw size={13} />Refresh state</button></div>;
+}
+
+function TrackerLibrary({items, disabled, onUse}: {
+  items: TrackerTemplate[]; disabled: boolean; onUse: (item: TrackerTemplate, text:string) => boolean;
+}) {
+  const [selected, setSelected] = useState("");
+  const [name, setName] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const key = (item: TrackerTemplate) => item.id + "/" + item.version;
+  const current = items.find(item => selected === key(item));
+  useEffect(() => {
+    if (current) field.current?.focus();
+    else if (selected) { setSelected(""); setName(""); }
+  }, [selected, !!current]);
+  const client = name.trim();
+  const brief = current ? [trackerStart, "Client: " + client, "Title: " + current.title,
+    ...current.steps.map(step => "- " + step)].join("\n") : "";
+  const valid = !!client && !/^sample\s+client$/iu.test(client) && !!parseTracker(brief);
+  return <section className={styles.trackerLibrary} aria-labelledby="tracker-library">
+    <h2 id="tracker-library">Agency trackers</h2>
+    <p>Make a checklist for your customers. Changes stay in your copy.</p>
+    {items.map(item => {
+      const open = current === item;
+      return <article key={key(item)}>
+        <div className={styles.trackerRow}>
+          <div><h3>{item.title}</h3><span>{item.steps.length} steps · Version {item.version}</span></div>
+          <button type="button" className={styles.secondaryButton} aria-expanded={open} disabled={disabled}
+            onClick={() => { setName(""); setSelected(open ? "" : key(item)); }}>{open ? "Cancel" : "Use tracker"}</button>
+        </div>
+        {open && <form onSubmit={event => {
+          event.preventDefault();
+          if (!disabled && valid && onUse(item,brief)) { setName(""); setSelected(""); }
+        }}>
+          <ol>{item.steps.map(step => <li key={step}>{step}</li>)}</ol>
+          <label htmlFor="tracker-name">Client name for tracker</label>
+          <input id="tracker-name" ref={field} value={name} placeholder="Summit Roofing" autoComplete="off"
+            disabled={disabled} aria-describedby="tracker-tip" aria-invalid={!!client && !valid}
+            onChange={event => setName(event.target.value)} />
+          <p id="tracker-tip">{client && !valid ? "Choose a different fictional name in plain text, up to " + (60-item.title.length) + " characters."
+            : "Your customers will see this business name. Use a fictional one for the demo. You can edit the steps before building."}</p>
+          <button className={styles.primaryButton} disabled={disabled || !valid}>Use in new app <ArrowRight size={15} aria-hidden="true"/></button>
+        </form>}
+      </article>;
+    })}
+  </section>;
 }
 
 function TrackerActions({ prompt, drafting, disabled, onEdit }: {

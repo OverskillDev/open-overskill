@@ -5101,6 +5101,165 @@ const demoPage = (person,id,query='') => previewRoute.GET(
 
 const trackerBrief = 'Build a progress tracker.\nClient: Cedar Fitness\nTitle: First week\n- Choose a class\n- Meet your coach\n- Pack your kit';
 
+const shareTracker = (revision, recipients, extra = {}) => ({
+  action:'tracker', revision, recipients, title:'First week', steps:['Choose a class','Meet your coach','Pack your kit'], ...extra,
+});
+const trackerRef = ({id, version}) => ({id, version});
+const trackerLibrary = ({req,user}, suffix='?view=templates') => homeRoute.GET(new Request(origin+'/api/workspace'+suffix, {
+  headers:{cookie:req.headers.get('cookie'), 'x-open-overskill-customer':user.id},
+}));
+
+test('only the demo administrator can share reusable tracker wording with explicit, current demo clients', async () => {
+  const owner = await demo('alice'), bob = await demo('bob');
+  const manage = body => admin(owner.req,owner.user,body);
+  const recipients = [bob.user.id];
+  const db = persistence.getCustomerStore();
+  const outsider = db.upsertIdentity({issuer:'https://fixture.invalid',subject:'cara',emailVerified:true,name:'Outside demo'});
+  assert.deepEqual((await manage()).trackers,[]);
+  await assert.rejects(admin(bob.req,bob.user,shareTracker(0,recipients)),{code:'operator_required'});
+  for (const extra of [{title:''}, {title:'A'.repeat(48)}, {title:'Visit https://example.org'},
+    {steps:['One']}, {steps:['One','one ']}, {steps:['One','Two\n- Three']}, {steps:['One',2]},
+    {steps:['A'.repeat(91),'Two']}, {steps:['a','b','c','d','e','f','g']}, {client:'Cedar'}, {appId:'source'},
+    {id:bob.user.id}, {version:1}, {id:bob.user.id,version:0}]) {
+    await assert.rejects(manage(shareTracker(0,recipients,extra)),{code:'invalid_tracker'});
+  }
+  for (const audience of [null, undefined, [], ['pending_1'], [owner.user.id], [outsider.id],
+    ['00000000-0000-4000-8000-000000000000'],[bob.user.id,bob.user.id]]) {
+    await assert.rejects(manage(shareTracker(0,audience)),{code:'invalid_audience'});
+  }
+  assert.equal(db.operatorSettings().revision,0);
+  assert.deepEqual((await manage()).history,[]);
+  const first = await manage(shareTracker(0,recipients,{title:'  First week  ',steps:[' A ', ' B ']}));
+  const [tracker] = first.trackers;
+  assert.deepEqual(tracker,{id:tracker.id,version:1,title:'First week',steps:['A','B'],recipients});
+  assert.match(first.history[0].action,/First week v1/);
+  assert.equal(first.revision,1);
+  await assert.rejects(manage(shareTracker(0,recipients)),{code:'stale_settings'});
+  await assert.rejects(manage(shareTracker(1,recipients,{title:'FIRST    WEEK'})),{code:'duplicate_template_name'});
+  await assert.rejects(manage({action:'withdraw_tracker', revision:1, ...trackerRef(tracker), title:'Bad'}),{code:'invalid_tracker'});
+  const quizChange = await manage(publishQuiz(1,recipients));
+  for(let revision=2; revision<=12; revision++) await manage(shareTracker(revision,recipients,{title:'Plan '+revision}));
+  await assert.rejects(manage(shareTracker(13,recipients,{title:'One more'})),{code:'tracker_limit'});
+  const edited = await manage(shareTracker(13,recipients,{...trackerRef(tracker),title:'Updated'}));
+  assert.equal(edited.trackers.length,12);
+  assert.deepEqual(edited.templates,quizChange.templates);
+  for(const change of [shareTracker(14,recipients,trackerRef(tracker)),{action:'withdraw_tracker',revision:14,...trackerRef(tracker)}]) {
+    await assert.rejects(manage(change),{code:'stale_template'});
+  }
+  assert.deepEqual((await manage()).trackers,edited.trackers);
+});
+
+test('tracker reads and builds check setup, pauses, audience and version through reservation', async t => {
+  const owner = await demo('alice'), cara = await demo('cara');
+  const response = await auth.createDemoCustomer(request('',{persona:'bob'}));
+  const req = request(response.headers.get('set-cookie').split(';')[0]);
+  const bob = {req,user:auth.requireCustomer(req)};
+  const db = persistence.getCustomerStore(), manage = body => admin(owner.req,owner.user,body);
+  const [shared] = (await manage(shareTracker(0,[bob.user.id]))).trackers;
+  const {recipients,...visible} = shared;
+  const tracker = trackerRef(shared), build = {prompt:trackerBrief,tracker};
+  const read = async (actor,suffix) => {
+    const result = await trackerLibrary(actor,suffix);
+    assert.equal(result.status,200);
+    assert.equal(result.headers.get('cache-control'),'no-store');
+    return (await result.json()).trackers;
+  };
+  for (const actor of [owner,bob,cara]) for (const suffix of ['','?view=templates']) assert.equal(await read(actor,suffix),undefined);
+  assert.equal((await (await postBuild(bob,build)).json()).code,'workspace_required');
+  await workspace.provisionWorkspace(req,bob.user);
+  for (const suffix of ['','?view=templates']) assert.deepEqual(await read(bob,suffix),[visible]);
+  assert.equal((await (await postBuild(cara,build)).json()).code,'stale_template');
+  const before = db.workspaceLimits(bob.user.id);
+  await manage({action:'access',revision:1,target:bob.user.id,paused:true});
+  assert.equal(await read(bob),undefined);
+  assert.equal((await (await postBuild(bob,build)).json()).code,'creator_paused');
+  await assert.rejects(manage(shareTracker(2,recipients,tracker)),{code:'invalid_audience'});
+  await manage({action:'access',revision:2,target:bob.user.id,paused:false});
+  for(const invalid of [{prompt:'Make an app'}, {prompt:trackerBrief.replace('Cedar Fitness','  SAMPLE  client ')},
+    {tracker:null}, {tracker:{id:tracker.id}}, {tracker:{...tracker,version:1.5}}, {tracker:shared}, {appId:'edited'}, {expectedJobId:'edited'}]) {
+    assert.equal((await (await postBuild(bob,{...build,...invalid})).json()).code,'invalid_tracker');
+  }
+  const [reassigned] = (await manage(shareTracker(3,[cara.user.id],tracker))).trackers;
+  assert.equal(await read(bob),undefined);
+  assert.equal(reassigned.version,2);
+  assert.equal((await (await postBuild(bob,{...build,tracker:trackerRef(reassigned)})).json()).code,'stale_template');
+  assert.equal((await (await postBuild(cara,build)).json()).code,'stale_template');
+  const [restored] = (await manage(shareTracker(4,recipients,trackerRef(reassigned)))).trackers;
+  const reserve = db.reserveBuild.bind(db);
+  t.mock.method(db,'reserveBuild',(...args) => {
+    db.updateOperator(owner.user.id,5,{action:'withdraw_tracker',reference:trackerRef(restored)});
+    return reserve(...args);
+  });
+  const requestId = '00000000-0000-4000-8000-000000000001';
+  const denied = await postBuild(bob,{...build,requestId,tracker:trackerRef(restored)});
+  assert.equal(denied.status,409);
+  assert.equal((await denied.json()).code,'stale_template');
+  db.assertNewBuildRequest(bob.user.id,requestId);
+  assert.deepEqual(db.workspaceLimits(bob.user.id),before);
+  assert.deepEqual(db.listApps(bob.user.id),[]);
+  assert.equal(await read(bob),undefined);
+});
+
+test('two clients build independent tracker copies that survive a library edit, withdrawal and restart', async () => {
+  const owner = await demo('alice'), bob = await demo('bob'), cara = await demo('cara');
+  const manage = body => admin(owner.req,owner.user,body);
+  const recipients = [bob.user.id,cara.user.id];
+  const [shared] = (await manage(shareTracker(0,recipients))).trackers;
+  restartStore(persistence.getCustomerStore());
+  const tracker = trackerRef(shared);
+  const build = async (client,prompt) => {
+    assert.deepEqual((await (await trackerLibrary(client)).json()).trackers,[{...tracker,title:shared.title,steps:shared.steps}]);
+    const response = await postBuild(client,{prompt,tracker});
+    assert.equal(response.status,202);
+    const {app} = await response.json();
+    assert.equal(app.tracker,true);
+    assert.equal(app.simulated,true);
+    assert.ok(!JSON.stringify(app).includes(shared.id));
+    await complete(client.user,app.id);
+    await workspace.deployWorkspaceApp(client.req,client.user,app.id,app.jobId);
+    return app;
+  };
+  const one = await build(bob,trackerBrief);
+  const two = await build(cara,trackerBrief.replace('Cedar Fitness','Elm Club').replace('First week','Arrival').replace('Pack your kit','Check in'));
+  const [edited] = (await manage(shareTracker(1,recipients,{...tracker,title:'New offering'}))).trackers;
+  const report = await manage({action:'withdraw_tracker',revision:2,...trackerRef(edited)});
+  assert.deepEqual(report.trackers,[]);
+  assert.doesNotMatch(JSON.stringify(report),/Elm Club|Cedar Fitness|Pack your kit|Check in/);
+  const db = restartStore(persistence.getCustomerStore());
+  assert.equal((await postBuild(bob,{prompt:trackerBrief,tracker:trackerRef(edited)})).status,409);
+  const change = {appId:one.id,expectedJobId:one.jobId,prompt:trackerBrief.replace('First week','Second week')};
+  assert.equal((await postBuild(bob,{...change,tracker})).status,400);
+  assert.equal((await postBuild(bob,change)).status,202);
+  await complete(bob.user,one.id);
+  assert.match(workspace.demoPreview(bob.user,one.id),/Second week/);
+  assert.match(workspace.demoPreview(bob.user,one.id,true),/First week/);
+  assert.match(workspace.demoPreview(cara.user,two.id,true),/Check in/);
+  assert.doesNotMatch(workspace.demoPreview(cara.user,two.id),/Cedar Fitness|New offering|Pack your kit/);
+  assert.equal(db.getApp(cara.user.id,one.id),undefined);
+  for(const [client,app] of [[bob,one],[cara,two]]) {
+    const saved = JSON.stringify(db.getApp(client.user.id,app.id));
+    for(const id of [shared.id,...recipients.filter(id => id!==client.user.id)]) assert.ok(!saved.includes(id));
+  }
+});
+
+test('live tracker library operations fail before a service call, without changing live storage or workspace responses', async t => {
+  const actor = live(), {db,user,req} = actor;
+  activeBuilder(t,user);
+  process.env.OPEN_OVERSKILL_ADMIN_SUBJECT = user.subject;
+  const access = t.mock.method(provider,'whiteLabelAccess');
+  const usage = t.mock.method(provider,'getUsage');
+  const tracker = {id:user.id,version:1};
+  for (const body of [shareTracker(0,[user.id]),{action:'withdraw_tracker',revision:0,...tracker}]) {
+    await assert.rejects(admin(req,user,body),{code:'invalid_action'});
+  }
+  assert.equal((await (await postBuild(actor,{tracker,prompt:trackerBrief})).json()).code,'invalid_tracker');
+  for(const spy of [access,usage]) assert.equal(spy.mock.callCount(),0);
+  assert.equal(db.operatorSettings().revision,0);
+  assert.equal('trackers' in await admin(req,user),false);
+  for (const suffix of ['','?view=templates']) assert.equal('trackers' in await (await trackerLibrary(actor,suffix)).json(),false);
+  assert.equal(db.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='demo_trackers'").get(),undefined);
+});
+
 test('a progress tracker uses the agency brand and keeps both demo views private to the client', async () => {
   const owner = await demo('alice'), client = await demo('bob'), other = await demo('cara');
   await admin(owner.req, owner.user, { action: 'settings', revision: 0, settings: { ...sample, name: 'Pine & Ash' } });

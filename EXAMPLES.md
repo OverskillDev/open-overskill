@@ -93,14 +93,42 @@ Each sample is part of the local preview. To send real visitors to your client�
 
 ## Reuse an agency progress tracker
 
-One agency runs the builder. Its customers adapt the agency’s method in separate workspaces. A gym member would use the resulting checklist. A member does not need a builder. This exercise uses the [installed local demo](#start-a-clean-demo) and fictional names.
+A home services agency wants the contractors it serves to handle routine changes themselves. The agency runs one builder under its brand. Two clients start from the same checklist. Summit Roofing changes when an estimator visits. Valley Exteriors changes which samples a homeowner should choose.
 
-1. **Agency owner** — [set the builder name once](#run-an-agency-with-two-clients) as Alice. Give the two sample clients the same starting steps. In this demo the steps travel as text. There is no shared tracker library or automatic assignment.
-2. **Cedar Fitness** — as Bob, open [the workspace](http://127.0.0.1:3577/workspace), create a demo workspace if prompted and choose **Progress tracker → Build app**. Check the last step first. Complete the list and choose **Start again**. Use **Publish demo → Open demo** to inspect the private copy.
-3. **Repeat for a second account** — choose **Reuse tracker**. Copy the selected text. The client field changes to *Sample Client*. Check the title and steps yourself for client details before sharing. As Cara in a separate browser profile, paste it into a new app, replace *Sample Client* with *Peak Athletics*, then build. No permissions, checkmarks, or future changes pass between accounts.
-4. **Customize the second copy** — choose **Edit tracker**. Change a step to *Meet the swim coach*. Keep the opening line and the Client and Title fields (60 characters combined). Use 2–6 different steps of up to 90 characters each, each starting with a dash and a space. Choose **Send app changes**. Check the new preview and publish the demo again. Bob’s copy stays the same.
+### Share one checklist with two clients
 
-Try the same exercise as an academy licensing a course to instructors. Replace the gym steps with *Pick a lesson*, *Run a practice session* and *Review learner feedback*. Ask whether instructors would update their own copies next month or simply want a finished link.
+1. [Start a clean demo](#start-a-clean-demo). In [Admin](http://127.0.0.1:3577/admin?example=agency), choose **Explore as Alice → Load Forma Studio → Save changes**. In two separate browser profiles, open [Your apps](http://127.0.0.1:3577/workspace). Continue as Bob in one and Cara in the other. Choose **Create demo workspace** for each if needed. Use fictional details throughout.
+2. Back as Alice, reload Admin and open **Trackers → New tracker**. For **Tracker title**, enter *Get ready for your estimate*. Enter the following three lines under **Steps**.
+
+   ```text
+   Pick two days for a visit
+   List the projects you want to discuss
+   Write down a question for your estimator
+   ```
+
+3. Check the preview and select only Bob. Choose **Share tracker**. In each client workspace choose **Refresh templates**. Only Bob should see **Agency trackers**. As Alice, edit the tracker, keep Bob selected, add Cara and choose **Share new version**. Refresh in both accounts. Both should see version 2. No message or invitation is sent.
+4. Each client chooses **Use tracker**, enters *Summit Roofing* or *Valley Exteriors* and chooses **Use in new app**. Review the wording. Nothing builds until **Build app**. Test the preview, then **Publish demo → Open demo**. Try the last step first and choose **Start again**.
+5. For a second month, choose **Edit tracker** in each app. Bob changes step one to *Choose a weekday evening for your visit*. Cara changes the final step to *Pick two material samples to discuss*. Keep the opening line, Client and Title. Choose **Send app changes**. Compare the preview with **Previous demo** before publishing each update. The other client’s app should stay unchanged.
+6. As Alice, choose **Withdraw** and confirm. **Refresh templates** removes the starting point for both clients. Sign out and return to the same client account to reopen its app. Its edits and last published demo stay available. The agency cannot open either client’s private demo from Admin.
+
+### Import or reuse an existing tracker
+
+In **Admin → Trackers**, choose **Import tracker** to review a `.tracker.txt` file from **Save tracker prompt** on the invitation demo. Or save the text below as `estimate.tracker.txt` and import it. A file imports as an unshared draft. Check the title and every step for identifying details before selecting recipients. An operator can keep up to 12 trackers in this local library. Use a title of up to 47 characters and 2–6 different plain-text steps of up to 90 characters each. For a built app the client name and title together must fit in 60 characters.
+
+```text
+Build a progress tracker.
+Client: Sample Client
+Title: Get ready for your estimate
+- Pick two days for a visit
+- List the projects you want to discuss
+- Write down a question for your estimator
+```
+
+For a single manual copy, choose **Reuse tracker** in an existing app. The client field resets to *Sample Client*. Names inside the title or steps do not reset. Review the text before giving it to anyone. Paste it into a new app and change the client name. **Progress tracker** in **Your apps** also starts a standalone practice checklist.
+
+**If a version changed** while you had the prompt open, your old draft stays on screen. Keep a copy of any edits you need. Choose **Refresh templates**. Use the updated version if it is still shared and review your changes before building. New versions never update existing apps automatically. A withdrawal cannot take back text somebody already copied.
+
+Try the same exercise as an academy licensing a course to instructors. Replace the contractor steps with *Pick a lesson*, *Run a practice session* and *Review learner feedback*. Ask whether instructors would update their own copies next month or simply want a finished link.
 
 **What persists?** The local builder saves the app and the last published version. Checkmarks reset on reload. The demo link works only in the creator’s session. This exercise uses a fixed format, simulated generation and no AI credits. It sends no member data to a CRM and makes no live site, booking or payment.
 

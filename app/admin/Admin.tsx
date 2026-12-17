@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ShieldCheck, ArrowLeft, PanelsTopLeft, RefreshCw, Copy, UserPlus } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles, ShieldCheck, ArrowLeft, PanelsTopLeft, RefreshCw, Copy, UserPlus, ListChecks, Upload } from "lucide-react";
 import { SalesDraft } from "@/components/AgencyInquiry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
-import { accountsPerPage, brandStyle, invitationQuizzes, isAccountReference, palettes, quizFragment, type CampaignContent, type ClientInvitation, type Dashboard, type Settings } from "@/lib/white-label";
+import { accountsPerPage, brandStyle, invitationQuizzes, isAccountReference, palettes, quizFragment, type CampaignContent, type ClientInvitation, type Dashboard, type ManagedTracker, type Settings } from "@/lib/white-label";
+import { parseTracker, trackerStart } from "@/lib/tracker-demo";
+import { validPublicText } from "@/lib/quiz-template";
 import { TemplateEditor } from "./TemplateEditor";
 import { BrandTransfer } from "./BrandTransfer";
 import { LogoEditor, LogoPreview, type LogoDraft } from "./LogoEditor";
@@ -247,6 +249,12 @@ async function request(path: string, id?: string, data?: object) {
       throw new InvalidSettings(message+" Your changes are still in this tab.");
     }
   }
+  if (!response.ok && data && "action" in data && (data.action === "tracker" || data.action === "withdraw_tracker")) {
+    if (response.status === 409 && ["stale_settings","stale_tracker","stale_template"].includes(body.code)) throw new StaleTemplate();
+    if (response.status === 400 || (response.status === 409 && body.code === "tracker_limit")) {
+      throw new InvalidTemplate(body.error || "Check the tracker wording and selected clients.");
+    }
+  }
   if (!response.ok && data && "action" in data && (data.action === "template" || data.action === "extend_audience")) {
     if (response.status === 400 && body.code === "invalid_audience") {
       throw new InvalidTemplate("This quiz wasn’t published. Refresh accounts, check each reference and remove unavailable recipients. Your wording is still in this tab.");
@@ -293,6 +301,169 @@ function ActivationDraft({teamId, pending}: {teamId: number; pending: boolean}) 
   return <SalesDraft subject={subject} message={message}/>;
 }
 
+type TrackerDraft = {source?: ManagedTracker; title:string; lines:string; recipients:string[]};
+const sampleClient = "Sample Client";
+
+function trackerWording(title:string, lines:string) {
+  const steps = lines.replace(/\r\n/g,"\n").replace(/\n$/,"").split("\n").map(line=>line.replace(/^[-•] /,""));
+  if (!validPublicText(title,47) || steps.some(step=>!validPublicText(step,90))) return null;
+  return parseTracker([trackerStart,"Client: "+sampleClient,"Title: "+title,...steps.map(step=>"- "+step)].join("\n"));
+}
+
+function TrackerLibrary({report, operator, busy, onDirty, onOpen, onReview, onChange}:{
+  report:Dashboard; operator:string; busy:boolean;
+  onDirty:(dirty:boolean)=>void; onOpen:()=>void;
+  onReview:(revision:number)=>Promise<Dashboard|undefined>;
+  onChange:(change:object,message:string)=>Promise<string|{stale:true}|undefined>;
+}) {
+  const [draft,setDraft] = useState<TrackerDraft>();
+  const [withdraw,setWithdraw] = useState<ManagedTracker>();
+  const [reading,setReading] = useState(false);
+  const [error,setError] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const trackers = report.trackers ?? [];
+  const full = trackers.length >= 12;
+  const clients = report.members.filter(m=>m.id!==operator && !m.paused);
+  const names = (ids:string[])=>ids.map(id=>report.members.find(m=>m.id===id)?.name ?? "Unavailable client").join(", ");
+  const source = draft?.source;
+  const opened = !!draft;
+  useEffect(()=>{
+    if (opened) title.current?.focus();
+    else if (withdraw) confirm.current?.focus();
+    else heading.current?.focus();
+  },[opened,withdraw]);
+  function open(next?:TrackerDraft, dirty=false) {
+    onOpen(); setError(""); setWithdraw(undefined); setDraft(next); onDirty(dirty);
+  }
+  async function importFile(file:File) {
+    onOpen(); setReading(true); setError("");
+    try {
+      if (!/\.tracker\.txt$/i.test(file.name) || file.size>4096) throw new Error();
+      const text = new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()).replace(/\r?\n$/,"");
+      const parts = text.split(/\r?\n/);
+      const parsed = parseTracker(text);
+      if (parts[1]!=="Client: "+sampleClient || parsed?.client!==sampleClient ||
+          !validPublicText(parts[2].slice(7),47) || parts.slice(3).some(line=>!validPublicText(line.slice(2),90))) throw new Error();
+      open({title:parsed.title,lines:parsed.steps.join("\n"),recipients:[]},true);
+    } catch {
+      setError("Choose a .tracker.txt file with “Client: Sample Client”, a short title and 2–6 different steps. Leave out client details and links.");
+    } finally { setReading(false); }
+  }
+  const stale = source && !trackers.some(t=>t.id===source.id && t.version===source.version);
+  const wording = draft && trackerWording(draft.title,draft.lines);
+  const titleKey = (s:string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
+  const duplicate = wording && trackers.some(t=>t.id!==source?.id && titleKey(t.title)===titleKey(wording.title));
+  const validAudience = draft && draft.recipients.length>0 && draft.recipients.length<=2 &&
+    draft.recipients.every(id=>clients.some(m=>m.id===id));
+  const unchanged = draft && source && wording && source.title===wording.title && source.steps.join("\n")===wording.steps.join("\n") &&
+    source.recipients.length===draft.recipients.length && source.recipients.every(id=>draft.recipients.includes(id));
+  const canShare = !busy && !stale && !duplicate && !unchanged && validAudience && wording && (source || !full);
+  async function save(change:object,message:string) {
+    if (busy) return;
+    setError("");
+    const result = await onChange(change,message);
+    if (typeof result==="string") setError(result);
+    else if (result?.stale) {
+      const latest = await onReview(report.revision);
+      if (!latest) return;
+      setWithdraw(undefined);
+      setDraft(d=>d && {...d,recipients:[]});
+      setError(draft ? "Nothing was shared. We refreshed the library. Check your wording and choose clients again."
+        : "Nothing was withdrawn. Review the latest version before trying again.");
+    }
+  }
+  return <section id="tracker-library" className={s.trackers} aria-label="Tracker library" aria-busy={busy || reading}>
+    {!draft ? <div className={s.card}>
+      <h2 tabIndex={-1} ref={heading}>Progress trackers</h2>
+      <p>Give clients a checklist they can adapt under your brand. Each client adds their own business name and builds a separate demo app.</p>
+      <div className={s.buttons}>
+        <button type="button" className={s.cta} disabled={busy || reading || full || !!withdraw}
+          onClick={()=>open({title:"",lines:"",recipients:[]})}>New tracker</button>
+        <button type="button" className={s.secondary} disabled={busy || reading || full || !!withdraw}
+          onClick={()=>picker.current?.click()}><Upload size={16} aria-hidden/>Import tracker</button>
+        <input type="file" className={s.filePicker} id="tracker-file" aria-label="Import tracker file" ref={picker}
+          accept=".txt,text/plain" disabled={busy || reading || full || !!withdraw} onChange={e=>{
+            const file=e.currentTarget.files?.[0]; e.currentTarget.value="";
+            if (file) void importFile(file);
+          }}/>
+      </div>
+      <small>{full ? "Your library is full. Withdraw a tracker before adding another."
+        : "Use a .tracker.txt file from the agency demo. Review the wording and choose clients before sharing."}</small>
+      {error && <p role="alert" className={s.templateError}>{error}</p>}
+      <h3 className={s.libraryHeading}>Shared trackers · {trackers.length} of 12</h3>
+      {!trackers.length && <p>Start with something you repeat for clients, like a first visit or a project kickoff.</p>}
+      {trackers.map(t=><article key={t.id} className={s.libraryEntry} aria-label={t.title}>
+        <strong><bdi>{t.title}</bdi></strong>
+        <small>Version {t.version} · {t.steps.length} steps · {names(t.recipients)}</small>
+        {withdraw?.id===t.id ? <div className={s.saveReview}>
+          <p>Withdraw this tracker from {names(t.recipients)}? They’ll lose the starting template. Apps they already built stay unchanged.</p>
+          <div className={s.buttons}>
+            <button type="button" className={s.secondary} ref={confirm} disabled={busy} onClick={()=>open()}>Cancel</button>
+            <button type="button" disabled={busy} onClick={()=>void save({action:"withdraw_tracker",id:t.id,version:t.version},
+              "Tracker withdrawn. Built apps are unchanged.")}>Confirm withdrawal</button>
+          </div>
+        </div> : <div className={s.buttons}>
+          <button type="button" className={s.secondary} aria-label={"Edit "+t.title} disabled={busy || reading || !!withdraw}
+            onClick={()=>open({source:t,title:t.title,lines:t.steps.join("\n"),recipients:t.recipients})}>Edit</button>
+          <button type="button" aria-label={"Withdraw "+t.title} disabled={busy || reading || !!withdraw}
+            onClick={()=>{onOpen();setError("");setWithdraw(t);}}>Withdraw</button>
+        </div>}
+      </article>)}
+    </div> : <form id="tracker-editor" className={s.grid} onSubmit={e=>{
+      e.preventDefault();
+      if (!canShare || !wording) return;
+      void save({action:"tracker",title:wording.title,steps:wording.steps,recipients:draft.recipients,
+        ...(source && {id:source.id,version:source.version})},"Tracker shared with "+names(draft.recipients)+". Built apps are unchanged.");
+    }}>
+      <fieldset className={s.card} disabled={busy}>
+        <h2>{source ? "Edit tracker" : "New tracker"}</h2>
+        <p>Write once for any client. Use fictional examples and leave out names, contact details and links.</p>
+        <label htmlFor="tracker-title">Tracker title</label>
+        <input id="tracker-title" ref={title} autoComplete="off" placeholder="Your first visit" required aria-describedby="tracker-title-help"
+          value={draft.title} onChange={e=>open({...draft,title:e.target.value},true)}/>
+        <small id="tracker-title-help">Up to 47 characters. Choose a different title for each tracker.</small>
+        <label htmlFor="tracker-steps">Steps</label>
+        <textarea id="tracker-steps" rows={6} required aria-describedby="tracker-steps-help" value={draft.lines}
+          placeholder={"Choose a time\nConfirm your visit\nSet a reminder"} onChange={e=>open({...draft,lines:e.target.value},true)}/>
+        <small id="tracker-steps-help">Enter 2–6 different steps, one per line. Use up to 90 characters per step.</small>
+        {duplicate && <p role="alert" className={s.templateError}>Another tracker has this title. Choose a different one.</p>}
+        {!wording && (draft.title.length>47 || draft.lines) && <p role="status" className={s.templateError}>Check the title and each step. Use plain text and remove duplicate or empty lines.</p>}
+      </fieldset>
+      <div className={s.card}>
+        <h2>Review and share</h2>
+        {wording ? <div className={s.trackerPreview}>
+          <small><bdi>{report.settings.name}</bdi> · Version {(source?.version ?? 0)+1}</small>
+          <strong><bdi>{wording.title}</bdi></strong>
+          <ol>{wording.steps.map(step=><li key={step}><bdi>{step}</bdi></li>)}</ol>
+        </div> : <p>Your checklist will appear here when the wording is ready.</p>}
+        <fieldset className={s.audience} disabled={busy || !!stale}>
+          <legend>Who can use this tracker?</legend>
+          <small>Choose one or two demo clients. Sharing adds the tracker to their library. It sends no messages.</small>
+          {clients.length>0 ? <div className={s.accounts}>{clients.map(m=><label key={m.id}>
+            <input type="checkbox" checked={draft.recipients.includes(m.id)}
+              disabled={draft.recipients.length>=2 && !draft.recipients.includes(m.id)}
+              onChange={e=>open({...draft,recipients:e.target.checked ? [...draft.recipients,m.id] : draft.recipients.filter(id=>id!==m.id)},true)}/>
+            <span>{m.name}</span>
+          </label>)}</div> : <p>Open the builder in a separate browser profile as Bob or Cara. Then refresh this list. Paused clients are unavailable.</p>}
+          {draft.recipients.filter(id=>!clients.some(m=>m.id===id)).map(id=><button type="button" key={id} className={s.inline}
+            onClick={()=>open({...draft,recipients:draft.recipients.filter(value=>value!==id)},true)}>Remove unavailable client</button>)}
+          <button type="button" className={s.inline} onClick={()=>void onReview(report.revision)}><RefreshCw size={14} aria-hidden/>Refresh clients</button>
+        </fieldset>
+        {source && <p>Only selected clients will have this version. Apps already built stay unchanged.</p>}
+        {stale ? <p role="alert" className={s.templateError}>This tracker changed or was withdrawn. Copy your wording before you cancel and reopen the library.</p>
+          : error && <p role="alert" className={s.templateError}>{error}</p>}
+        <div className={s.buttons}>
+          <button type="submit" className={s.cta} disabled={!canShare}>{source ? "Share new version" : "Share tracker"}</button>
+          <button type="button" className={s.secondary} disabled={busy} onClick={()=>open()}>Cancel</button>
+        </div>
+      </div>
+    </form>}
+  </section>;
+}
+
 export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId?: string; quizGuide?: boolean; hosted?: boolean}) {
   const example = findExample(exampleId);
   const [identity, setIdentity] = useState<Identity>();
@@ -306,6 +477,12 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
   const logo = logoChange === undefined ? draft?.logo : logoChange?.preview;
   const [tab, setTab] = useState("Builder");
   const [templateDirty, setTemplateDirty] = useState(false);
+  useEffect(()=>{
+    if (!templateDirty || tab!=="Trackers") return;
+    const leave = (e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true;};
+    window.addEventListener("beforeunload",leave);
+    return ()=>window.removeEventListener("beforeunload",leave);
+  },[templateDirty,tab]);
   // Kept only in this tab. The settings request must never contain quiz data.
   const [importedQuiz, setImportedQuiz] = useState<CampaignContent>();
   // A successful write resets the editor. Reviewing a newer revision must
@@ -482,6 +659,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
     setLogoChange(next === null && !report?.settings.logo ? undefined : next);
   }
   const active = report?.status === "active";
+  const demoTrackers = !hosted && report?.plan==="demo" && identity?.user;
   // A Billing link alone tells us neither whether someone paid nor why access is paused.
   const reviewBilling = report?.status === "contact_sales" && report.upgradeUrl === "https://www.overskill.com/account/billing";
   return <main className={s.shell}>
@@ -538,11 +716,11 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
           onChange={(change,message)=>void refresh(change,page,message)} onNotice={setNotice}/>}
       </section>}
       {active && draft && report && <>
-        <nav className={s.tabs} aria-label="Administration">{[["Builder",Settings2],["Templates",PanelsTopLeft],["Creators",Users],["Activity",History]].map(([label,Icon]) =>
-          <button key={String(label)} disabled={busy || decoding || (label==="Templates" && dirty)} aria-pressed={tab===label} onClick={()=>{
+        <nav className={s.tabs} aria-label="Administration">{[["Builder",Settings2],["Templates",PanelsTopLeft],...(demoTrackers ? [["Trackers",ListChecks]] : []),["Creators",Users],["Activity",History]].map(([label,Icon]) =>
+          <button key={String(label)} disabled={busy || decoding || ((label==="Templates" || label==="Trackers") && dirty)} aria-pressed={tab===label} onClick={()=>{
             if (tab === label) return;
             if (importedQuiz && label === "Templates" && report.templates.length < 25) return reviewQuiz(importedQuiz);
-            if ((templateDirty || importedQuiz) && !window.confirm("Discard your unsaved template changes?")) return;
+            if ((templateDirty || importedQuiz) && !window.confirm(tab==="Trackers" ? "Discard your unsaved tracker changes?" : "Discard your unsaved template changes?")) return;
             setImportedQuiz(undefined);
             setTemplateDirty(false); setTab(String(label)); clearFinder();
           }}><Icon size={16}/>{String(label)}</button>)}</nav>
@@ -720,7 +898,9 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
                 </div>
               </>}</div>
           </aside>
-        </form> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
+        </form> : tab === "Trackers" && demoTrackers ? <TrackerLibrary key={templateReset} report={report} operator={demoTrackers.id} busy={busy}
+          onDirty={setTemplateDirty} onOpen={()=>setNotice("")} onReview={reviewTemplate}
+          onChange={(change,message)=>refresh(change,0,message)}/> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
           initialQuiz={importedQuiz} busy={busy} onDirty={dirty=>{setTemplateDirty(dirty); if (!dirty) setImportedQuiz(undefined);}} onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onBrowse={async index=>{
             const latest = await templatePage(index);

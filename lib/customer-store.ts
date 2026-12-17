@@ -5,7 +5,7 @@ import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Settings, Member, CampaignCopy, ManagedCampaign, WorkspaceLimits } from "./white-label";
+import type { Settings, Member, CampaignCopy, ManagedCampaign, ManagedTracker, TrackerTemplate, WorkspaceLimits } from "./white-label";
 import type { Personalization, TemplateChange } from "./campaigns";
 import { payloadHash, reviewedDeployment, type ReceiptIntent, type SavedIntent } from "./operation-receipt";
 import type { SupervisedPilot, SupervisedOffer } from "./customer-configuration";
@@ -25,6 +25,10 @@ export interface CreatorBinding { id: number; keyId: number; externalId: string;
 export type CreatorState = "unprovisioned" | "provisioning" | "ready" | "recovery_required" | "failed";
 export interface CustomerCreator { state: CreatorState; key?: string; binding?: CreatorBinding; provisioned?: Record<string, unknown>; updatedAt: string; renewalStarted?:number }
 export type QuizDraft = { revision: string; campaign: Personalization & { question: string } };
+export type TrackerReference = Pick<TrackerTemplate, "id" | "version">;
+export type TrackerChange =
+  | { action: "withdraw_tracker"; reference: TrackerReference }
+  | { action: "tracker"; reference?: TrackerReference; title: string; steps: string[]; recipients: string[] };
 export interface CustomerApp {
   id: string; userId: string; appId: string; jobId: string | null; name: string; prompt: string;
   status: StatusResponse | null; messages: ChatMessage[]; publishedUrl: string | null;
@@ -482,6 +486,57 @@ export class CustomerStore {
       recipients: row.recipients === null ? null : JSON.parse(String(row.recipients)),
     }));
   }
+  // Only a local demo that has saved a tracker needs this table. Quiz and
+  // hosted installations keep their existing schemas and migration paths.
+  trackers(): ManagedTracker[] {
+    if (this.mode !== "demo" || !this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='demo_trackers'").get()) return [];
+    return this.db.prepare("SELECT * FROM demo_trackers ORDER BY rowid DESC").all().map(row => ({
+      id: String(row.id), version: Number(row.version), title: String(row.title),
+      steps: JSON.parse(String(row.steps)), recipients: JSON.parse(String(row.recipients)),
+    }));
+  }
+  private demoRecipient(id: string) {
+    const user = this.getCustomer(id);
+    return user?.mode === "demo" && user.issuer === "urn:open-overskill:local-demo" &&
+      (user.subject === "bob" || user.subject === "cara") &&
+      !this.db.prepare("SELECT 1 FROM paused_creators WHERE user_id=?").get(id);
+  }
+  visibleTrackers(userId: string): TrackerTemplate[] {
+    if (this.mode !== "demo" || !this.demoRecipient(userId)) return [];
+    const creator = this.getCreator(userId);
+    if (creator.state !== "ready" || !creator.key || !creator.provisioned) return [];
+    return this.trackers().filter(t => t.recipients.includes(userId)).map(({id, version, title, steps}) => ({id, version, title, steps}));
+  }
+  private changeTracker(actor: string, change: TrackerChange): string {
+    const owner = this.getCustomer(actor);
+    if (this.mode !== "demo" || owner?.issuer !== "urn:open-overskill:local-demo" || owner.subject !== "alice") {
+      throw new PilotError(403, "operator_required", "Only the demo administrator can manage trackers.");
+    }
+    const library = this.trackers();
+    const ref = change.reference;
+    const previous = ref && library.find(t => t.id === ref.id && t.version === ref.version);
+    if (ref && !previous) throw new PilotError(409, "stale_template", "This tracker changed. Reload before editing it.");
+    if (change.action === "withdraw_tracker") {
+      this.db.prepare("DELETE FROM demo_trackers WHERE id=?").run(change.reference.id);
+      return `Withdrew tracker ${previous!.title} v${previous!.version}`;
+    }
+    if (!previous && library.length >= 12) throw new PilotError(409, "tracker_limit", "Withdraw a tracker before adding another. The library holds 12.");
+    const titleKey = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu, " ");
+    if (library.some(t => t.id !== previous?.id && titleKey(t.title) === titleKey(change.title))) {
+      throw new PilotError(400, "duplicate_template_name", "Another tracker uses this name. Choose a different name.");
+    }
+    if (!change.recipients.every(id => this.demoRecipient(id))) {
+      throw new PilotError(400, "invalid_audience", "Choose existing demo clients who are not paused.");
+    }
+    // Even an audience-only change retires every earlier reference.
+    const version = (previous?.version ?? 0) + 1;
+    this.db.exec(`CREATE TABLE IF NOT EXISTS demo_trackers (
+      id TEXT PRIMARY KEY, version INTEGER NOT NULL, title TEXT NOT NULL, steps TEXT NOT NULL, recipients TEXT NOT NULL)`);
+    this.db.prepare(`INSERT INTO demo_trackers VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      version=excluded.version,title=excluded.title,steps=excluded.steps,recipients=excluded.recipients`)
+      .run(previous?.id ?? randomUUID(), version, change.title, JSON.stringify(change.steps), JSON.stringify(change.recipients));
+    return `Shared tracker ${change.title} v${version}`;
+  }
   // Run inside the operator write transaction. Profiles outlive invitations.
   // A pause affects the client's actions, never the identity of their account.
   private currentClients(ids: string[], allowPending = false) {
@@ -528,7 +583,7 @@ export class CustomerStore {
       .run(previous?.id ?? randomUUID(), version, JSON.stringify(change.content), change.recipients && JSON.stringify(change.recipients));
     return `Published ${change.content.title} v${version}`;
   }
-  updateOperator(actor: string, revision: number, change: Settings | TemplateChange | InvitationChange | { target: string; paused: boolean }) {
+  updateOperator(actor: string, revision: number, change: Settings | TemplateChange | TrackerChange | InvitationChange | { target: string; paused: boolean }) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (this.operatorSettings().revision !== revision) throw new PilotError(409, "stale_settings", "Another change was saved. Reload before making changes.");
@@ -536,6 +591,7 @@ export class CustomerStore {
       let target = null;
       if ("action" in change) {
         if (change.action === "invitation") ({action,target} = this.changeInvitation(actor,change));
+        else if (change.action === "tracker" || change.action === "withdraw_tracker") action = this.changeTracker(actor,change);
         else action = this.changeTemplate(change);
       } else if ("target" in change) {
         target = change.target;
@@ -889,8 +945,14 @@ export class CustomerStore {
     this.checkQuizDraft(id, revision ?? null, null);
   }
   reserveBuild(id: string, app: CustomerApp, previous?: CustomerApp, prepare?: (settings: Settings | null) => ReceiptIntent,
-    setAsideDraftRevision?: string) {
+    setAsideDraftRevision?: string, tracker?: TrackerReference) {
     return this.appTransaction(() => {
+      // Recheck the share under the same write lock as admission. The copy
+      // keeps only its own brief and never follows changes to the library.
+      if (tracker && (previous || !app.simulated || app.campaign || app.userId !== id ||
+          !this.visibleTrackers(id).some(t => t.id === tracker.id && t.version === tracker.version))) {
+        throw new PilotError(409, "stale_template", "This tracker changed or is no longer shared. Refresh the library before building.");
+      }
       if (this.pilot) {
         // The dispatch slot is spent even on a later rejection, timeout or
         // UTC rollover. A failure before reservation rolls this transaction back.

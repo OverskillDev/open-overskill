@@ -314,7 +314,7 @@ Before initialization, the host sets `OPEN_OVERSKILL_CREATOR_SUBJECTS` privately
 
 ## 5. Help a creator
 
-**Can I give customers my own onboarding steps?** In the full local demo, [try a progress tracker in two client workspaces](EXAMPLES.md#reuse-an-agency-progress-tracker). Your agency supplies the process and the builder brand. Each client saves and edits its own copy. Reuse copies the wording only. The demo does not track member activity, publish to the public web, or enable resale. The restricted hosted pilot does not offer this demo.
+**Can I give customers my own onboarding steps?** In the full local demo, [try a progress tracker in two client workspaces](EXAMPLES.md#reuse-an-agency-progress-tracker). Use **Admin → Trackers** to create a checklist or import a neutral `.tracker.txt` file. Choose existing demo clients and share. Each recipient can choose **Refresh templates → Use tracker** in their own workspace. Sharing a new version or withdrawing one leaves previously built copies intact. The demo does not track member activity, publish to the public web, or enable resale. The restricted hosted pilot does not offer this demo.
 
 **Before spending credits**, [check what the host has enabled](HOSTED_PILOT.md#supervise-the-first-paid-build). A restricted trial can end at the first preview. Confirm who can make a purchase, which actions are available and who handles billing questions. Client domains stay off during restricted trials.
 
