@@ -5,7 +5,7 @@ import { brandStyle, quizFragment, type CampaignContent, type Dashboard, type Ma
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
 import s from "./operator.module.css";
 
-type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: boolean };
+type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
 type Review = "needed" | "ready" | "changed" | "withdrawn" | "full";
 type Props = {
@@ -71,7 +71,7 @@ function wordingChanges(original: CampaignContent, latest: CampaignContent) {
 type Audience = ManagedCampaign["recipients"];
 
 function AudienceReview({ before, after, people }: {
-  before:Audience; after:Audience; people:{id:string; name:string}[];
+  before?:Audience; after:Audience; people:{id:string; name:string}[];
 }) {
   // A roster can represent a single page. Compare the full selections by ID,
   // but only repeat labels already visible in the current account picker.
@@ -86,6 +86,9 @@ function AudienceReview({ before, after, people }: {
       </dd>
     </div>;
   }
+  if (before === undefined) return after === null
+    ? <div className={s.audienceScope}><strong>All active creators</strong> including future clients.</div>
+    : <dl className={s.audienceChanges}>{group("Selected",after)}</dl>;
   if (after === null) return <div className={s.audienceScope}>
     <strong>{before === null ? "Still shared with all active creators." : "Expands to all active creators."}</strong>{" "}
     Future clients get access too.
@@ -151,13 +154,16 @@ function QuizPreview({ content }: { content: CampaignContent }) {
   </aside>;
 }
 
+function titleKey(name: string) {
+  return name.trim().normalize().toLowerCase().replace(/\s+/gu," ");
+}
+
 function editorContent(report: Dashboard, initial: CampaignContent, source?: ManagedCampaign) {
   const { title:original, headline, choices, question, cta } = source || initial;
   let title = original;
   if (!source) {
-    const key = (s: string) => s.normalize().toLowerCase().replace(/\s+/gu," ");
-    const names = new Set(report.templates.map(t => key(t.title)));
-    for (let n = 1; names.has(key(title)); n++) {
+    const names = new Set(report.templates.map(t => titleKey(t.title)));
+    for (let n = 1; names.has(titleKey(title)); n++) {
       const label = n === 1 ? "Copy of " : "Copy " + n + " of ";
       title = label + original.slice(0,56-label.length).replace(/[\uD800-\uDBFF]$/u,"").trimEnd();
     }
@@ -167,7 +173,7 @@ function editorContent(report: Dashboard, initial: CampaignContent, source?: Man
 
 export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
   const [draft, setDraft] = useState<Draft | undefined>(()=>initialQuiz
-    ? {content:editorContent(report,initialQuiz), imported:true, recipients:undefined}
+    ? {content:editorContent(report,initialQuiz), imported:initialQuiz, recipients:undefined}
     : undefined);
   const [preview, showPreview] = useState(report.templates[0]);
   const [error, setError] = useState("");
@@ -200,6 +206,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     }
     finally { setLoading(false); }
   }
+  const titleInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const editing = !!draft;
   useEffect(() => {
@@ -212,7 +219,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
     const needsAudience = imported || (!source && !!report.invitations);
-    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null, imported });
+    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null, imported:imported ? initial : undefined });
     if (source?.recipients) void browse(0);
     if (imported) onDirty(true);
     onOpen();
@@ -271,7 +278,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       {report.templates.length>0 && <h3 className={s.libraryHeading}>Your library · {report.templates.length}</h3>}
       {report.templates.length > 0 && <small>Copy a quiz link to point a client to this version after sign-in. It won’t invite anyone or publish an app.</small>}
       {report.templates.map(template => <article key={template.id} className={s.libraryEntry}>
-        <strong>{template.title}</strong>
+        <strong><bdi>{template.title}</bdi></strong>
+        <small className={s.libraryQuestion}><bdi>{template.question}</bdi></small>
         <small>Version {template.version} · {template.recipients ? template.recipients.length+" selected" : "All active creators"}</small>
         <div className={s.buttons}>
           <button type="button" className={s.secondary} disabled={busy || reading} aria-label={"Edit "+template.title}
@@ -345,6 +353,17 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   const conflict = blocked ? "" : recipients && rosterError ? rosterError
     : unavailable.length ? "Remove unavailable recipients before publishing. Built apps stay unchanged." : "";
   const version = (source?.version ?? 0)+1;
+  const original = draft.imported;
+  const matchingTitle = (name:string) => report.templates.find(t=>titleKey(t.title) === titleKey(name));
+  const match = original && matchingTitle(original.title);
+  const differs = match && original && wordingChanges(match,{...original,title:match.title}).length > 0;
+  const suggestion = content.headline.trim();
+  const nameHint = !suggestion ? "Enter a headline first."
+    : suggestion.length > 56 ? "The headline is longer than 56 characters. Enter a shorter template name."
+    : original && matchingTitle(suggestion) ? "That headline is already a template name."
+    : suggestion === content.title.trim() ? "The template name matches the headline." : "";
+  const reviewImport = original && !blocked && !conflict && !loading && recipients !== undefined &&
+    recipients?.length !== 0 && content.title.trim() && content.question.trim() && !matchingTitle(content.title);
   const showImpact = source && !blocked && !conflict && recipients !== undefined && recipients?.length !== 0;
   const keptAudience = recipients === null || (recipients && source?.recipients?.every(id=>recipients.includes(id)));
   const changes = source ? wordingChanges(source,content) : [];
@@ -376,8 +395,19 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
         {quizGuide && <> Match the headline to the quiz in your other tab. For this demo, choose <strong>Selected creators</strong>. Match Bob’s account reference and check only his name. If he just signed in, choose <strong>Refresh accounts</strong>.</>}
       </p>}
       <small>Use plain text you can share. Leave out private data, credentials, email addresses, links and code.</small>
-      <label>Template name<input autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
+      {match && <div className={s.nameNote}>
+        <strong>A template already uses this name.</strong>{" "}
+        “<bdi>{match.title}</bdi>” {differs ? "has different wording." : "has the same wording."} Check the new name below.
+      </div>}
+      <label>Template name<input ref={titleInput} autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
       <label>Headline<input required maxLength={92} value={content.headline} onChange={e=>edit({headline:e.target.value})}/></label>
+      {original && <div className={s.nameAction}>
+        <button type="button" className={s.inline} disabled={!!nameHint}
+          onClick={()=>{ edit({title:suggestion}); titleInput.current?.focus(); }}>
+          Use headline as name
+        </button>
+        <small role="status">{nameHint}</small>
+      </div>}
       <label>Question<input required maxLength={130} value={content.question} onChange={e=>edit({question:e.target.value})}/></label>
       {content.choices.map(({label,result},index)=>{
         const change = (patch: Partial<typeof content.choices[number]>)=>edit({choices:content.choices.map((choice,i)=>i===index ? {...choice,...patch} : choice)});
@@ -450,6 +480,13 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           </div>
         </>}
       </fieldset>}
+      {reviewImport && <section id="import-review" className={s.changeReview} aria-labelledby="import-review-title">
+        <h3 id="import-review-title">Ready to share</h3>
+        <div className={s.reviewCopy}><strong><bdi>{content.title}</bdi></strong>
+          <div><bdi>{content.question}</bdi></div>
+        </div>
+        <AudienceReview after={recipients} people={eligible}/>
+      </section>}
       {source && showImpact && recipients !== undefined && !unchanged &&
         <section id="template-review" className={s.changeReview} aria-labelledby="template-review-title">
           <h3 id="template-review-title">{extending ? "Sharing version "+source.version : "Version "+source.version+" to version "+version}</h3>
@@ -477,7 +514,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
         <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged}
-          aria-details={showImpact && !unchanged ? "template-review" : undefined}
+          aria-details={reviewImport ? "import-review" : showImpact && !unchanged ? "template-review" : undefined}
           aria-describedby={showImpact ? "template-impact" : undefined}>
           {source ? extending ? "Share version "+source.version : "Publish version "+version : "Publish template"}
         </button>

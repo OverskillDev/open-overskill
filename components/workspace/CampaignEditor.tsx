@@ -51,9 +51,14 @@ export function CampaignLibrary({ templates, disabled, onSelect, refresh, demo, 
     {showWaitingExample && quizOnly && !disabled && !templates.length && <WaitingQuizExample />}
     <div className={styles.templateList}>
       {templates.map(item => <button key={item.id} type="button" aria-label={`Use ${item.title}`}
-        aria-haspopup="dialog" disabled={disabled} onClick={() => onSelect(item)}>
+        aria-describedby={"quiz-summary-"+item.id} aria-haspopup="dialog" disabled={disabled} onClick={() => onSelect(item)}>
         <PanelsTopLeft size={20} aria-hidden="true" />
-        <span><strong>{item.title}</strong><small>{item.headline}</small></span>
+        <span><strong><bdi>{item.title}</bdi></strong>
+          <span id={"quiz-summary-"+item.id}>
+            {item.headline !== item.title && <small><bdi>{item.headline}</bdi></small>}
+            <small>Version {item.version} · <bdi>{item.question}</bdi></small>
+          </span>
+        </span>
         <span>Use template <ArrowRight size={14} aria-hidden="true" /></span>
       </button>)}
     </div>
