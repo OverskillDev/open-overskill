@@ -871,7 +871,14 @@ export class CustomerStore {
   }
   // Reserve the request, lock, pending app and daily slot in one commit.
   // Unconfirmed submissions keep all four. No provider call runs in SQLite.
-  reserveBuild(id: string, app: CustomerApp, previous?: CustomerApp, prepare?: (settings: Settings | null) => ReceiptIntent) {
+  // A first build uses the pilot's only slot. When the creator chooses a
+  // different project, verify the save they agreed to leave behind. Keep
+  // this reference out of the app, generation request and receipt.
+  assertSetAsideDraft(id: string, revision?: string) {
+    this.checkQuizDraft(id, revision ?? null, null);
+  }
+  reserveBuild(id: string, app: CustomerApp, previous?: CustomerApp, prepare?: (settings: Settings | null) => ReceiptIntent,
+    setAsideDraftRevision?: string) {
     return this.appTransaction(() => {
       if (this.pilot) {
         // The dispatch slot is spent even on a later rejection, timeout or
@@ -884,6 +891,10 @@ export class CustomerStore {
       if (app.draftRevision !== undefined) {
         if (!app.draftRevision || previous || app.appId || !app.campaign) throw draftChanged();
         this.checkQuizDraft(id, app.draftRevision, app.campaign);
+      } else if (this.pilot && !previous) {
+        // A different tab may have saved, changed or discarded the quiz
+        // during a payment or balance check. Refuse inside the write lock.
+        this.assertSetAsideDraft(id, setAsideDraftRevision);
       }
       if (app.requestId) {
         this.assertNewBuildRequest(id, app.requestId);

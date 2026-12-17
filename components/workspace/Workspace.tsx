@@ -1353,12 +1353,19 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     if (action === "checkingApps" || !customerId || (!details && !text) || writePending.current || activeApp?.deployState === "queued" || isBuilding || appLoading || !canGenerate) return;
     if (activeApp && !canEdit) return;
     if (details && (!campaign || campaign.saved?.update || campaignStale || details.id !== campaign.id || details.version !== campaign.version || activeApp?.id !== campaign.appId)) return;
+    // Resuming uses the saved answers. A fresh copy of the same template
+    // is a different build, even when the two quizzes share a title.
+    const separateBuild = supervised && !activeApp && !(details && campaign?.saved);
+    const setAsideDraftRevision = separateBuild ? quiz?.revision : undefined;
+    if (setAsideDraftRevision && !window.confirm(
+      `Use your one approved build for this ${details ? "fresh template" : "new prompt"}? You won’t be able to resume your saved quiz afterward. Choose Cancel to keep both options open.`
+    )) return;
     const ref = { requestId: crypto.randomUUID(), appId: activeApp?.id };
     submittedText.current = details ? null : { ...ref, text };
     writePending.current = true; setAction("generate"); setError(""); setPollError(""); setReceiptMessage("");
     rememberBuild(customerId, ref);
     try {
-      const body = { ...ref, ...(details
+      const body = { ...ref, setAsideDraftRevision, ...(details
         ? { campaign: details, expectedJobId: campaign?.expectedJobId, draftRevision: campaign?.saved?.revision }
         : { prompt: text, expectedJobId: activeApp?.jobId }) };
       const result = await request<BuildReceipt>("/api/workspace/generate", body, AbortSignal.timeout(90000), customerId);
@@ -1370,6 +1377,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       }
       rememberBuild(customerId, null);
       if (!mounted.current || customerIdRef.current !== customerId) return;
+      if (separateBuild && error instanceof RequestError && error.code === "draft_changed") {
+        // Refresh the saved quiz summary without replacing unsent text or
+        // treating this separate form as an edit to the other tab's save.
+        await refreshLimits("templates");
+        if (mounted.current && customerIdRef.current === customerId) {
+          setError("Your saved quiz changed. No build started. Review your workspace before choosing what to build.");
+        }
+        return;
+      }
       void refreshLimits();
       if (accessRefusal(error)) return;
       if (!details && activeApp && error instanceof RequestError && error.status === 409 && error.code === "workspace_changed") {
@@ -2365,7 +2381,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <h1 className={styles.visuallyHidden}>Your workspace</h1>
                 {!firstApp && savedApps}
                 <div className={styles.draftHeading}><h2>Draft a new idea</h2><p>Keep this tab open. Unsent prompts aren’t saved.</p></div>
-              </> : addQuizLink ? <div className={styles.welcome}>
+              </> : supervised && savedQuiz && canGenerate ? <div className={styles.welcome}>
+                <h1>{quiz?.title ? "Continue your quiz" : "Choose your first build"}</h1>
+                <p>You have one approved build. If you use it for a new prompt or a fresh template, you won’t be able to resume your saved quiz.</p>
+              </div> : addQuizLink ? <div className={styles.welcome}>
                 <span className={styles.eyebrow}>YOUR WORKSPACE</span>
                 <h1>Continue your quiz</h1>
                 <p>You can also start a new app below.</p>
