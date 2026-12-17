@@ -623,6 +623,16 @@ function checkPracticeLinks(user: CustomerRecord, campaign?: Pick<Personalizatio
 export async function generateWorkspaceApp(req: Request, user: CustomerRecord, input: Record<string, unknown>) {
   const custom = "campaign" in input ? personalization(input.campaign) : undefined;
   const allowed = custom ? ["appId","campaign","expectedJobId","requestId","draftRevision"] : ["appId","prompt","expectedJobId","requestId"];
+  const db = getCustomerStore();
+  let setAsideDraftRevision: string | undefined;
+  if ("setAsideDraftRevision" in input) {
+    if (!db.supervised || "appId" in input || "expectedJobId" in input || "draftRevision" in input ||
+        !validBuildRequestId(input.setAsideDraftRevision)) {
+      throw new PilotError(400, "invalid_input", "Only a separate first build in a supervised pilot can leave a saved quiz aside.");
+    }
+    setAsideDraftRevision = input.setAsideDraftRevision;
+    allowed.push("setAsideDraftRevision");
+  }
   if (Object.keys(input).some(k => !allowed.includes(k))) {
     throw new PilotError(400, "invalid_input", "Choose one template or send one prompt with an optional workspace app ID.");
   }
@@ -635,7 +645,6 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   }
   const requestText = custom ? undefined : inputString(input.prompt, "prompt", 10_000)!;
   const id = inputString(input.appId, "appId", 80, false);
-  const db = getCustomerStore();
   let requestId: string | undefined;
   if ("requestId" in input) {
     if (!validBuildRequestId(input.requestId)) throw new PilotError(400, "invalid_input", "Invalid build request reference.");
@@ -645,7 +654,10 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     db.assertNewBuildRequest(user.id, requestId);
   }
   const existing = id ? ownedApp(user, id) : undefined;
-  if (db.supervised) db.assertBuildOpen(user.id, "appId" in input, existing);
+  if (db.supervised) {
+    db.assertBuildOpen(user.id, "appId" in input, existing);
+    if (!existing && !draftRevision) db.assertSetAsideDraft(user.id, setAsideDraftRevision);
+  }
   if (!existing && "expectedJobId" in input) {
     throw new PilotError(400, "invalid_input", "Include the reviewed version only when editing an app.");
   }
@@ -737,7 +749,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     ...(campaign ? { campaign } : {}), prompt, status: null, messages: [], publishedUrl: null,
     deployState: "idle", createdAt: existing?.createdAt || time, updatedAt: time, simulated: user.mode === "demo", submissionState: "pending" }, existing,
     user.mode === "live" && receiptsEnabled() ? settings => operationIntent(user,session,existing ? "edit" : "build",
-      existing?.appId,generationBody(generation(settings),config)) : undefined);
+      existing?.appId,generationBody(generation(settings),config)) : undefined, setAsideDraftRevision);
   const {pending} = reservation;
   let app: CustomerApp = pending;
   if (user.mode === "demo") {

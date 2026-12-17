@@ -4085,6 +4085,94 @@ test('quiz draft updates stay closed on a restored agency copy, including a revi
   assert.deepEqual(calls,{orders:[],builds:[],reads:[],published:0});
 });
 
+async function firstBuildWithSave(t,agency=true) {
+  const pilot=supervisedAgency(t,agency);
+  const {db,owner,buyer,allowBuild}=pilot;
+  db.updateOperator(owner.id,db.operatorSettings().revision,publishQuiz(0,[buyer.user.id]));
+  const campaign=quizPersonalization(db.templates()[0]);
+  const saved=await quizDraftRoute.POST(buyer.post('quiz-draft',{action:'save',revision:null,campaign}));
+  assert.equal(saved.status,200);
+  const {draft:{revision}}=await saved.json();
+  await allowBuild();
+  return {...pilot,campaign,revision};
+}
+
+async function refuseChoice(response,status=409) {
+  const result=await response.json();
+  assert.equal(response.status,status);
+  assert.equal(result.code,status===409?'draft_changed':'invalid_input');
+}
+
+for (const kind of ['prompt','fresh template','resumed quiz']) {
+  test('first build choice retires only a resumed save for '+kind,async t=>{
+    const {db,buyer,campaign,revision,build,limits,calls}=await firstBuildWithSave(t);
+    const requestId=crypto.randomUUID(), resume=kind==='resumed quiz';
+    const input=kind==='prompt'?{}:{prompt:undefined,campaign:resume?campaign:params(campaign,{business:'New studio'})};
+    const submit=patch=>build(buyer,{requestId,...input,...patch});
+    const reserve=t.mock.method(db,'reserveBuild'), generate=t.mock.method(provider,'generate');
+    await refuseChoice(await submit({}));
+    await refuseChoice(await submit({setAsideDraftRevision:crypto.randomUUID()}));
+    if (resume) {
+      for (const value of [null,17,'not-a-revision']) await refuseChoice(await submit({setAsideDraftRevision:value}),400);
+      await refuseChoice(await submit({draftRevision:revision,setAsideDraftRevision:revision}),400);
+      await refuseChoice(await submit({appId:'other',expectedJobId:'job',setAsideDraftRevision:revision}),400);
+      await refuseChoice(await submit({expectedJobId:'job',setAsideDraftRevision:revision}),400);
+    }
+    assert.equal(reserve.mock.callCount(),0);
+    assert.deepEqual(db.quizDraft(buyer.user.id),{revision,campaign});
+    assert.equal((await limits()).supervised.build,'one');
+    assert.equal(calls.builds.length,0);
+    const accepted=await submit(resume?{draftRevision:revision}:{setAsideDraftRevision:revision});
+    assert.equal(accepted.status,202);
+    const {app}=await accepted.json();
+    assert.equal(app.campaign?.business,input.campaign?.business);
+    assert.deepEqual(app.campaign?.routes,input.campaign?.routes);
+    assert.equal(calls.builds.length,1);
+    const sent=generate.mock.calls[0].arguments[1];
+    assert.ok(!JSON.stringify([app,sent,db.getApp(buyer.user.id,app.id)]).includes(revision));
+    assert.equal(sent.prompt.includes(campaign.routes[1].destination),resume);
+    assert.equal((await limits()).supervised.build,'used');
+    assert.deepEqual(restartStore(db).quizDraft(buyer.user.id),resume?null:{revision,campaign});
+  });
+}
+
+for (const change of ['created','updated','discarded']) {
+  test('first build choice survives a quiz '+change+' during the balance read',async t=>{
+    const {db,buyer,revision,campaign,build,limits,calls}=await firstBuildWithSave(t,change!=='discarded');
+    const id=buyer.user.id, requestId=crypto.randomUUID(), usage=provider.getUsage;
+    // Another tab saves or discards after the first check but before reservation.
+    const original=change==='created'?null:revision;
+    if (!original) db.changeQuizDraft(id,revision,null);
+    let current;
+    t.mock.method(provider,'getUsage',async session=>{
+      current=db.changeQuizDraft(id,original,change==='discarded'?null:{...campaign,business:'New studio'});
+      return usage(session);
+    },{times:1});
+    const submit=seen=>build(buyer,{requestId,setAsideDraftRevision:seen??undefined});
+    const before=await limits();
+    await refuseChoice(await submit(original));
+    assert.deepEqual(db.quizDraft(id),current);
+    assert.deepEqual(await limits(),before);
+    assert.equal(calls.builds.length,0);
+    assert.deepEqual(db.listApps(id),[]);
+    if (change==='discarded') await refuseChoice(await submit(revision));
+    assert.equal((await submit(current?.revision)).status,202);
+    assert.equal(calls.builds.length,1);
+    assert.deepEqual(db.quizDraft(id),current);
+  });
+}
+
+test('first build choice leaves ordinary builds independent of a saved quiz',async t=>{
+  const client=liveQuiz(t), {db,user,campaign}=client;
+  const {draft:{revision}}=await (await postQuizDraft(client,{action:'save',revision:null,campaign})).json();
+  const input={prompt:'New project',requestId:crypto.randomUUID()};
+  provider.generate=t.mock.fn(async()=>({ok:true,status:202,json:{app_id:'ordinary',job_id:'first'}}));
+  await refuseChoice(await postBuild(client,{...input,setAsideDraftRevision:revision}),400);
+  assert.equal((await postBuild(client,input)).status,202);
+  assert.equal(provider.generate.mock.callCount(),1);
+  assert.deepEqual(db.quizDraft(user.id),{revision,campaign});
+});
+
 test('a missing main link never spends credits, even with custom routes, and can be completed on return',async t=>{
   const client=liveQuiz(t), {db,user,campaign}=client;
   const limits=db.workspaceLimits(user.id);

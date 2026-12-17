@@ -1229,7 +1229,11 @@ function acceptOperation(req,res,state,kind,body,appId) {
     } else assert.deepEqual(body,{track_deployment:true});
   } else {
     assert.equal(body.app_id??null,target);
-    assert.equal(body.prompt,kind==="build"?"Garden planner":"Add a calendar");
+    if(kind==="build" && state.firstBuildChoice==="resume") {
+      const copy=JSON.parse(body.prompt.split("\n").at(-1));
+      assert.equal(copy.question,pilotQuiz.question);
+      assert.equal(copy.destination,pilotQuiz.destination);
+    } else assert.equal(body.prompt,kind==="build"?"Garden planner":"Add a calendar");
     if(state.draft) {
       assert.equal(body.required_preview,"inline_v1");
       assert.equal(body.required_model_policy,state.agencyPilot?"lite_low_v1":undefined);
@@ -1343,6 +1347,93 @@ function checkPilotOffer(command,env,expected) {
   assert.deepEqual(JSON.parse(result.stdout),rejected ? {ok:false,reason:expected} :
     {ok:true,command:"check",offer:{stage:expected,localMatch:true,remoteChecked:false}});
   assert.equal(result.status,rejected?1:0);
+}
+
+const pilotQuiz={title:"First appointment",question:"Which project should we start?",destination:"https://book.example.com/project"};
+async function saveFirstQuiz(page,state) {
+  assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
+  await button(page,"Try a template").click();
+  await button(page,"Use "+pilotQuiz.title).click();
+  const editor=page.getByRole("dialog");
+  await editor.getByLabel("Business name").fill("Northwind Design");
+  await editor.getByLabel("Question",{exact:true}).fill(pilotQuiz.question);
+  await editor.getByLabel("Booking or funnel URL").fill(pilotQuiz.destination);
+  await button(editor,"Save & review credits").click();
+  await button(page,"Resume quiz").waitFor();
+  state.savedQuiz=(await browserRead(page,"/api/workspace")).quizDraft;
+  assert.equal(state.savedQuiz.title,pilotQuiz.title);
+  assert.ok(state.savedQuiz.revision);
+  assert.equal(state.builds,0);
+}
+
+async function verifyFirstBuildChoice(page,state,origin,restart) {
+  await button(page,"Continue on Whop").waitFor();
+  state.paid=true;
+  await button(page,"Refresh purchase").click();
+  await page.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  await restart(state.purchaseId);
+  const prompt=page.getByLabel("Describe your new app"), build=button(page,"Build app");
+  const editor=page.getByRole("dialog"), submit=button(editor,"Build from template");
+  const writes=[], dialogs=[], resume=state.firstBuildChoice==="resume";
+  let accept=false;
+  page.on("request",req=>{
+    if(req.method()==="POST" && req.url()===origin+"/api/workspace/generate") writes.push(req.postDataJSON());
+  });
+  page.on("dialog",dialog=>{
+    dialogs.push(dialog.message());
+    return accept && dialog.type()==="confirm" ? dialog.accept() : dialog.dismiss();
+  });
+  const unchanged=async count=>{
+    assert.equal(dialogs.length,count);
+    assert.match(dialogs.at(-1),/one approved build/i);
+    assert.match(dialogs.at(-1),/saved quiz/i);
+    const home=await browserRead(page,"/api/workspace");
+    assert.deepEqual(home.quizDraft,state.savedQuiz);
+    assert.equal(home.limits.supervised.build,"one");
+    assert.equal(state.builds,0);
+    assert.deepEqual(writes,[]);
+  };
+  if(resume) {
+    await page.setViewportSize({width:390,height:844});
+    await page.emulateMedia({reducedMotion:"reduce"});
+  }
+  await prompt.fill("Garden planner");
+  await button(page,"Resume quiz").waitFor();
+  await page.getByRole("heading",{name:"Continue your quiz",exact:true}).waitFor();
+  await snapshot(page,"agency-saved-choice-"+state.firstBuildChoice);
+  await build.click();
+  await unchanged(1);
+  assert.match(dialogs[0],/new prompt/i);
+  assert.equal(await prompt.inputValue(),"Garden planner");
+  if(resume) {
+    await button(page,"Use "+pilotQuiz.title).click();
+    await editor.getByLabel("Business name").fill("New campaign");
+    const url=editor.getByLabel("Booking or funnel URL");
+    await url.fill("https://book.example.com/new");
+    await submit.click();
+    await unchanged(2);
+    assert.match(dialogs[1],/fresh template/i);
+    assert.equal(await url.inputValue(),"https://book.example.com/new");
+    await button(editor,"Cancel").click();
+    await button(page,"Resume quiz").click();
+    assert.equal(await editor.getByLabel("Question",{exact:true}).inputValue(),pilotQuiz.question);
+    assert.equal(await url.inputValue(),pilotQuiz.destination);
+    await snapshot(page,"agency-saved-choice-resumed");
+    await submit.click();
+  } else {
+    accept=true;
+    await build.click();
+  }
+  await button(page,"View private draft").waitFor();
+  assert.equal(dialogs.length,2);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].draftRevision,resume?state.savedQuiz.revision:undefined);
+  assert.equal(writes[0].setAsideDraftRevision,resume?undefined:state.savedQuiz.revision);
+  const home=await browserRead(page,"/api/workspace");
+  assert.deepEqual(home.quizDraft,resume?undefined:state.savedQuiz);
+  assert.equal(home.limits.supervised.build,"used");
+  assert.equal(state.builds,1);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
 }
 
 async function verifyPilotPayment(page,state,restart,checkBalanceRecovery) {
@@ -6255,7 +6346,7 @@ async function inviteFromPrivateQuiz(owner,origin) {
   }};
 }
 
-async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,scenario,engine=chromium}={}) {
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,firstBuildChoice,scenario,engine=chromium}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
   async function stop() {
@@ -6272,7 +6363,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
   const env={PATH:process.env.PATH,HOME:dir,NEXT_TELEMETRY_DISABLED:"1",OPEN_OVERSKILL_ORIGIN:origin,
     OPEN_OVERSKILL_DATA_DIR:join(dir,"db"), OVERSKILL_LIVE_ENABLED:"0", OVERSKILL_MOCK:"1"};
   const state={calls:[],paid:false,created:0,builds:0,publishes:0, errors:[], status:"contact_sales",subject:"owner",
-    domainCalls:[],trackedReads:0,agencyPilot,declinePublication};
+    domainCalls:[],trackedReads:0,agencyPilot,declinePublication,firstBuildChoice};
   if(fixture) {
     if(creatorUsage) state.meter={spent:0,held:250};
     if(operationReceipts) {
@@ -6884,6 +6975,13 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           }
           await row.getByText("Preview invitation",{exact:true}).click();
         }
+        if(firstBuildChoice) {
+          await button(owner,"Templates").click();
+          await button(owner,"Customize "+pilotQuiz.title).click();
+          await owner.getByLabel("All active creators").check();
+          await button(owner,"Publish template").click();
+          await button(owner,"Edit "+pilotQuiz.title).waitFor();
+        }
         if (firstQuiz) {
           await firstQuiz.finish();
           quizTab=await owner.context().newPage();
@@ -7121,6 +7219,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         const buyer=await browserRead(page,"/api/workspace");
         assert.equal(buyer.quizOnly,undefined);
         assert.deepEqual(buyer.limits.supervised,{checkout:"closed",build:"closed"});
+        if(firstBuildChoice) await saveFirstQuiz(page,state);
         if(restorePilot==="before-payment") {
           assert.equal((await browserRead(page,"/api/workspace/purchases")).purchase,null);
           assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,0);
@@ -7253,6 +7352,11 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           // the current approval was loaded at either viewport size.
           if(stage) await page.locator("#supervised-pilot").waitFor();
         };
+        if(firstBuildChoice) {
+          await verifyFirstBuildChoice(page,state,origin,restart);
+          assert.deepEqual(state.errors,[]);
+          return;
+        }
         await verifyPilotPayment(page,state,restart,!restorePilot);
         if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
@@ -7591,6 +7695,8 @@ test("separate OIDC agency and client, simulated pack, approved qualifier, build
 test("hosted agency behind loopback TLS, OIDC admission, simulated pack, publication, custom domains, restart and two isolated creators",t=>run(t,{fixture:true,campaign:true,hosted:true}));
 test("hosted agency private draft uses separate TLS origins and stops serving after sign-out, retries creator capacity refusals only on click",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true}));
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
+for(const firstBuildChoice of ["resume","prompt"]) test("hosted agency first build choice with a saved quiz · "+firstBuildChoice,t=>
+  run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice}));
 test("hosted agency declined publication keeps the private draft and support guidance after refresh and restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declinePublication:true}));
 test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
 test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));
