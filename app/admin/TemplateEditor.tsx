@@ -3,9 +3,10 @@ import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, Download, 
 import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
 import { brandStyle, quizFragment, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
+import { MembershipReview, useMembershipReview } from "./MembershipReview";
 import s from "./operator.module.css";
 
-type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent };
+type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; followUp?: boolean };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
 type Review = "needed" | "ready" | "changed" | "withdrawn" | "full";
 type Props = {
@@ -176,6 +177,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     ? {content:editorContent(report,initialQuiz), imported:initialQuiz, recipients:undefined}
     : undefined);
   const [preview, showPreview] = useState(report.templates[0]);
+  const membership = useMembershipReview();
+  const reviewing = report.templates.length < 25 && membership.open;
   const [error, setError] = useState("");
   const [accounts, setAccounts] = useState<Accounts & {page:number}>({
     members:report.members, total:report.total, invitations:report.invitations, revision:report.revision, page:0,
@@ -214,14 +217,17 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
     heading.current?.scrollIntoView({block:"nearest", behavior:"instant"});
   }, [editing]);
 
-  function open(source?: ManagedCampaign, initial = example, imported = false) {
+  function open(source?: ManagedCampaign, initial = example, origin?: "import" | "review") {
+    membership.clear();
+    membership.setOpen(false);
     setError("");
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
-    const needsAudience = imported || (!source && !!report.invitations);
-    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null, imported:imported ? initial : undefined });
+    const needsAudience = origin !== undefined || (!source && !!report.invitations);
+    setDraft({ source, content:editorContent(report,initial,source), recipients:needsAudience ? undefined : source?.recipients ?? null,
+      imported:origin === "import" ? initial : undefined, followUp:origin === "review" });
     if (source?.recipients) void browse(0);
-    if (imported) onDirty(true);
+    if (origin) onDirty(true);
     onOpen();
   }
   async function importQuiz(file: File) {
@@ -239,7 +245,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
       const offline = bytes[0] === 0x3c; // Our offline download starts with <!doctype html>.
       // Read text locally. The file never becomes a page, an attachment or a template permission.
       const content = offline ? readOfflineQuizV1(bytes) : parseQuizFile(bytes);
-      open(undefined, content, true);
+      open(undefined, content, "import");
     } catch (e) {
       if (inFlight.current === file) setError(e instanceof QuizValidationError ? e.message : "Couldn’t open this file. Try downloading a fresh copy from Templates.");
     } finally {
@@ -284,8 +290,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
         <div className={s.buttons}>
           <button type="button" className={s.secondary} disabled={busy || reading} aria-label={"Edit "+template.title}
             onClick={()=>open(template)}><Pencil size={14}/> Edit</button>
-          {report.templates.length>1 && <button type="button" aria-label={"Preview "+template.title} aria-pressed={template.id===preview?.id}
-            onClick={()=>showPreview(template)}>Preview</button>}
+          {report.templates.length>1 && <button type="button" aria-label={"Preview "+template.title} aria-pressed={!reviewing && template.id===preview?.id}
+            onClick={()=>{ membership.setOpen(false); showPreview(template); }}>Preview</button>}
           <button type="button" className={s.fileAction} disabled={busy || reading} aria-label={"Download "+template.title}
             onClick={()=>{
               setError("");
@@ -305,9 +311,12 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
           className={s.starter} aria-label={"Customize "+content.title} onClick={()=>open(undefined,content)}>
           <Icon size={19}/><span><strong>Example · {content.title}</strong><small>{description}</small></span><ChevronRight size={16}/>
         </button>)}
+        <MembershipReview state={membership} disabled={busy || reading} onPrepare={content=>open(undefined, content, "review")}/>
       </>}
     </div>
-    <QuizPreview key={preview?.id} content={preview ?? example}/>
+    {reviewing
+      ? membership.quiz && <QuizPreview key={"suggestion-"+membership.quiz.title} content={membership.quiz}/>
+      : <QuizPreview key={preview?.id} content={preview ?? example}/>}
   </section>;
 
   const { source, content, recipients } = draft;
@@ -391,6 +400,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
   }}>
     <fieldset className={s.card} disabled={busy}>
       <h2 tabIndex={-1} ref={heading}>{source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      {draft.followUp && <p className={s.importStatus}>This draft contains only the suggested wording. The review counts have been cleared. Check the visitor preview, then choose who can use the quiz.</p>}
       {draft.imported && <p className={s.importStatus}>Only the quiz wording came over. Your saved brand stays the same. Review each answer for private information and choose an audience. Publishing adds a new template and leaves existing copies alone.
         {quizGuide && <> Match the headline to the quiz in your other tab. For this demo, choose <strong>Selected creators</strong>. Match Bob’s account reference and check only his name. If he just signed in, choose <strong>Refresh accounts</strong>.</>}
       </p>}
@@ -513,7 +523,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, busy, onChange,
         </div>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
-        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged}
+        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged ||
+          (draft.followUp && (recipients === undefined || recipients?.length === 0))}
           aria-details={reviewImport ? "import-review" : showImpact && !unchanged ? "template-review" : undefined}
           aria-describedby={showImpact ? "template-impact" : undefined}>
           {source ? extending ? "Share version "+source.version : "Publish version "+version : "Publish template"}

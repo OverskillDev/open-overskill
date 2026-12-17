@@ -1,0 +1,130 @@
+"use client";
+
+import { useId, useState } from "react";
+import { ChartNoAxesColumn, ChevronDown } from "lucide-react";
+import { reviewMembership } from "@/lib/membership-review";
+import type { CampaignContent } from "@/lib/white-label";
+import operator from "./operator.module.css";
+import s from "./membership-review.module.css";
+
+const labels = ["Leads", "Booked", "Attended", "Joined"];
+const rates = ["Booking rate", "Attendance rate", "Join rate"];
+const losses = ["didn’t book a visit", "booked but didn’t attend", "attended but didn’t join"];
+const empty = () => labels.map(() => "");
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+const percent = (rate: number | null) => rate === null ? "No data" : number.format(rate) + "%";
+type Result = ReturnType<typeof reviewMembership>;
+
+function Counts({ previous = false, values, set, result, disabled }: {
+  previous?: boolean; values: string[]; set: (values: string[]) => void; result: Result; disabled: boolean;
+}) {
+  const message = useId();
+  const problem = values.some(Boolean) && "error" in result ? result : null;
+  return <>
+    <div className={s.fields} role="group" aria-label={previous ? "Previous month" : "This month"}>
+      {labels.map((name, index) => <label key={name}>
+        {previous ? "Previous " + name.toLowerCase() : name}
+        <input inputMode="numeric" autoComplete="off" disabled={disabled}
+          value={values[index]} aria-invalid={problem?.invalid.includes(index) || undefined}
+          aria-describedby={problem ? message : undefined}
+          onChange={event => {
+            const next = values.slice();
+            next[index] = event.currentTarget.value;
+            set(next);
+          }} />
+      </label>)}
+    </div>
+    <div id={message} className={s.error} role="status">{problem?.error}</div>
+  </>;
+}
+
+function Comparison({ current, previous }: { current: Result; previous: Result }) {
+  if ("error" in current || "error" in previous || current.focus === null) return null;
+  // Compare the current bottleneck with the same step, even if the prior month had a different one.
+  const index = current.focus;
+  const from = previous.rates[index], to = current.rates[index];
+  if (from === null || to === null) {
+    return <p>{rates[index]} can’t be compared because one group had nobody at the start of this step.</p>;
+  }
+  const difference = to - from;
+  const magnitude = Math.abs(difference);
+  const points = magnitude < 0.05 ? "less than 0.1" : number.format(magnitude);
+  return <p><strong>{rates[index]}</strong> · {percent(from)} last month → {percent(to)} this month.
+    {" "}{difference === 0 ? "No change." : (difference > 0 ? "Up " : "Down ") + points +
+      (points === "1" ? " percentage point." : " percentage points.")}
+    {" "}The counts alone can’t tell us why.</p>;
+}
+
+export function useMembershipReview() {
+  const [open, setOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [current, setCurrent] = useState(empty);
+  const [previous, setPrevious] = useState(empty);
+  const review = reviewMembership(current);
+  const prior = reviewMembership(previous);
+  const invalidPrevious = comparing && previous.some(Boolean) && "error" in prior;
+  const quiz = !("error" in review) && !invalidPrevious ? review.content : null;
+
+  function clear() {
+    setCurrent(empty());
+    setPrevious(empty());
+    setComparing(false);
+  }
+
+  return {open, setOpen, comparing, setComparing, current, setCurrent, previous, setPrevious, review, prior, quiz, clear};
+}
+
+export function MembershipReview({ state, disabled, onPrepare }: {
+  state: ReturnType<typeof useMembershipReview>;
+  disabled: boolean; onPrepare: (content: CampaignContent) => void;
+}) {
+  const id = useId();
+  const {open, setOpen, comparing, setComparing, current, setCurrent, previous, setPrevious, review, prior, quiz, clear} = state;
+  return <div className={s.review}>
+    <button type="button" className={operator.starter} aria-label="Monthly membership review"
+      aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => setOpen(!open)}>
+      <ChartNoAxesColumn size={19} aria-hidden />
+      <span><strong>Monthly membership review</strong>
+        <small>Find where a gym loses leads and prepare a follow-up quiz.</small></span>
+      <ChevronDown size={16} aria-hidden />
+    </button>
+    <div id={id} hidden={!open} className={s.body}>
+      <p>Review one gym at a time. Follow the same group of leads for 30 days. Count each person once per step.</p>
+      <div className={s.tools}>
+        <button type="button" disabled={disabled} onClick={() => { clear(); setCurrent(["120", "96", "54", "35"]); }}>Load sample counts</button>
+        <button type="button" disabled={disabled} onClick={clear}>Clear counts</button>
+      </div>
+      <Counts values={current} set={setCurrent} result={review} disabled={disabled} />
+      <div aria-live="polite" aria-atomic="true">
+        {!("error" in review) && <div className={s.result}>
+          {review.focus !== null ? <>
+            <small>Largest drop by headcount</small>
+            <strong>{review.loss.toLocaleString("en-US")} {losses[review.focus]}.</strong>
+          </> : <strong>{review.counts[0] ? "Everyone joined." : "No leads to review."}</strong>}
+          <dl>{rates.map((name, index) => <div key={name}>
+            <dt>{name}</dt>
+            <dd>{review.counts[index + 1]} of {review.counts[index]} · <b>{percent(review.rates[index])}</b></dd>
+          </div>)}</dl>
+          <p>{review.advice}</p>
+        </div>}
+      </div>
+      <button type="button" className={s.compare} aria-expanded={comparing} aria-controls={id + "-previous"}
+        disabled={disabled} onClick={() => setComparing(!comparing)}>
+        Compare previous month <ChevronDown size={15} aria-hidden />
+      </button>
+      <div id={id + "-previous"} hidden={!comparing}>
+        <p>Use the same gym and a full 30 days of follow-up for last month’s leads.</p>
+        <Counts previous values={previous} set={setPrevious} result={prior} disabled={disabled} />
+        <div aria-live="polite">{comparing && <Comparison current={review} previous={prior} />}</div>
+      </div>
+      <div className={s.prepare}>
+        {quiz && <strong>{quiz.question}</strong>}
+        <small id={id + "-scope"}>Counts stay in this tab. Clear them before switching gyms. Only sample quiz wording goes into a new draft. No client is selected and nothing is shared.</small>
+        <button type="button" className={operator.cta} disabled={disabled || !quiz}
+          aria-describedby={id + "-scope"} onClick={() => { if (quiz) onPrepare(quiz); }}>
+          Prepare follow-up quiz
+        </button>
+      </div>
+    </div>
+  </div>;
+}
