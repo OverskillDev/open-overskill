@@ -4232,6 +4232,8 @@ async function verifyPairedImport(owner,_,origin,_open,state) {
   await button(owner,"Builder").click();
   await choose([brand,quiz]);
   await checkDraft(review,"Copy of "+content.title);
+  await owner.getByText(/has the same wording/).waitFor();
+  assert.equal(await owner.getByRole("region",{name:"Ready to share"}).count(),0);
   await button(owner,"Cancel").click();
   await button(owner,"Import quiz").waitFor();
   const after=await read();

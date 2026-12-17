@@ -212,6 +212,16 @@
 .tabs button:focus-visible,.shell .quiz button:focus-visible,.audience input:focus-visible,.quizRow textarea:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .libraryEntry { border-top:1px solid var(--border); margin-top:22px; padding-top:20px; }
 .libraryEntry .buttons { margin-top:12px; }
+.shell .libraryQuestion { margin-top:4px; color:var(--foreground); font-size:14px; }
+.nameNote,.reviewCopy,.libraryEntry { overflow-wrap:anywhere; }
+.nameNote { margin-top:16px; font-size:14px; }
+.nameAction { display:flex; align-items:center; flex-wrap:wrap; gap:0 12px; }
+.shell .nameAction .inline { min-height:44px; margin:0; text-decoration:underline; text-underline-offset:3px; }
+.shell .nameAction .inline:disabled { opacity:.65; cursor:default; text-decoration:none; }
+.nameAction button:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+.shell .nameAction small { margin:0; }
+.reviewCopy { padding:12px 0; border-bottom:1px solid var(--border); margin-bottom:8px; }
+.reviewCopy div { margin-top:4px; }
 .quizLink:empty { display:none; }
 .quizLink { flex-basis:100%; grid-column:1 / -1; min-width:0; overflow-wrap:anywhere; }
 .quizLink small { margin-top:0; }
