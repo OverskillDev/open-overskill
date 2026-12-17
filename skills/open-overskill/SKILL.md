@@ -85,6 +85,8 @@ For a returning buyer, read **Help a paying client return** in `SETUP_WITH_AN_AG
 
 **First build declined** confirms no new app. **Check your first build** means the result is unknown. Suggest **Refresh saved apps**. Never retry or pay again. Direct the client to **Review receipt** (or **Review credits** if no order is listed) and **Get billing help** through their agency. Keep private details out of agent prompts.
 
+If **Keep your app idea** appears, tell the client to use **Copy app idea** or **Show text** in the original tab before reloading or signing out. Never ask for the text or include it in agent prompts or support messages. Only the client should copy it somewhere private.
+
 For **Payment reversed** or a refund question, read **Help a client after a payment reversal** in `WHITE_LABEL.md`. Explain how the client can share the matching order details privately with the agency through **Help**. Keep real client data out of AI chats and agent tools.
 
 Return the local URLs, restart command, brand saved or preserved, quiz result, and evidence for both clients. Separate working offline features from simulated identity, AI and publication. Never enroll, connect accounts, charge, send messages, change DNS or launch. The paid pilot is closed.

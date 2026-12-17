@@ -704,6 +704,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         const before = previous.limits.supervised;
         return { ...previous, limits: { ...previous.limits, supervised: {
           ...(latest.restored || before.restored ? {restored:true as const} : {}),
+          ...(latest.buildDeclined || before.buildDeclined ? {buildDeclined:true as const} : {}),
           checkout: before.checkout === "used" ? "used" : latest.checkout,
           build: before.build === "used" ? "used" : latest.build,
           continuation: latest.continuation?.stage === before.continuation?.stage &&
@@ -1386,6 +1387,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         }
         return;
       }
+      // A post-dispatch refusal spends the pilot approval, even for a 402.
+      // Keep the form locked until the server has checked this attempt.
+      if (supervised && !ref.appId && error instanceof RequestError && error.code === "build_rejected") {
+        await refreshLimits();
+        if (!mounted.current || customerIdRef.current !== customerId) return;
+        setCampaign(null);
+        requestAnimationFrame(() => document.getElementById("first-build-result")?.focus());
+        return;
+      }
       void refreshLimits();
       if (accessRefusal(error)) return;
       if (!details && activeApp && error instanceof RequestError && error.status === 409 && error.code === "workspace_changed") {
@@ -1561,6 +1571,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const libraryFull = !!limits && limits.apps >= limits.appLimit;
   const firstApp = Boolean(workspace && workspace.apps.length === 0);
   const pilotBuildUsed = Boolean(supervised && (supervised.build === "used" || !firstApp || limits?.apps));
+  // The list may be older than the limits, e.g. a build from another tab.
+  // Only the host's refusal record can distinguish a decline from missing data.
+  const missingPilotApp = supervised?.build === "used" && firstApp && !activeApp;
+  const declinedFirstBuild = missingPilotApp && supervised.buildDeclined === true && limits?.apps === 0;
   const settledPack = !unverifiedReturn && purchaseLoaded && !purchaseError && !purchaseUncertain &&
     purchase?.readAvailable && purchase.purchaseStatus === "completed" && purchase.creditsGranted;
   const pilotPaid = settledPack && !purchaseLoading;
@@ -1585,7 +1599,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const restricted = actionsOnHold || (workspace?.provisioned && !workspace.credential?.expired && ((pilotBuildUsed && !pilotEdit) || dailyFull || (!activeApp && libraryFull)));
   // A positive balance alone never releases a supervised build. Saving a
   // template and reviewing an existing order remain independent of approval.
-  const pilotOrderStarted = Boolean(supervised && (purchase || purchaseWriting || purchaseUncertain || supervised.checkout === "used"));
+  const pilotOrderStarted = Boolean(supervised && (pilotBuildUsed || purchase || purchaseWriting || purchaseUncertain || supervised.checkout === "used"));
   const pilotBuildAllowed = !supervised || (!restoredPilot && pilotPaid && (pilotEdit ? !limitsLoading :
     supervised.build === "one" && !activeApp && !pilotBuildUsed));
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
@@ -1671,7 +1685,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // the backup. Only a successful empty read can establish the latter.
   const emptyRestoredHistory = restoredPilot && purchaseLoaded && purchase === null &&
     !purchaseReadUnavailable && !purchaseUncertain && !purchaseWriting && !purchaseLoading && !unverifiedReturn;
-  const checkoutHeld = (restoredPilot || actionsOnHold || supervised?.checkout === "closed" || purchase?.checkoutPaused) && purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending";
+  const checkoutHeld = (restoredPilot || pilotBuildUsed || actionsOnHold || supervised?.checkout === "closed" || purchase?.checkoutPaused) && purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending";
   const checkoutUrl = purchase?.checkoutState === "open" && purchase.purchaseStatus === "pending" && !checkoutHeld && !checkingReturnedOrder && !limitsLoading && !purchase.creditsGranted && !purchaseReadUnavailable && !unverifiedReturn ? safeCheckoutUrl(purchase.checkoutUrl) : null;
   const pilotOrderAllowed = !supervised || (!restoredPilot && supervised.checkout === "one" && !pilotOrderStarted && !limitsLoading);
   // The same order can still settle after the buyer closes Whop or signs
@@ -1737,6 +1751,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     target: "_blank", rel: "noopener noreferrer",
     title: "Opens in a new tab so your draft stays here.",
   } : {};
+  const buildSupport = missingPilotApp && showWorkspaceTools && !restoredPilot && !actionsOnHold &&
+    !unverifiedReturn && !uncertainWrite && !reviewRequired;
+  const hasOrderPanel = Boolean(purchase || purchaseUncertain || purchaseError || !purchaseLoaded);
   const pilotNotice = restoredPilot ? <section id="supervised-pilot" className={styles.restriction} role="status">
     <ShieldCheck size={19} aria-hidden="true" />
     <div className={styles.heldRequest}>
@@ -1745,7 +1762,32 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
       <p>Check saved work and receipts with your agency. Recent changes may be missing.</p>
       <a href="/help#restored-pilot" {...helpProps}>Recovery help <ArrowUpRight size={13} aria-hidden="true" /></a>
     </div>
-  </section> : supervised && !setupHeld && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
+  </section> : buildSupport ? <section id="supervised-pilot" className={styles.restriction} role="status" aria-labelledby="first-build-result">
+    <CircleAlert size={19} aria-hidden="true" />
+    <div className={styles.heldRequest}>
+      <h2 id="first-build-result" tabIndex={-1}>{declinedFirstBuild ? "First build declined" : "Check your first build"}</h2>
+      <p>{declinedFirstBuild ? "No app was created. Your one build request was used."
+        : "Your one build request was used. Refresh saved apps to check for a result."} Don’t pay or submit again. Ask your agency to review the original receipt and your balance.</p>
+      {declinedFirstBuild && !onAccountPage && prompt.trim() && <KeepAppIdea idea={prompt} />}
+      <div className={styles.limitActions}>
+        <button type="button" className={styles.refreshLimits} disabled={busy} onClick={() => {
+          showAccount();
+          requestAnimationFrame(() => {
+            const target = document.getElementById("purchase-heading") ?? balancePanel.current;
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: "start" });
+          });
+        }}>
+          <Coins size={14} aria-hidden="true" />{hasOrderPanel ? "Review receipt" : "Review credits"}
+        </button>
+        <a href="/help#build-declined-help" {...helpProps}>Get billing help <ArrowUpRight size={13} aria-hidden="true" /></a>
+        {onAccountPage && <button type="button" className={styles.refreshLimits} disabled={busy} onClick={() => {
+          dashboard();
+          void load("apps");
+        }}><RefreshCw size={14} aria-hidden="true" />Refresh saved apps</button>}
+      </div>
+    </div>
+  </section> : supervised && !missingPilotApp && !setupHeld && !activeApp?.deployIssue && !reviewOnHold && !actionsOnHold && !workspace?.credential?.expired && !unverifiedReturn &&
     <section id="supervised-pilot" data-compact={onAccountPage || undefined} className={styles.restriction} role="status">
       <ShieldCheck size={19} aria-hidden="true" />
       <div>
@@ -1921,15 +1963,16 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             currentCheck?.remaining ? `Checked ${currentCheck.checked} apps. Refresh again to check more.` :
             pendingApps ? "Refresh to check progress. This won’t start another build or publication." :
             currentCheck?.checked ? "Status updated. Open an app to see the result." :
+            missingPilotApp ? "No app is listed here. Refresh checks for saved work without starting another build." :
             demo && workspace.apps.length ? "Open a saved app to see your local demo." :
             restricted ? "Open an app to review your saved work." : "Come back to an idea and keep going."}
         </p>
       </div>
       <button className={styles.checkApps} aria-label="Refresh saved apps" onClick={() => void load("apps")} disabled={busy}>
-        <RefreshCw aria-hidden="true" className={checkingApps ? styles.spinner : undefined} size={15} /> Refresh
+        <RefreshCw aria-hidden="true" className={checkingApps ? styles.spinner : undefined} size={15} /> {missingPilotApp ? "Refresh saved apps" : "Refresh"}
       </button>
     </div>
-    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span key={cardStatus(app)} className={styles.statusPill} data-working={hasPendingProgress(app)}>{cardStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
+    {workspace.apps.length ? <div className={styles.appsGrid}>{workspace.apps.map((app, index) => <button className={styles.appCard} key={app.id} onClick={() => void openApp(app)} disabled={busy}><div className={styles.appArtwork} data-tone={index % 3}><div className={styles.artworkWindow}><div><span /><span /><span /></div><Globe2 size={28} /><span /><span /></div><span className={styles.appOpen}>Open app <ArrowUpRight size={15} /></span></div><div className={styles.appCardBody}><div><h3>{app.name}</h3><ArrowUpRight size={16} /></div><p>{app.prompt}</p><div><span key={cardStatus(app)} className={styles.statusPill} data-working={hasPendingProgress(app)}>{cardStatus(app)}</span><time dateTime={app.updatedAt}>{relativeDate(app.updatedAt)}</time></div></div></button>)}</div> : !missingPilotApp && <div className={styles.emptyApps}><div><Folder size={23} /></div><h3>Your next idea belongs here.</h3><p>{supervised ? "Your app will appear here after an approved build." : "Build your first app above. It will be saved here so you can return, edit and publish."}</p></div>}
   </>;
 
   if (retiringTo) return <main role="status">Session ended. <a href={retiringTo}>Return to the workspace</a></main>;
@@ -2017,7 +2060,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   : <span>{demo ? "Demo workspace" : "Personal workspace"}</span>)}
               </div>
             </div>
-            {showWorkspaceTools && <>{!quizOnly && !restoredPilot && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
+            {showWorkspaceTools && <>{!quizOnly && !restoredPilot && !missingPilotApp && <button className={styles.newButton} onClick={dashboard} disabled={busy || cannotCreate}><Plus size={17} /> New app</button>}
             <nav className={styles.navigation} aria-label="Workspace">
               <button aria-current={!showCredits ? "page" : undefined} onClick={dashboard} disabled={busy}><LayoutGrid size={17} /> Your apps <span>{workspace.apps.length}</span></button>
               <button aria-current={showCredits ? "page" : undefined} onClick={showAccount} disabled={busy}><Coins size={17} /> Credits & account</button>
@@ -2164,7 +2207,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   <a className={styles.billingHelp} href="/help#restored-pilot" {...helpProps}>Get billing help <ArrowUpRight size={14} aria-hidden="true" /></a>
                 </div>
               </section>}
-              {!demo && (purchase || purchaseUncertain || purchaseError || !purchaseLoaded) && <div className={styles.purchaseCard}>
+              {!demo && hasOrderPanel && <div className={styles.purchaseCard}>
               <section aria-labelledby="purchase-heading">
                 <div className={styles.purchaseHeading}>
                   <span className={styles.packIcon} aria-hidden="true">
@@ -2203,7 +2246,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                       balancePanel.current?.scrollIntoView({block:"start"});
                     }}>View balance</button>}
                   {!resumedOrder && purchaseRefresh}
-                  <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"} {...helpProps}>Get billing help <ArrowUpRight size={14}/></a>
+                  {(!buildSupport || needsPaymentCheck) && <a className={styles.billingHelp} href={needsPaymentCheck ? "/help#payment-pending" : "/help"} {...helpProps}>Get billing help <ArrowUpRight size={14}/></a>}
                 </div>
                 {purchase && !purchaseWriting && <BillingSupport key={workspace.user.id + purchase.id + purchase.receiptId}
                   accountId={workspace.user.id} order={purchase}/>}
@@ -2219,7 +2262,9 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                     <LimitCount label="Saved apps" count={limits.apps} maximum={limits.appLimit} />
                     <LimitCount label="Build requests today" count={limits.builds} maximum={limits.dailyLimit} />
                   </div>
-                  {restoredPilot ? <p>These counts come from the backup. Remaining capacity cannot reopen builds here.</p> : supervised ? <p>The pilot permits one initial build. Any follow-up needs separate approval. A request limit does not cap the cost.</p>
+                  {restoredPilot ? <p>These counts come from the backup. Remaining capacity cannot reopen builds here.</p>
+                    : buildSupport ? <p>Even if today’s count is zero, your pilot build request has been used. The daily reset won’t restore it.</p>
+                    : supervised ? <p>The pilot permits one initial build. Any follow-up needs separate approval. A request limit does not cap the cost.</p>
                     : <p>New builds and edits each count once. Your daily count resets <time dateTime={limits.resetsAt}>{resetLabel(limits.resetsAt)}</time>.</p>}
                   <p>Unconfirmed requests still count. These limits are separate from your credits.</p>
                   <BuildActivity key={workspace.user.id + limits.resetsAt + limits.builds} read={readActivity} />
@@ -2446,6 +2491,43 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         </div>
       </>}
   </main>;
+}
+
+// A different tab or template may have used the attempt. Offer only the
+// local composer text. Never reconstruct the request from a receipt.
+function KeepAppIdea({ idea }: { idea: string }) {
+  const [visible, setVisible] = useState(false);
+  const [notice, setNotice] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  function selectText() {
+    field.current?.focus();
+    field.current?.select();
+  }
+  useLayoutEffect(() => { if (visible) selectText(); }, [visible]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(idea);
+      setNotice("App idea copied. Paste it somewhere private.");
+    } catch {
+      setNotice("Automatic copy is unavailable. Copy the selected text manually.");
+      if (visible) selectText();
+      else setVisible(true);
+    }
+  }
+  return <div className={styles.keepIdea}>
+    <strong>Keep your app idea</strong>
+    <p id="idea-help">This text is only in this tab. Copy it before reloading, leaving or signing out.</p>
+    <div className={styles.limitActions}>
+      <button type="button" className={styles.secondaryButton} onClick={copy}>
+        <Copy size={14} aria-hidden />Copy app idea
+      </button>
+      <button type="button" className={styles.refreshLimits} aria-expanded={visible}
+        onClick={() => { setNotice(""); setVisible(!visible); }}>{visible ? "Hide text" : "Show text"}</button>
+    </div>
+    {visible && <textarea ref={field} rows={4} readOnly autoComplete="off" spellCheck={false}
+      aria-label="App idea in this tab" aria-describedby="idea-help" value={idea} />}
+    <span role="status">{notice}</span>
+  </div>;
 }
 
 function SupervisedCheckout({ idea, hasEdits, resumed, loading, onContinue }: {

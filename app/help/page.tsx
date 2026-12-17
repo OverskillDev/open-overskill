@@ -92,6 +92,14 @@ export default function Help() {
       <p>Don’t pay again. Refresh the original purchase. If anything looks wrong, contact your agency privately with the account and receipt references before buying another pack. The balance alone cannot tell you whether a payment was refunded.</p>
       <p>Any amount still below zero reduces the credits available from a later pack. Ask your agency to check unexpected usage first.</p>
     </section>
+    <section className={s.section} id="build-declined-help" tabIndex={-1}>
+      <h2>I paid for credits but have no app</h2>
+      <p>Open <strong>Your apps</strong> and choose <strong>Refresh saved apps</strong>. If you see <strong>Check your first build</strong>, the builder hasn’t confirmed what happened. An empty list alone doesn’t mean the request failed.</p>
+      <p>If you see <strong>Keep your app idea</strong> in the original tab, choose <strong>Copy app idea</strong> and paste it somewhere private. Use <strong>Show text</strong> to copy it manually. Reloading, closing the tab or signing out clears that text. Your receipt can’t restore it.</p>
+      <p><strong>First build declined</strong> means the supervised request used its one attempt and created no app. Don’t submit again or buy another pack. The build result doesn’t confirm a charge or a refund.</p>
+      <p>Check <strong>Credits &amp; account</strong> for your balance and the original receipt. Contact your agency privately with the message you saw and the approximate time and time zone. If the receipt is missing, keep your original confirmation. Leave payment details, codes and private links out of agent chats.</p>
+      <a className={s.inline} href="/workspace"><ArrowLeft size={15}/> Return to your workspace</a>
+    </section>
     <section className={s.section} id="build-stopped-help" tabIndex={-1}>
       <h2>My build failed or was cancelled</h2>
       <p>If your supervised build stopped, the request used its approval. Buying another pack won’t restart it. Keep the original app and leave the request as it is.</p>

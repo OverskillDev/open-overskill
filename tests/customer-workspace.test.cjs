@@ -5429,6 +5429,33 @@ test('agency pilot exposes the current approval after a receipt refresh and refu
   assert.equal(calls.builds.length,0);
 });
 
+for (const status of [402,422]) {
+  test('agency first-build decline persists only for the buyer after a '+status+' refusal',async t=>{
+    const {buyer,peer,db,allowBuild,build,limits,latest,calls,receipt} = supervisedAgency(t,true);
+    await allowBuild();
+    const requestId = crypto.randomUUID();
+    let writes=0;
+    provider.generate=async()=>{writes++;return {ok:false,status,json:{}}};
+    const failed = await build(buyer,{requestId});
+    const error=await failed.json();
+    assert.equal(failed.status,status);
+    assert.equal(error.code,'build_rejected');
+    assert.doesNotMatch(JSON.stringify(error),/before submitting again/);
+    assert.equal(db.declinedBuild(buyer.user.id,requestId),null);
+    assert.equal((await limits()).supervised.buildDeclined,true);
+    restartStore(db);
+    const home=await (await homeRoute.GET(buyer.req)).json();
+    assert.equal(home.apps.length,0);
+    assert.deepEqual(home.limits.supervised,{checkout:'used',build:'used',buildDeclined:true});
+    assert.ok(!JSON.stringify(home.limits).includes(requestId));
+    assert.equal('buildDeclined' in (await limits(peer)).supervised,false);
+    assert.equal((await latest()).receiptId,receipt.id);
+    await supervisedRefusal(build(),'build');
+    assert.equal(writes,1);
+    assert.equal(calls.orders.length,1);
+  });
+}
+
 for(const terminal of ['accepted','rejected']) {
   test('agency pilot keeps the single Lite attempt spent across a lost reply and '+terminal+' receipt',async t=>{
     const {generationBody,payloadHash}=require(path.join(out,'operation-receipt.js'));
@@ -5469,13 +5496,15 @@ for(const terminal of ['accepted','rejected']) {
     };
     assert.equal((await read(peer)).status,404);
     assert.equal((await (await read()).json()).state,'held');
+    assert.equal('buildDeclined' in (await limits()).supervised,false);
     assert.equal((await (await read()).json()).state,terminal);
     assert.equal(reads,2);
     restartStore(persistence.getCustomerStore());
     const check=await limits();
     assert.equal(check.builds,0);
     assert.equal(check.apps,terminal==='accepted'?1:0);
-    assert.deepEqual(check.supervised,{checkout:'used',build:'used'});
+    assert.deepEqual(check.supervised,{checkout:'used',build:'used',...(terminal==='rejected' && {buildDeclined:true})});
+    assert.equal('buildDeclined' in (await limits(peer)).supervised,false);
     await supervisedRefusal(build(),'build');
     await supervisedRefusal(build(peer),'build');
     assert.equal(calls.orders.length,1);

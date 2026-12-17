@@ -441,6 +441,10 @@ For the current order choose **Refresh purchase**. Once the receipt shows **Paym
 
 **Keep an unsent idea before checkout.** In the supervised pilot, Whop opens in this tab. If you see **Keep your unsent work**, choose **Copy app idea** and paste the wording somewhere private. If copying fails, go to **Your apps** and copy it there. For unsent edits, open each app and copy its text separately. A saved quiz stays in your workspace.
 
+**Keep your idea if the first build is declined.** Return to **Your apps** in the original tab. Under **Keep your app idea**, choose **Copy app idea** and paste it somewhere private. If copying is unavailable, choose **Show text**, copy the selected text yourself, then **Hide text**. This is what you typed in this tab. A different tab or a quiz may have used the request. The receipt cannot restore this text after you reload, leave or sign out.
+
+**First build declined** means no app was created. **Check your first build** means the outcome is still unknown. In either case, use **Refresh saved apps**, then **Review receipt** or **Review credits** and **Get billing help**. Ask the agency to check your original order and balance. Don’t submit again or buy another pack.
+
 Return to **Credits & account**. Confirm that you’re ready to leave only after keeping what you need. Copying text does not send a build, start a payment or confirm that an order is unpaid. If you already paid or you’re unsure, choose **Refresh purchase** on the original receipt. Don’t pay again.
 
 **The first payment check failed after returning from Whop.** Keep the original workspace tab open. Choose **Check original order** to read the existing receipt. This never opens a checkout. If the page says **Check your payment reference**, confirm the original buyer’s account. If the receipt is missing or still unavailable, give your agency the time of the attempt privately. Leave old payment links closed.

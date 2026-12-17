@@ -1873,6 +1873,182 @@ async function verifyPilotPayment(page,state,restart,checkBalanceRecovery) {
   }
 }
 
+async function verifyDeclinedFirstBuild(page,state,origin,restart) {
+  await page.setViewportSize({width:390,height:844});
+  const initial=await browserRead(page,"/api/workspace");
+  const {purchase:order}=await browserRead(page,"/api/workspace/purchases");
+  assert.deepEqual(initial.limits.supervised,{checkout:"used",build:"one"});
+  assert.equal(order.receiptId,state.purchaseId);
+  assert.equal(order.purchaseStatus,"completed");
+  assert.equal(order.creditsGranted,true);
+  const idea="  Garden planner\nFor the whole family.  ";
+  const marker="For the whole family.";
+  const copied=()=>page.evaluate(()=>window.copiedIdeas);
+  const writes=[], exposed=[];
+  const observe=req=>{
+    const path=new URL(req.url()).pathname;
+    if(req.url().includes(encodeURIComponent(marker)) ||
+      (path!=="/api/workspace/generate" && req.postData()?.includes(marker))) exposed.push(path);
+    if(path.startsWith("/api/workspace/") && req.method()!=="GET") writes.push(path);
+  };
+  const notice=page.locator("#supervised-pilot");
+  const review=button(notice,"Review receipt");
+  const dashboard=async()=>{
+    await notice.getByRole("heading",{name:"First build declined",exact:true}).waitFor();
+    await page.getByRole("heading",{name:/^Your apps\s*0$/}).waitFor();
+    await review.waitFor();
+    assert.match(await notice.innerText(),/No app was created/);
+    assert.doesNotMatch(await page.locator("main").innerText(),/Further edits|before submitting again|Your next idea belongs here/i);
+    assert.equal(await page.getByLabel("Describe your new app").count(),0);
+    assert.equal(await button(page,"Build app").count(),0);
+    const home=await browserRead(page,"/api/workspace");
+    assert.equal(home.user.id,initial.user.id);
+    assert.deepEqual(home.apps,[]);
+    assert.equal(home.limits.apps,0);
+    assert.equal(home.limits.builds,0);
+    assert.deepEqual(home.limits.supervised,{checkout:"used",build:"used",buildDeclined:true});
+    assert.equal((await browserRead(page,"/api/workspace/credits")).balance.credits,1000);
+  };
+  const receipt=async()=>{
+    await review.click();
+    const card=receiptCard(page);
+    await card.getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+    await card.getByText(order.receiptId,{exact:true}).waitFor();
+    await button(card,"Refresh purchase").click();
+    await button(card,"Refresh purchase").and(page.locator(":enabled")).waitFor();
+    assert.equal(await whopLinks(page).count(),0);
+    for(const label of ["Build your first app","Buy existing pack","Continue on Whop"])
+      assert.equal(await button(page,label).count(),0,label);
+    const {purchase}=await browserRead(page,"/api/workspace/purchases");
+    assert.equal(purchase.id,order.id);
+    assert.equal(purchase.receiptId,order.receiptId);
+    assert.equal(purchase.purchaseStatus,"completed");
+    assert.equal(purchase.checkoutUrl,null);
+    assert.equal(purchase.creditsGranted,true);
+    await card.scrollIntoViewIfNeeded();
+  };
+  page.context().on("request",observe);
+  try {
+    state.declineFirstBuild=true;
+    await page.evaluate(()=>{
+      window.copiedIdeas=[];
+      navigator.clipboard.writeText=async text=>{window.copiedIdeas.push(text);};
+    });
+    await page.getByLabel("Describe your new app").fill(idea);
+    const [reply]=await Promise.all([
+      page.waitForResponse(r=>r.url()===origin+"/api/workspace/generate" && r.request().method()==="POST"),
+      button(page,"Build app").click(),
+    ]);
+    assert.equal(reply.status(),402);
+    assert.equal((await reply.json()).code,"build_rejected");
+    await dashboard();
+    await notice.scrollIntoViewIfNeeded();
+    await snapshot(page,"agency-first-build-declined-phone");
+    const copy=button(notice,"Copy app idea");
+    const field=notice.getByLabel("App idea in this tab",{exact:true});
+    const absent=async()=>{
+      assert.equal(await copy.count(),0);
+      assert.equal(await field.count(),0);
+      assert.ok(!await page.evaluate(s=>document.body.innerText.includes(s),marker));
+    };
+    assert.equal(await copy.count(),1);
+    assert.deepEqual(await copied(),[]);
+    assert.equal(await field.count(),0);
+    await copy.click();
+    await notice.getByText(/App idea copied/).waitFor();
+    assert.deepEqual(await copied(),[idea]);
+    assert.equal(await field.count(),0);
+    await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error("Unavailable");};});
+    await copy.click();
+    await field.waitFor();
+    assert.equal(await field.inputValue(),idea);
+    assert.ok(await field.evaluate(t=>t.readOnly && document.activeElement===t && t.selectionStart===0 && t.selectionEnd===t.value.length));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(await copied(),[idea]);
+    await snapshot(page,"manual-copy-phone");
+    await button(notice,"Hide text").click();
+    assert.equal(await field.count(),0);
+    await page.setViewportSize({width:1360,height:900});
+    await button(notice,"Show text").focus();
+    await page.keyboard.press("Enter");
+    await field.waitFor();
+    assert.equal(await field.inputValue(),idea);
+    await snapshot(page,"manual-copy-desktop");
+    await page.setViewportSize({width:390,height:844});
+    const help=notice.getByRole("link",{name:"Get billing help",exact:true});
+    assert.equal(await help.getAttribute("href"),"/help#build-declined-help");
+    const [guide]=await Promise.all([page.waitForEvent("popup"),help.click()]);
+    try {
+      await guide.setViewportSize(page.viewportSize());
+      await guide.waitForURL(origin+"/help#build-declined-help");
+      const section=guide.locator("#build-declined-help");
+      await section.waitFor();
+      assert.match(await section.innerText(),/receipt/i);
+      await section.scrollIntoViewIfNeeded();
+      await snapshot(guide,"agency-first-build-declined-help-phone");
+    } finally { await guide.close(); }
+    await receipt();
+    await absent();
+    await snapshot(page,"agency-first-build-declined-receipt-phone");
+    await button(notice,"Refresh saved apps").click();
+    await dashboard();
+
+    assert.equal(await field.count(),0);
+    await button(notice,"Show text").click();
+    assert.equal(await field.inputValue(),idea);
+    assert.ok(!await page.evaluate(s=>JSON.stringify([localStorage,sessionStorage,history.state]).includes(s),marker));
+    assert.deepEqual(exposed,[]);
+    await page.reload();
+    await dashboard();
+    await absent();
+
+    // The same spent approval must still permit a read-only return on the original disk.
+    await restart(order.receiptId,{},"offer_stage_used");
+    await dashboard();
+    await absent();
+    await button(page,"Refresh saved apps").click();
+    await dashboard();
+    await receipt();
+
+    // Model an older response with the same paid receipt and spent attempt,
+    // but no refusal evidence. Never alter the actual hosted journal.
+    const workspaceURL=origin+"/api/workspace";
+    const purchaseURL=workspaceURL+"/purchases";
+    const home=await browserRead(page,"/api/workspace");
+    const payment=await browserRead(page,"/api/workspace/purchases");
+    delete home.limits.supervised.buildDeclined;
+    delete payment.supervised.buildDeclined;
+    const older=route=>route.request().method()==="GET"
+      ? route.fulfill({json:route.request().url()===workspaceURL?home:payment})
+      : route.continue();
+    await page.route(workspaceURL,older);
+    await page.route(purchaseURL,older);
+    try {
+      await Promise.all([page.waitForResponse(purchaseURL),page.reload()]);
+      await notice.getByRole("heading",{name:"Check your first build",exact:true}).waitFor();
+      await page.getByRole("heading",{name:/^Your apps\s*0$/}).waitFor();
+      assert.doesNotMatch(await notice.innerText(),/First build declined|No app was created/i);
+      assert.equal(await button(page,"Build app").count(),0);
+      await absent();
+      await review.waitFor();
+      await notice.scrollIntoViewIfNeeded();
+      await snapshot(page,"agency-first-build-without-proof-phone");
+    } finally {
+      await page.unroute(workspaceURL,older);
+      await page.unroute(purchaseURL,older);
+    }
+    await button(page,"Refresh saved apps").click();
+    await dashboard();
+    assert.deepEqual(exposed,[]);
+    assert.deepEqual(writes,["/api/workspace/generate"]);
+    assert.equal(state.calls.filter(p=>p==="generation_queue/creator_operation_v1").length,1);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+    assert.equal(state.operations.size,0);
+    assert.equal(state.builds,0);
+    assert.equal(state.publishes,0);
+  } finally { page.context().off("request",observe); }
+}
+
 function signedPilotBackup(command,env,dir) {
   const archive=join(dir,"archive");
   const saved=JSON.parse(execFileSync(process.execPath,[...command,"backup",archive],{env,encoding:"utf8"}));
@@ -6650,7 +6826,7 @@ async function inviteFromPrivateQuiz(owner,origin) {
   }};
 }
 
-async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declinePublication=false,promptCheckout=false,firstBuildChoice,scenario,engine=chromium}={}) {
+async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipts=false,creatorUsage=false,privateDraft=false,agencyPilot=false,restorePilot=false,declineFirstBuild=false,declinePublication=false,promptCheckout=false,firstBuildChoice,scenario,engine=chromium}={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),"white-label-browser-")));
   let server,browser;
   async function stop() {
@@ -6880,6 +7056,15 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
             Object.assign(state.meter,{held:state.builds?740:300,running:true});
           }
           if(operationReceipts) {
+            if(state.declineFirstBuild) {
+              assert.ok(agencyPilot && req.headers["idempotency-key"]);
+              assert.equal(body.prompt,"Garden planner\nFor the whole family.");
+              assert.equal(body.ai_model,"overskill-lite");
+              assert.equal(body.thinking_effort,"low");
+              assert.equal(body.required_preview,"inline_v1");
+              assert.equal(body.required_model_policy,"lite_low_v1");
+              return send({error:"declined"},402);
+            }
             state.builds++;
             if(state.draft) state.draft.jobId="job"+state.builds;
             return acceptOperation(req,res,state,state.builds===1?"build":"edit",body,appId);
@@ -7666,8 +7851,9 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           assert.deepEqual(state.errors,[]);
           return;
         }
-        await verifyPilotPayment(page,state,restart,!restorePilot);
-        if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
+        await verifyPilotPayment(page,state,restart,!restorePilot && !declineFirstBuild);
+        if(declineFirstBuild) await verifyDeclinedFirstBuild(page,state,origin,restart);
+        else if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
           await verifyPrivateDraft(page,state,origin,open);
           const releaseRef=await verifyPilotContinuation(page,state,origin,restart);
@@ -8013,6 +8199,7 @@ test("hosted agency protects an unsent first prompt before leaving for checkout"
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
 for(const firstBuildChoice of ["resume","prompt"]) test("hosted agency first build choice with a saved quiz · "+firstBuildChoice,t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice}));
+test("hosted agency first build declined keeps the original receipt and approval spent on a phone after restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declineFirstBuild:true}));
 test("hosted agency declined publication keeps the private draft and support guidance after refresh and restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declinePublication:true}));
 test("hosted agency signed restore preserves the funded workspace but retires access and approvals",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"funded"}));
 test("hosted agency signed restore reopens the original private app but retires edit approval",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"app"}));

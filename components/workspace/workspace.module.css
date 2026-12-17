@@ -399,6 +399,31 @@
 .purchaseCard .purchaseFootnote { font-size: 11px; margin-top: 12px; }
 .purchaseActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 19px; }
 .purchaseActions > a, .purchaseActions > button { font-size: 12px; }
+.keepIdea {
+  margin: 14px 0 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.keepIdea button { min-height: 44px; font-size: 13px; }
+.keepIdea textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--foreground);
+  background: var(--background);
+  resize: vertical;
+}
+.keepIdea textarea:focus { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.keepIdea [role=status]:not(:empty) { display: block; margin-top: 8px; }
 .unsentCheckout {
   flex: 1 0 100%;
   min-width: 0;
@@ -413,7 +438,7 @@
 .unsentCheckout [role=status]:not(:empty) { display: block; margin-top: 8px; font-size: 13px; line-height: 1.5; }
 .unsentCheckout .paymentCheck { margin-top: 6px; }
 @media (prefers-reduced-motion: no-preference) {
-  .unsentCheckout [role=status]:not(:empty) { animation: workspaceReveal var(--duration-quick) var(--ease-smooth-out) both; }
+  .keepIdea [role=status]:not(:empty), .unsentCheckout [role=status]:not(:empty) { animation: workspaceReveal var(--duration-quick) var(--ease-smooth-out) both; }
 }
 .paymentCheck { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; line-height: 1.5; cursor: pointer; }
 .paymentCheck input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent-strong); }

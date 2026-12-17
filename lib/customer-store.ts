@@ -639,6 +639,12 @@ export class CustomerStore {
     const state = this.pilotToken(id,offer.stage) ? "used" as const : "one" as const;
     return {stage:offer.stage,appId:app.id,expectedJobId:app.jobId,state};
   }
+  // An absent app could also mean the app list is stale. Only a recorded
+  // first-build refusal for this client confirms that the request failed.
+  private declinedFirstBuild(id: string) {
+    return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='declined_builds'").get() &&
+      !!this.db.prepare("SELECT 1 FROM declined_builds WHERE user_id=? AND local_app IS NULL LIMIT 1").get(id);
+  }
   private pilotLimits(id: string): WorkspaceLimits["supervised"] {
     if (!this.pilot) return;
     const offer = this.approvedOffer(id);
@@ -650,6 +656,7 @@ export class CustomerStore {
       ...(this.restoredPilot && {restored:true as const}),
       checkout: order ? "used" : offer && !offer.receiptId ? "one" : "closed",
       build: attempted ? "used" : funded && !offer.stage ? "one" : "closed",
+      ...(attempted && !this.restoredPilot && this.declinedFirstBuild(id) && {buildDeclined:true as const}),
       ...(continuation && {continuation}),
     };
   }

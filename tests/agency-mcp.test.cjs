@@ -351,6 +351,7 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
       assert.match(guide, /Payment pending.*open link after payment was submitted.*Refresh purchase.*unsure.*leave checkout closed.*Get billing help.*Only the buyer.*Never check that box or open checkout/);
       assert.match(guide, /Review receipt.*Review credits.*no order is listed/);
       assert.match(guide, /First build declined.*no new app.*Check your first build.*result is unknown.*Refresh saved apps/);
+      assert.match(guide, /Keep your app idea.*Copy app idea.*Show text.*original tab.*Never ask for the text/);
       assert.match(guide, /(?:Don’t|Never) retry or pay again.*Review receipt.*Get billing help.*agency.*out of agent prompts/);
     }
     assert.match(help, /Review updated quiz.*Links by answer.*Reuse a saved button.*Cancel.*Replace saved quiz.*Leave that choice to the client.*private links out of agent tools/);

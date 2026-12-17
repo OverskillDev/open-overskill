@@ -771,7 +771,9 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     if (!result.ok && [400, 401, 402, 403, 404, 405, 422, 429].includes(result.status) &&
         consistentRefusal(pending, key, result.json)) {
       db.releaseBuild(user.id, reservation.day, pending);
-      throw new PilotError(result.status, "build_rejected", "Overskill declined this build. Check your workspace access and available credits before submitting again.");
+      throw new PilotError(result.status, "build_rejected", db.supervised
+        ? "This request was declined and used the approved attempt. Keep your receipt and contact your agency. Don’t pay or submit again."
+        : "Overskill declined this build. Check your workspace access and available credits before submitting again.");
     }
     const jobId = typeof result.json.job_id === "string" && result.json.job_id.length > 0 && result.json.job_id.length <= 160
       ? result.json.job_id : Number.isSafeInteger(result.json.message_id) && Number(result.json.message_id) > 0 ? String(result.json.message_id) : null;
