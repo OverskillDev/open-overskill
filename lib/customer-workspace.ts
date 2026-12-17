@@ -4,6 +4,7 @@ import { getCustomerStore, type CustomerRecord, type CustomerApp, type CustomerP
 import { acceptCreatorProvision, requireCurrentCreatorCredential, creatorCredentialExpiry } from "./creator-provisioning";
 import { checkCreatorWrite, creatorBuilderAccess, isOperator, type BuilderAccess } from "./operator";
 import { builderConfig } from "./builder-config";
+import { parseTracker, trackerPreview, trackerStart } from "./tracker-demo";
 import { demoResponse, exampleBuild, examplePreview } from "./example-preview";
 import { buildBrief, campaignRequestText, personalization, quizDraftPersonalization, visibleTemplate, type Personalization } from "./campaigns";
 import { campaignPreview } from "./campaign-preview";
@@ -96,6 +97,7 @@ export function publicWorkspaceApp(app: CustomerApp) {
       ? { ...message, content: campaignRequestText(message.content, campaign) }
       : message) : app.messages;
   const payload = { id: app.id, name: app.name, prompt: app.prompt, jobId: app.jobId,
+    ...(app.simulated && app.demoExample?.id === "tracker" && {tracker:true as const}),
     ...(app.campaign ? { campaign: app.campaign } : {}),
     ...(privateDrafts() ? {privatePreview:true} : {}),
     status: hidePreview && app.status?.app ? {...app.status,app:{...app.status.app,preview_url:null}} : app.status,
@@ -442,6 +444,7 @@ export async function readWorkspaceApp(user: CustomerRecord, id: string) {
       { id: 1, role: "user", content: app.prompt, status: "completed", thinking_status: null, flow: [], created_at: app.updatedAt, updated_at: app.updatedAt },
       { id: 2, role: "assistant", content: status.status !== "completed" ? "Preparing a sample preview to demonstrate the build experience."
         : app.campaign ? "Try an answer in the quiz, then check the booking or funnel link. Use Edit campaign to change this demo. Chat requests are saved without generating changes."
+        : app.demoExample?.id === "tracker" ? "Try the checkboxes in the preview. Edit tracker changes your copy. Reuse tracker prepares the steps for another client. This demo uses no AI or credits."
         : demoResponse(app), status: status.status, thinking_status: null, flow: [], created_at: app.updatedAt, updated_at: app.updatedAt },
     ] };
     if (!db.compareAndSwapApp(user.id, original, app)) app = ownedApp(user, id);
@@ -690,6 +693,12 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   if (existing && (existing.submissionState !== "confirmed" || ["queued", "processing"].includes(existing.status?.status || "queued"))) {
     throw new PilotError(409, "build_in_progress", "Wait for this build to finish, or refresh its current state before editing.");
   }
+  const editingTracker = existing?.demoExample?.id === "tracker";
+  const wantsTracker = user.mode === "demo" && (editingTracker || requestText?.startsWith(trackerStart));
+  const tracker = wantsTracker ? parseTracker(requestText ?? "") : null;
+  if (wantsTracker && (!tracker || (existing && !editingTracker))) {
+    throw new PilotError(400, "invalid_tracker", "Start a new tracker or edit an existing tracker. Keep the first line, Client and Title (60 characters combined), then add 2 to 6 different steps starting with a dash and a space. Use plain text up to 90 characters per step.");
+  }
   checkPracticeLinks(user, custom ?? existing?.campaign);
   const session = workspaceSession(user);
   if (db.supervised) {
@@ -744,7 +753,7 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
   const prompt = requestText ?? `${existing ? "Update" : "Create"} ${campaign!.title} for ${campaign!.business}.`;
   const localId = existing?.id || randomUUID();
   const time = now();
-  const name = campaign ? `${campaign.business} · ${campaign.title}`.slice(0, 64) : existing?.name || prompt.replace(/\s+/g, " ").slice(0, 64);
+  const name = tracker ? `${tracker.client} · ${tracker.title}` : campaign ? `${campaign.business} · ${campaign.title}`.slice(0, 64) : existing?.name || prompt.replace(/\s+/g, " ").slice(0, 64);
   // Capture the same operator for the reserved intent and the submitted turn.
   const partner = user.mode === "live" ? livePartnerSlug() :
     process.env.OVERSKILL_PARTNER_SLUG || "open-overskill";
@@ -775,7 +784,8 @@ export async function generateWorkspaceApp(req: Request, user: CustomerRecord, i
     // Use the settings captured with this build. Reading today's settings
     // when rendering would silently change a previously published preview.
     const {settings} = reservation;
-    app = { ...app, ...exampleBuild(existing, prompt),
+    const example = tracker ? {demoExample:{id:"tracker", edited:!!existing}} : exampleBuild(existing, prompt);
+    app = { ...app, ...example,
       ...(settings ? {demoBrand: {name:settings.name, mark:settings.mark}} : {}),
       appId: existing?.appId || `demo-${localId}`, jobId: `demo-${randomUUID()}`, submissionState: "confirmed", operationToken: undefined };
     app.status = { job_id: app.jobId, app_id: app.appId, status: "queued", progress: 0, message: "Starting sample preview", app: null, started_at: time, completed_at: null };
@@ -905,6 +915,7 @@ export function demoPreview(user: CustomerRecord, id: string, published = false)
     : saved.status?.status === "completed" ? demoSnapshot(user, saved) : undefined;
   if (user.mode !== "demo" || !saved.simulated || !app?.jobId) throw new PilotError(404, "preview_unavailable", "Demo preview unavailable.");
   if (app.campaign) return campaignPreview(app.campaign, app.demoBrand?.name);
+  if (app.demoExample?.id === "tracker") return trackerPreview(app.prompt, app.demoBrand?.name);
   const example = examplePreview(app, app.demoBrand?.name, app.demoBrand?.mark);
   if (example) return example;
   const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

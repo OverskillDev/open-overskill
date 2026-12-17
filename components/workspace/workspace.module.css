@@ -1148,3 +1148,11 @@
 @media (prefers-reduced-motion: no-preference) {
   .waitingQuiz label { transition: background-color var(--duration-quick) ease-in-out, border-color var(--duration-quick) ease-in-out; }
 }
+
+.trackerActions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.trackerActions button { background:var(--background); border:1px solid var(--border); border-radius:10px; color:var(--accent-strong); padding:10px 12px; min-height:44px; font-size:13px; transition:background-color 150ms ease-out; }
+.trackerActions button:hover:not(:disabled), .trackerActions button[aria-expanded=true] { background:var(--muted); }
+.trackerActions > div { width:100%; min-width:0; }
+.trackerActions p { font-size:13px; line-height:1.5; margin:4px 0 8px; }
+.trackerActions textarea { display:block; width:100%; color:var(--foreground); background:var(--background); padding:10px; font-size:14px; line-height:1.5; border:1px solid var(--border); border-radius:10px; resize:vertical; }
+@media (prefers-reduced-motion:reduce) { .trackerActions button { transition:none; } }

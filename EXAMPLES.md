@@ -91,6 +91,19 @@ In the free local demo, use the **First appointment** template as a starting poi
 
 Each sample is part of the local preview. To send real visitors to your client’s own form, calendar or funnel, [replace the sample links and verify the destination](WHITE_LABEL.md#verify-where-leads-arrive).
 
+## Reuse an agency progress tracker
+
+One agency runs the builder. Its customers adapt the agency’s method in separate workspaces. A gym member would use the resulting checklist. A member does not need a builder. This exercise uses the [installed local demo](#start-a-clean-demo) and fictional names.
+
+1. **Agency owner** — [set the builder name once](#run-an-agency-with-two-clients) as Alice. Give the two sample clients the same starting steps. In this demo the steps travel as text. There is no shared tracker library or automatic assignment.
+2. **Cedar Fitness** — as Bob, open [the workspace](http://127.0.0.1:3577/workspace), create a demo workspace if prompted and choose **Progress tracker → Build app**. Check the last step first. Complete the list and choose **Start again**. Use **Publish demo → Open demo** to inspect the private copy.
+3. **Repeat for a second account** — choose **Reuse tracker**. Copy the selected text. The client field changes to *Sample Client*. Check the title and steps yourself for client details before sharing. As Cara in a separate browser profile, paste it into a new app, replace *Sample Client* with *Peak Athletics*, then build. No permissions, checkmarks, or future changes pass between accounts.
+4. **Customize the second copy** — choose **Edit tracker**. Change a step to *Meet the swim coach*. Keep the opening line and the Client and Title fields (60 characters combined). Use 2–6 different steps of up to 90 characters each, each starting with a dash and a space. Choose **Send app changes**. Check the new preview and publish the demo again. Bob’s copy stays the same.
+
+Try the same exercise as an academy licensing a course to instructors. Replace the gym steps with *Pick a lesson*, *Run a practice session* and *Review learner feedback*. Ask whether instructors would update their own copies next month or simply want a finished link.
+
+**What persists?** The local builder saves the app and the last published version. Checkmarks reset on reload. The demo link works only in the creator’s session. This exercise uses a fixed format, simulated generation and no AI credits. It sends no member data to a CRM and makes no live site, booking or payment.
+
 ## Run a monthly membership review
 
 Suppose your agency helps gyms turn inquiries into memberships. Each month you review one gym’s numbers, choose one change to try and give that gym its own follow-up quiz. You run the builder. The gym controls its copy. Visitors see the quiz.

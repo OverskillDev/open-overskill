@@ -9,7 +9,7 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'open-overskill-workspace-'));
 fs.symlinkSync(path.join(root, 'node_modules'), path.join(out, 'node_modules'), 'dir');
-for (const name of ['agency-preview', 'agency-logo', 'app-domain-records', 'app-domains', 'draft-origin', 'operation-receipt', 'operator', 'white-label', 'campaigns', 'quiz-template', 'quiz-starters', 'campaign-preview', 'customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config', 'showcase', 'example-preview', 'overskill', 'mock-engine']) {
+for (const name of ['agency-preview', 'agency-logo', 'app-domain-records', 'app-domains', 'draft-origin', 'operation-receipt', 'operator', 'white-label', 'campaigns', 'quiz-template', 'quiz-starters', 'campaign-preview', 'customer-store', 'customer-auth', 'customer-configuration', 'customer-workspace', 'customer-purchases', 'pilot-security', 'creator-provisioning', 'credit-account', 'builder-config', 'showcase', 'example-preview', 'tracker-demo', 'overskill', 'mock-engine']) {
   const source = fs.readFileSync(path.join(root, 'lib', `${name}.ts`), 'utf8');
   // Keep the real provisioning adapter separate while other tests stub the service boundary.
   const dest = name === 'overskill' ? 'provision-adapter.js' : `${name}.js`;
@@ -5098,6 +5098,129 @@ const previewRoute = workspaceRoute('apps/[id]/preview');
 const demoPage = (person,id,query='') => previewRoute.GET(
   new Request(origin+'/api/workspace/apps/'+id+'/preview'+query,{headers:{cookie:person.cookie}}),
   {params:Promise.resolve({id})});
+
+const trackerBrief = 'Build a progress tracker.\nClient: Cedar Fitness\nTitle: First week\n- Choose a class\n- Meet your coach\n- Pack your kit';
+
+test('a progress tracker uses the agency brand and keeps both demo views private to the client', async () => {
+  const owner = await demo('alice'), client = await demo('bob'), other = await demo('cara');
+  await admin(owner.req, owner.user, { action: 'settings', revision: 0, settings: { ...sample, name: 'Pine & Ash' } });
+  const response = await postBuild(client, { prompt: trackerBrief });
+  assert.equal(response.status, 202);
+  const { app } = await response.json();
+  assert.equal(app.simulated, true);
+  assert.equal(app.name, 'Cedar Fitness · First week');
+  assert.equal((await demoPage(client, app.id)).status, 404);
+  await complete(client.user, app.id);
+  const preview = await demoPage(client, app.id);
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('content-security-policy'), /sandbox/);
+  const html = await preview.text();
+  assert.match(html, /<h1\b[^>]*>First week<\/h1>/);
+  for (const text of ['Cedar Fitness', 'Choose a class', 'Meet your coach', 'Pack your kit',
+    'Pine &amp; Ash', 'Powered by Overskill', '0 of 3 complete', 'All steps complete', 'Start again']) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.equal(html.match(/<input\b[^>]*type="checkbox"/g)?.length, 3);
+  assert.doesNotMatch(html, /<script|\son\w+=|https?:|Prefer clean forms|help@example/i);
+  const receipt = await workspace.deployWorkspaceApp(client.req, client.user, app.id, app.jobId);
+  assert.equal(receipt.deployState, 'demo');
+  assert.equal(receipt.publishedUrl, '/api/workspace/apps/' + app.id + '/preview?published=1');
+  assert.equal(await (await demoPage(client, app.id, '?published=1')).text(), html);
+  for (const query of ['', '?published=1']) {
+    for (const person of [owner, other, { cookie: '' }]) {
+      const denied = await demoPage(person, app.id, query);
+      assert.equal(denied.status, person.cookie ? 404 : 401);
+      assert.doesNotMatch(await denied.text(), /Cedar Fitness|First week|Meet your coach/);
+    }
+  }
+});
+
+test('a revised progress tracker survives restart without replacing the published version until approved', async () => {
+  const client = await demo('bob');
+  const prompt = trackerBrief.replace('\n- Pack your kit', '');
+  const original = await workspace.generateWorkspaceApp(client.req, client.user, { prompt });
+  const { id } = original;
+  await complete(client.user, id);
+  await workspace.deployWorkspaceApp(client.req, client.user, id, original.jobId);
+  const published = () => workspace.demoPreview(client.user, id, true);
+  const first = published();
+  assert.match(first, /0 of 2 complete/);
+  const revision = trackerBrief.replace('First week', 'Second week') + '\n- Warm up\n- Cool down\n- Stretch';
+  const response = await postBuild(client, { appId: id, expectedJobId: original.jobId, prompt: revision });
+  assert.equal(response.status, 202);
+  const { app } = await response.json();
+  assert.equal(app.id, id);
+  assert.notEqual(app.jobId, original.jobId);
+  assert.equal(published(), first);
+  const edited = await complete(client.user, id);
+  assert.equal(edited.name, 'Cedar Fitness · Second week');
+  assert.equal(edited.unpublishedChanges, true);
+  const db = restartStore(persistence.getCustomerStore());
+  const saved = db.getApp(client.user.id, id);
+  assert.equal(saved.demoExample.id, 'tracker');
+  assert.equal(saved.prompt, revision);
+  assert.equal(saved.demoPublication.prompt, prompt);
+  const latest = workspace.demoPreview(client.user, id);
+  assert.match(latest, /0 of 6 complete/);
+  assert.match(latest, /Stretch/);
+  assert.doesNotMatch(latest, /First week/);
+  await assert.rejects(workspace.deployWorkspaceApp(client.req, client.user, id, original.jobId),
+    e => e.code === 'stale_publication');
+  assert.equal(published(), first);
+  await workspace.deployWorkspaceApp(client.req, client.user, id, app.jobId);
+  assert.equal(published(), latest);
+});
+
+test('invalid progress tracker briefs leave saved work, published snapshots and build limits unchanged', async () => {
+  const client = await demo('bob');
+  const db = persistence.getCustomerStore();
+  const app = await workspace.generateWorkspaceApp(client.req, client.user, { prompt: trackerBrief });
+  await complete(client.user, app.id);
+  await workspace.deployWorkspaceApp(client.req, client.user, app.id, app.jobId);
+  const before = db.listApps(client.user.id);
+  const limits = db.workspaceLimits(client.user.id);
+  for (const prompt of [
+    trackerBrief.replace('Title: ', ''),
+    trackerBrief.split('\n').slice(0, 4).join('\n'),
+    trackerBrief + '\n- Warm up\n- Cool down\n- Stretch\n- Rest',
+    trackerBrief.replace('Cedar Fitness', 'secret:fixture-only'),
+    trackerBrief.replace('First week', 'https://example.com'),
+    trackerBrief.replace('Cedar Fitness', 'C'.repeat(31)).replace('First week', 'T'.repeat(30)),
+    trackerBrief.replace('Pack your kit', 'Meet your coach'),
+    trackerBrief.replace('Pack your kit', 'A'.repeat(91)),
+  ]) {
+    for (const target of [{}, { appId: app.id, expectedJobId: app.jobId }]) {
+      const response = await postBuild(client, { ...target, prompt });
+      assert.equal(response.status, 400);
+      const error = await response.json();
+      assert.equal(error.code, 'invalid_tracker');
+      assert.doesNotMatch(JSON.stringify(error), /fixture-only|example\.com/);
+    }
+  }
+  assert.deepEqual(db.listApps(client.user.id), before);
+  assert.deepEqual(db.workspaceLimits(client.user.id), limits);
+});
+
+test('progress tracker edits cannot convert an existing app or switch the tracker to another template', async () => {
+  const owner = await demo('alice'), client = await demo('bob');
+  const [template] = (await admin(owner.req, owner.user, publishQuiz(0, [client.user.id]))).templates;
+  const campaign = params(template);
+  const db = persistence.getCustomerStore();
+  for (const initial of [{ prompt: 'Plan an open house' }, { prompt: examples[0].prompt }, { campaign }, { prompt: trackerBrief }]) {
+    const app = await workspace.generateWorkspaceApp(client.req, client.user, initial);
+    await complete(client.user, app.id);
+    const original = db.getApp(client.user.id, app.id);
+    const changes = initial.prompt === trackerBrief
+      ? [{ prompt: 'Add a photo' }, { prompt: examples[0].prompt }, { campaign }]
+      : [{ prompt: trackerBrief }];
+    for (const change of changes) {
+      const response = await postBuild(client, { appId: app.id, expectedJobId: app.jobId, ...change });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).code, 'invalid_tracker');
+      assert.deepEqual(db.getApp(client.user.id, app.id), original);
+    }
+  }
+});
 
 test('the saved builder name belongs to each local version, including after a rebrand and restart', async()=>{
   const owner=await demo('alice'), client=await demo('bob');

@@ -7,6 +7,7 @@ import {
   CircleAlert, Code2, Coins, Copy, Folder, Globe2, LayoutGrid, Loader2, LogOut,
   MessageSquare, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
+import { trackerExample, trackerStart } from "@/lib/tracker-demo";
 import { examples } from "@/lib/showcase";
 import { BrandMark, BrandName } from "@/components/BrandMark";
 import { brandStyle, quizFragment, type Brand, type CampaignCopy, type CampaignTemplate, type WorkspaceLimits } from "@/lib/white-label";
@@ -35,6 +36,7 @@ type WorkspaceApp = {
   receiptCheck?: "build" | "edit" | "deploy";
   campaign?: CampaignCopy;
   privatePreview?: true;
+  tracker?: true;
 };
 type BuilderAccess = "active" | "inactive" | "unknown";
 type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput;
@@ -1544,8 +1546,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
 
   function dashboard() { selectionRef.current += 1; setActiveApp(null); setView("apps"); setError(""); setPollError(""); setAppLoading(false); }
   const demo = workspace?.mode === "demo";
-  const demoIdeas = examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
-    .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name));
+  const demoIdeas = [...examples.map((item, index) => ({...item, icon: [Code2, Folder, LayoutGrid][index]}))
+    .sort((a,b) => Number(b.name === brand.name) - Number(a.name === brand.name)),
+    {title:"Progress tracker", prompt:trackerExample, icon:Check}];
+  const customDemoPrompt = demo && !!prompt && !demoIdeas.some(idea => idea.prompt === prompt);
   const suggestion = demo && activeApp?.simulated && !activeApp.campaign
     ? examples.find(item => item.title === activeApp.name && item.prompt === activeApp.prompt)
     : undefined;
@@ -2401,6 +2405,11 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   {activeApp.messages.length ? activeApp.messages.map(message => <Message assistant={brand.assistant} key={message.id} message={message} busy={isBuilding} />) : <div className={styles.userMessage}><span>YOU</span><p>{activeApp.prompt}</p></div>}
                   {isBuilding && <div className={styles.buildProgress} role="status"><Loader2 size={16} className={styles.spinner} /><span>{activeApp.status?.message || "Your app is taking shape…"}</span></div>}
                 </div>
+                {demo && activeApp.tracker && !restricted && <TrackerActions key={activeApp.jobId} prompt={activeApp.prompt}
+                  disabled={busy || isBuilding || appLoading} drafting={!!editPrompt} onEdit={() => {
+                    setEditPrompt(activeApp.prompt);
+                    document.getElementById("edit-prompt")?.focus();
+                  }} />}
                 {suggestion && <button className={styles.demoEdit} type="button" aria-label="Try example edit"
                   disabled={!!editPrompt || busy || isBuilding || appLoading} onClick={()=>{
                     setEditPrompt(suggestion.edit);
@@ -2411,8 +2420,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   {editDraft && !appLoading && editDraft.jobId !== activeApp.jobId &&
                     <p role="status" className={styles.reviewNote}>This app changed since you started typing. Review the latest preview before sending your edit.</p>}
                   <textarea id="edit-prompt" value={editPrompt} onChange={event => setEditPrompt(event.target.value)}
-                    placeholder={activeApp.campaign ? demo ? "Try a simulated chat edit…" : "Make the quiz answers easier to read on a phone…" : "Make the heading larger and the header green…"}
-                    maxLength={10000} rows={3} disabled={busy || isBuilding || appLoading} />
+                    placeholder={activeApp.tracker ? "Choose Edit tracker to load all the steps…" : activeApp.campaign ? demo ? "Try a simulated chat edit…" : "Make the quiz answers easier to read on a phone…" : "Make the heading larger and the header green…"}
+                    maxLength={10000} rows={activeApp.tracker && editPrompt ? 7 : 3} disabled={busy || isBuilding || appLoading} />
                   {!demo && <p id="edit-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
                   <div><span>{demo ? "Simulated edit" : "Powered by Overskill"}</span>
                     <button aria-label="Send app changes" aria-describedby={demo ? undefined : creditBlock ? "credit-block edit-cost" : "edit-cost"} type="submit" disabled={!editPrompt.trim() || !canEdit}>{action === "generate" ? <Loader2 size={17} className={styles.spinner} /> : <ArrowUp size={17} />}</button>
@@ -2476,7 +2485,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               {savedQuiz}
               <form className={styles.newComposer} onSubmit={generate}>
                 <label className={styles.visuallyHidden} htmlFor="new-app-prompt">Describe your new app</label>
-                <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={3} maxLength={10000} disabled={busy} />
+                <textarea ref={promptRef} id="new-app-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="An app for my business that…" rows={demo && prompt.startsWith(trackerStart) ? 7 : 3} maxLength={10000} disabled={busy} />
+                {demo && prompt.startsWith(trackerStart) && <p className={styles.inlineNote}>Use fictional names. Keep the first line, Client and Title. Add 2–6 different steps, each starting with a dash and a space. This demo turns your wording into a checklist without AI.</p>}
                 {!demo && <p id="build-cost" className={styles.inlineNote}>{generationCostNotice}</p>}
                 <div className={styles.composerFooter}><span><Sparkles size={14} />{demo ? "Local demo · simulated generation" : "Powered by Overskill"}</span>
                   <button className={styles.primaryButton} type="submit" aria-describedby={demo ? undefined : creditBlock ? "credit-block build-cost" : "build-cost"} disabled={!prompt.trim() || busy || !canGenerate}>{action === "generate" ? <Loader2 size={16} className={styles.spinner} /> : <ArrowUp size={16} />}{action === "generate" ? "Starting…" : "Build app"}</button>
@@ -2484,7 +2494,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </form>
               {creditReminder}
               {!supervised && !canGenerate && !uncertainWrite && !reviewRequired && !restricted && <div className={styles.inlineNote}>{creditLoading ? "Checking your workspace credits…" : <FundingNextStep funding={funding} showPackOffers={showPackOffers} disabled={busy} onAccount={showAccount} onRefresh={() => void refreshCredits()} />}</div>}
-              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
+              {!restricted && <div className={styles.ideas}>{(demo ? demoIdeas : ideas).map(idea => <button key={idea.title} onClick={() => { setPrompt(idea.prompt); promptRef.current?.focus(); }} disabled={busy || customDemoPrompt}><idea.icon size={14} />{idea.title}<Plus size={13} /></button>)}</div>}
               </>}
               {(!restricted || (canManageQuiz && !quiz)) && <CampaignLibrary demo={demo} quizOnly={quizOnly}
                 showWaitingExample={Boolean(quizOnly && canManageQuiz && firstApp && !quiz && !quizLink && !campaign &&
@@ -2597,6 +2607,28 @@ function SupervisedCheckout({ idea, hasEdits, resumed, loading, onContinue }: {
 
 function ErrorNotice({ message, onRefresh }: { message: string; onRefresh: () => void }) {
   return <div className={styles.error} role="alert"><CircleAlert size={17} /><span>{message}</span><button onClick={onRefresh}><RefreshCw size={13} />Refresh state</button></div>;
+}
+
+function TrackerActions({ prompt, drafting, disabled, onEdit }: {
+  prompt: string; drafting: boolean; disabled: boolean; onEdit: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const copy = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (open) {
+      copy.current?.focus();
+      copy.current?.select();
+    }
+  }, [open]);
+  return <div className={styles.trackerActions}>
+    <button type="button" disabled={disabled || drafting} onClick={onEdit}>Edit tracker</button>
+    <button type="button" disabled={disabled} aria-expanded={open} onClick={() => setOpen(!open)}>Reuse tracker</button>
+    {open && <div>
+      <p>Copy the saved wording into a new app. Replace Sample Client and check the title and steps for client details before sharing. No access or checkmarks transfer.</p>
+      <textarea aria-label="Reusable tracker prompt" ref={copy} readOnly rows={6}
+        value={prompt.replace(/^Client: .*$/m, "Client: Sample Client")} />
+    </div>}
+  </div>;
 }
 
 function Message({ message, busy, assistant }: { assistant: string; message: ChatMessage; busy: boolean }) {
