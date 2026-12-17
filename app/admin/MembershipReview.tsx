@@ -82,7 +82,7 @@ function TrackerChoice({ quiz, stage, disabled, prepare }: {
   const id = useId();
   const [answer, setAnswer] = useState("");
   const tracker = answer ? visitTracker(stage, Number(answer)) : null;
-  return <div className={s.tracker}>
+  return <div className={s.option}>
     <strong>Give clients a checklist</strong>
     <small>Choose an example reply to see the steps a visitor could follow.</small>
     <label htmlFor={id}>Sample answer</label>
@@ -107,9 +107,43 @@ function TrackerChoice({ quiz, stage, disabled, prepare }: {
   </div>;
 }
 
-export function MembershipReview({ state, disabled, onPrepare, onTracker, trackersFull }: {
+type Revision = { id: string; title: string; client: string; version: number };
+
+function RevisionChoice({ items, quiz, disabled, prepare }: {
+  items: Revision[]; quiz: CampaignContent; disabled: boolean; prepare: (id: string, quiz: CampaignContent) => void;
+}) {
+  const id = useId();
+  const [selected, select] = useState("");
+  const item = items.find(option => option.id === selected);
+  return <div className={s.option}>
+    <strong>Update one client’s quiz</strong>
+    <small id={id+"-hint"}>Choose a quiz shared with just one client. They can review the wording before replacing a saved quiz. Built apps stay unchanged.</small>
+    <label htmlFor={id}>Quiz to revise</label>
+    <div className={s.choice}>
+      <select id={id} value={selected} disabled={disabled} aria-describedby={id+"-hint"}
+        onChange={event => select(event.currentTarget.value)}>
+        <option value="">Choose a client and quiz</option>
+        {items.map(option => <option key={option.id} value={option.id}>
+          {option.client} · {option.title} · v{option.version}
+        </option>)}
+      </select>
+      <ChevronDown size={16} aria-hidden />
+    </div>
+    <div role="status">{item && <div className={s.steps} key={item.id}>
+      <strong>Version {item.version} → {item.version + 1}</strong>
+      <small>Review <bdi>{item.title}</bdi> for <bdi>{item.client}</bdi>. Only this client will see the update.</small>
+    </div>}</div>
+    <button type="button" className={operator.secondary} disabled={disabled || !item}
+      onClick={() => { if (item) prepare(item.id, quiz); }}>
+      Prepare revision
+    </button>
+  </div>;
+}
+
+export function MembershipReview({ state, disabled, onPrepare, revisions, onRevise, onTracker, trackersFull }: {
   state: ReturnType<typeof useMembershipReview>;
   disabled: boolean; onPrepare?: (content: CampaignContent) => void;
+  revisions: Revision[]; onRevise: (id: string, quiz: CampaignContent) => void;
   onTracker?: TrackerAction; trackersFull: boolean;
 }) {
   const id = useId();
@@ -153,11 +187,14 @@ export function MembershipReview({ state, disabled, onPrepare, onTracker, tracke
       </div>
       <div className={s.prepare}>
         {quiz && <strong>{quiz.question}</strong>}
-        <small id={id + "-scope"}>Preparing a draft clears both months. Only sample wording carries over. No client is selected and nothing is shared.</small>
+        <small id={id + "-scope"}>Preparing a draft clears the counts for both months. You’ll confirm the audience before sharing anything.</small>
         {onPrepare && <button type="button" className={operator.cta} disabled={disabled || !quiz}
           aria-describedby={id + "-scope"} onClick={() => { if (quiz) onPrepare(quiz); }}>
           Prepare follow-up quiz
         </button>}
+        {open && quiz && revisions.length > 0 && <RevisionChoice
+          key={[...current, ...previous, comparing].join("/")} items={revisions} quiz={quiz}
+          disabled={disabled} prepare={onRevise} />}
         {open && onTracker && quiz && !("error" in review) && review.focus !== null &&
           (trackersFull ? <small>Tracker library full. Withdraw a tracker in Trackers to make room.</small> :
             <TrackerChoice key={[...current, ...previous, comparing].join("/")} quiz={quiz}
