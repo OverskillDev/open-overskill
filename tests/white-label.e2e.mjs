@@ -1324,7 +1324,12 @@ function acceptOperation(req,res,state,kind,body,appId) {
     } else assert.deepEqual(body,{track_deployment:true});
   } else {
     assert.equal(body.app_id??null,target);
-    if(state.firstBuildChoice==="resume") {
+    if(state.firstBuildChoice==="refresh") {
+      assert.equal(kind,"build");
+      const copy=JSON.parse(body.prompt.split("\n").at(-1));
+      assert.equal(copy.question,pilotQuiz.revised);
+      assert.equal(copy.destination,"https://book.example.com/new-project");
+    } else if(state.firstBuildChoice==="resume") {
       assert.ok(["build","edit"].includes(kind));
       const copy=JSON.parse(body.prompt.split("\n").at(-1));
       assert.equal(copy.question,kind==="build"?pilotQuiz.question:pilotQuiz.revised);
@@ -1475,6 +1480,90 @@ async function verifyProtectedBrief(page,prompt) {
   }
 }
 
+async function verifyQuizApproval(page,state,origin,restart) {
+  await page.setViewportSize({width:390,height:844});
+  await button(page,"Resume quiz").click();
+  const editor=page.getByRole("dialog");
+  const submit=button(editor,"Build from template"), refresh=button(editor,"Refresh approval");
+  const question=editor.getByLabel("Question",{exact:true}), url=editor.getByLabel("Booking or funnel URL");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await question.inputValue(),pilotQuiz.question);
+  assert.equal(await url.inputValue(),pilotQuiz.destination);
+  await question.fill(pilotQuiz.revised);
+  const unsaved="https://book.example.com/new-project";
+  await url.fill(unsaved);
+  const writes=[];
+  page.on("request",r=>{if(r.method()!=="GET") writes.push([r.method(),new URL(r.url()).pathname]);});
+  async function unchanged() {
+    assert.equal(await question.inputValue(),pilotQuiz.revised);
+    assert.equal(await url.inputValue(),unsaved);
+    assert.deepEqual(writes,[]);
+    assert.equal(state.builds,0);
+    assert.equal(state.publishes,0);
+    assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+    assert.deepEqual((await browserRead(page,"/api/workspace")).quizDraft,state.savedQuiz);
+  }
+  assert.ok(await submit.isDisabled());
+  await submit.scrollIntoViewIfNeeded();
+  await snapshot(page,"agency-quiz-awaiting-approval");
+  assert.ok(await refresh.isVisible(),"A funded client needs to check approval without closing the quiz");
+  assert.ok((await refresh.boundingBox()).height>=44);
+  assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  const read=path=>page.waitForResponse(r=>r.url()===origin+"/api/workspace"+path && r.request().method()==="GET" && r.ok());
+  const check=async expected=>{
+    const [access,receipt]=await Promise.all([read("?view=access"),read("/purchases"),read("/credits"),refresh.click()]);
+    assert.equal((await access.json()).limits.supervised.build,expected);
+    assert.equal((await receipt.json()).purchase.receiptId,state.purchaseId);
+  };
+  await check("closed");
+  assert.ok(await submit.isDisabled());
+  await unchanged();
+
+  // Keep the same dialog open as the loopback host approves one build.
+  await restart(state.purchaseId);
+  assert.ok(await submit.isDisabled());
+  const entered=Promise.withResolvers(), release=Promise.withResolvers();
+  state.beforeReceipt=()=>{delete state.beforeReceipt;entered.resolve();return release.promise;};
+  try {
+    const checking=check("one");
+    await Promise.race([entered.promise,checking]);
+    assert.equal(await refresh.getAttribute("aria-busy"),"true");
+    assert.equal(await refresh.locator("svg").evaluate(el=>getComputedStyle(el).animationName),"none");
+    assert.ok(await button(editor,"Save for later").isDisabled());
+    assert.ok(await submit.isDisabled());
+    await submit.evaluate(b=>b.form.requestSubmit());
+    assert.deepEqual(writes,[]);
+    release.resolve();
+    await checking;
+  } finally { release.resolve();delete state.beforeReceipt; }
+  await submit.and(editor.locator(":enabled")).waitFor();
+  await unchanged();
+  await snapshot(page,"agency-quiz-approval-ready");
+
+  // A previously approved screen must stop offering the build on a failed
+  // receipt check. The same editor can recheck the original order and recover.
+  await page.route(origin+"/api/workspace/purchases",route=>route.fulfill({status:503,json:{}}),{times:1});
+  await refresh.click();
+  await editor.getByRole("status").filter({hasText:"Don’t pay again"}).waitFor();
+  assert.ok(await submit.isDisabled());
+  await submit.evaluate(b=>b.form.requestSubmit());
+  await unchanged();
+  await snapshot(page,"agency-quiz-approval-retry");
+  await check("one");
+  await submit.and(editor.locator(":enabled")).waitFor();
+  await unchanged();
+
+  await submit.click();
+  await button(page,"View private draft").waitFor();
+  assert.deepEqual(writes,[["POST","/api/workspace/generate"]]);
+  const home=await browserRead(page,"/api/workspace");
+  assert.equal(home.quizDraft,undefined);
+  assert.equal(home.limits.supervised.build,"used");
+  assert.equal(state.builds,1);
+  assert.equal(state.publishes,0);
+  assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,1);
+}
+
 async function verifyFirstBuildChoice(page,state,origin,restart) {
   await button(page,"Continue on Whop").waitFor();
   // Start from a pending order without a payment-return URL or an explicit
@@ -1489,6 +1578,7 @@ async function verifyFirstBuildChoice(page,state,origin,restart) {
   await button(receiptCard(page),"View balance").click();
   await page.getByRole("region",{name:"Workspace credits",exact:true}).filter({hasText:/1,000/}).waitFor();
   await receiptCard(page).getByRole("heading",{name:"Payment confirmed",exact:true}).waitFor();
+  if(state.firstBuildChoice==="refresh") return verifyQuizApproval(page,state,origin,restart);
   await restart(state.purchaseId);
   const prompt=page.getByLabel("Describe your new app"), build=button(page,"Build app");
   const editor=page.getByRole("dialog"), submit=button(editor,"Build from template");
@@ -8043,7 +8133,8 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         // reviewed revision must never carry over to an edit approval.
         const offer=JSON.parse(env.OPEN_OVERSKILL_AGENCY_PILOT_OFFER);
         const restart=async(receiptId,stage,expected=stage?.stage ?? "build")=>{
-          await Promise.all([owner.goto("about:blank"),page.goto("about:blank")]);
+          const keepEditor=firstBuildChoice==="refresh";
+          await Promise.all([owner.goto("about:blank"),keepEditor || page.goto("about:blank")]);
           await stop();
           execFileSync(process.execPath,[...command,"check"],{env});
           if(!stage) {
@@ -8056,6 +8147,7 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           // the buyer can still read the workspace without repeating work.
           checkPilotOffer(command,env,expected);
           await start();
+          if(keepEditor) return;
           await page.goto(origin+"/workspace");
           // The balance sidebar is hidden on phones. The pilot notice confirms
           // the current approval was loaded at either viewport size.
@@ -8425,6 +8517,8 @@ test("hosted agency private draft uses separate TLS origins and stops serving af
 test("hosted agency protects an unsent first prompt before leaving for checkout",t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,promptCheckout:true}));
 test("hosted agency private draft pilot checks a settled receipt for a Lite build and requires separate approvals for one edit and publication",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true}));
+test("hosted agency checks first build approval in an open quiz and waits for explicit submission",t=>
+  run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice:"refresh"}));
 for(const firstBuildChoice of ["resume","prompt"]) test("hosted agency first build choice with a saved quiz · "+firstBuildChoice,t=>
   run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,firstBuildChoice}));
 test("hosted agency first build declined keeps the original receipt and approval spent on a phone after restart",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,declineFirstBuild:true}));
