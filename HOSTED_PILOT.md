@@ -299,6 +299,8 @@ Compare the current published version with the new draft. Check the client name,
 
 ### Rehearse payment support
 
+Rehearse a confirmed pack and a declined first build separately. Have the client keep the original tab open and copy the idea privately from **Your apps → Keep your app idea** before leaving. With clipboard access off, verify that **Copy app idea** selects the text for manual copying. **Review receipt** must lead back to the original order without showing the idea. After reload, the receipt and attempt status should remain, with no idea to copy. An older host may say **Check your first build** when it cannot confirm a decline. Never infer a refund from a missing app or ask the client to pay again.
+
 Use simulated services. Check a pending payment, a confirmed payment and a reversal. Compare the receipt in **Credits & account** with the available balance. A partial refund may leave a confirmed receipt. Ask the billing contact to verify the original payment and any credit adjustment before confirming the outcome. See [help after a reversal](WHITE_LABEL.md#help-a-client-after-a-payment-reversal).
 
 ### Trace a pack request without a receipt

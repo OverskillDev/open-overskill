@@ -15,6 +15,7 @@ export type WorkspaceLimits = {
   paused: boolean; apps: number; appLimit: number; builds: number; dailyLimit: number; resetsAt: string;
   supervised?: {
     restored?: true;
+    buildDeclined?: true;
     checkout: "closed" | "one" | "used"; build: "closed" | "one" | "used";
     continuation?: {stage: "edit" | "publish"; appId: string; expectedJobId: string; state: "one" | "used"};
   };
