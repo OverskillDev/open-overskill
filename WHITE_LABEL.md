@@ -203,9 +203,20 @@ For any other quiz, choose the main **Sample destination** first. Under **Links 
 
 **Preparing for real visitors?** Replace every example address, including the main link. The local practice pages use `sample.example`. A free draft can retain those links, but a live build, edit or publication will stop until you replace them. Other example addresses, including `book.example.com`, carry a reminder in the editor. A matching address proves only that the two URLs agree. It does not verify the page, its owner or form delivery.
 
+**On the published app**, compare the visitor’s button with the saved address. For a matching, non-example link, **What did you confirm?** lets you record your own check. Choose **Still to check** until you try the button signed out. Select the answer again to update it. The preview, demo and example addresses cannot record a delivery check.
+
+| What you observed | What to select |
+| --- | --- |
+| The final ClickFunnels page or offer belongs to the right client. You haven’t confirmed a form submission or booking. | **Right page only** |
+| The client found an authorized fictional submission in the expected HighLevel location or intake inbox. | **Client saw test lead** |
+| The client found the approved test appointment on the right calendar at the expected time. | **Client saw test booking** |
+| The page, client account or result was wrong or missing. Hold traffic and check with the client before repeating the test. | **Needs follow-up** |
+
+**Your check** shows what you reported for each answer. The address counts track URLs alone. Comparing a published button again clears a successful observation. **Needs follow-up** stays flagged in this tab, even after another match. Confirm the result with the client before changing it. The warning asks you to hold traffic. It cannot pause a campaign. Switching to the preview keeps the published notes separate. Closing the app, refreshing, editing or publishing clears them. No test data or notes go to the builder server. Get the client’s permission before submitting anything and agree how to suppress follow-up messages and remove test records. Use fictional details only. Never place a real order for this check.
+
 Have the client verify the booking page or form in the account they control. Keep a short checklist for each published version with the client, public address, answer, expected destination, test time and outcome. Check the main link as well as every override on desktop and phone. Verify the final business name and calendar after any redirects.
 
-The standard quiz sends visitors to the link. It does not collect contacts, sync answers to a CRM or count conversions. A successful publication or a click alone tells you nothing about a completed booking. [Check each answer’s destination](#send-each-answer-to-the-right-place) before running traffic. Arrange an approved test destination or suppress follow-up messages with the client before a test submission.
+The standard quiz sends visitors to the link. The destination can see the path you chose. A path like `/lunchtime` can reveal a visitor’s interest. Use neutral paths for sensitive choices. The quiz does not collect contacts, sync answers to a CRM or count conversions. A successful publication or a click alone tells you nothing about a completed booking. [Check each answer’s destination](#send-each-answer-to-the-right-place) before running traffic. Arrange an approved test destination or suppress follow-up messages with the client before a test submission.
 
 If a link crosses client accounts, stop traffic and alert the client. Protect any visitor information. Have the creator correct the existing app, publish the edit and repeat the signed-out checks. Changing the agency template or removing builder access leaves a published app in place.
 

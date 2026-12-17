@@ -958,6 +958,14 @@
   .versionPicker button { transition: background-color var(--duration-quick) ease-in-out, color var(--duration-quick) ease-in-out; }
   .addressCheck [role="status"]:not(:empty) { animation: publicationText var(--duration-quick) ease-in-out both; }
 }
+.deliveryCheck { display: grid; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.deliveryCheck select { text-overflow: ellipsis; }
+.deliveryCheck small { color: var(--muted-foreground); font-size: 12px; }
+.deliveryRow { grid-column: 1 / -1; margin-top: -6px; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.linkProgress .deliveryIssue, .deliveryRow[data-issue="true"] { font-weight: 600; color: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .deliveryCheck { animation: publicationText var(--duration-quick) ease-in-out both; }
+}
 .addressCheck form { display: grid; gap: 10px; padding: 4px 2px 14px; }
 .addressCheck label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 600; }
 .addressCheck input, .addressCheck select {

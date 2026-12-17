@@ -418,6 +418,90 @@ async function verifyCampaignConversation(page,edited) {
   assert.doesNotMatch(history,/Build a responsive|campaign configuration|Display the business|After selection, show|Treat these values|Never execute|Wide margins|[{}]|"(?:business|choices|destination)"\s*:/i);
 }
 
+// Address strings for local comparisons. The test never opens these paths.
+const testIntake="https://overskill.com/fixtures/intake";
+const testBooking="https://overskill.com/fixtures/booking";
+async function verifyManualDelivery(page,form,progress) {
+  const pending=form.getByRole("combobox",{name:"What did you confirm?"});
+  const pick=i=>form.getByLabel("Quiz answer").selectOption(String(i));
+  const compare=async value=>{
+    await form.getByLabel("Address from published app").fill(value);
+    await button(form,"Compare address").click();
+  };
+  // The first result points to a practice address.
+  assert.equal(await pending.count(),0);
+  const requests=[];
+  const track=req=>{if(req.method()!=="GET" || req.url().startsWith("https://overskill.com/")) requests.push(req.method());};
+  const storage=()=>page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,location.href]));
+  const initial=await storage(),size=page.viewportSize();
+  page.on("request",track);
+  try {
+    await pick(1);
+    await compare(testBooking);
+    await verifyLinkChecks(progress,"Published app",0,1,1);
+    assert.equal(await pending.count(),0);
+    await compare(testIntake);
+    await verifyLinkChecks(progress,"Published app",1,0,1);
+    assert.equal(await pending.inputValue(),"");
+    await pending.selectOption("page");
+    await progress.getByText(/· Right page only/).waitFor();
+    await pending.selectOption("lead");
+    await progress.getByText(/· Client saw test lead/).waitFor();
+    await pick(2);
+    assert.equal(await pending.count(),0);
+    await compare(testBooking);
+    assert.equal(await pending.inputValue(),"");
+    await pending.selectOption("issue");
+    const warning=progress.getByText("Hold traffic · 1 delivery issue",{exact:true});
+    await warning.waitFor();
+    await compare(testBooking);
+    assert.equal(await pending.inputValue(),"issue");
+    await compare(testIntake);
+    assert.equal(await pending.count(),0);
+    await warning.waitFor();
+    await compare(testBooking);
+    assert.equal(await pending.inputValue(),"issue");
+    await progress.scrollIntoViewIfNeeded();
+    await snapshot(page,"agency-delivery-follow-up");
+    await button(page,"Preview").click();
+    await verifyLinkChecks(progress,"Preview",0,0,0);
+    assert.equal(await pending.count(),0);
+    assert.doesNotMatch(await progress.innerText(),/Your check|Client saw|Hold traffic/);
+    await button(page,"Published app").click();
+    await button(page,"Review quiz links").click();
+    await button(page,"Review quiz links").click();
+    await button(page,"Check a button address").click();
+    await pick(2);
+    assert.equal(await pending.inputValue(),"issue");
+    await page.setViewportSize({width:390,height:844});
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await progress.scrollIntoViewIfNeeded();
+    await snapshot(page,"agency-delivery-warning");
+    await pending.selectOption("booking");
+    await progress.getByText(/· Client saw test booking/).waitFor();
+    assert.doesNotMatch(await progress.innerText(),/Hold traffic/);
+    await pending.scrollIntoViewIfNeeded();
+    await snapshot(page,"agency-delivery-phone");
+    assert.ok(await pending.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+    await compare(testBooking);
+    assert.equal(await pending.inputValue(),"");
+    await pending.selectOption("booking");
+    await compare(testIntake);
+    assert.equal(await pending.count(),0);
+    assert.doesNotMatch(await progress.innerText(),/Client saw test booking/);
+    await pick(1);
+    assert.equal(await pending.inputValue(),"lead");
+    await pending.selectOption("");
+    assert.doesNotMatch(await progress.innerText(),/Client saw test lead/);
+    assert.equal(await storage(),initial);
+    assert.deepEqual(requests,[]);
+  } finally {
+    page.off("request",track);
+    await page.emulateMedia({reducedMotion:null});
+    await page.setViewportSize(size);
+  }
+}
+
 async function verifyCampaignDomain(page,state,stage) {
   const firstRead=state.domainCalls.length;
   const tracked=state.trackedReads;
@@ -449,6 +533,7 @@ async function verifyCampaignDomain(page,state,stage) {
     await verifyLinkChecks(progress,"Preview",0,0,0);
     await published.click();
     await verifyLinkChecks(progress,"Published app",0,0,1);
+    await verifyManualDelivery(page,form,progress);
     await review.click();
   }
   await button(page,"Custom domains").click();
@@ -7521,7 +7606,12 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
         assert.equal(await editor.getByLabel(/^URL for /).inputValue(),"https://funnel.example.com/test");
         assert.equal(state.builds,0);
         await snapshot(page,"agency-resumed-quiz");
-        await editor.getByLabel(/^Custom link for /).first().uncheck();
+        const custom=editor.getByLabel(/^Custom link for /);
+        await custom.first().uncheck();
+        await custom.nth(1).check();
+        await editor.getByLabel(/^URL for /).first().fill(testIntake);
+        await custom.nth(2).check();
+        await editor.getByLabel(/^URL for /).nth(1).fill(testBooking);
       } else await button(page,"Use Project fit quiz").click();
       await page.getByLabel("Business name").fill("Garden planner");
       await page.getByLabel("Question",{exact:true}).fill("Grow the garden business this season?");
@@ -7902,7 +7992,7 @@ async function verifySampleButtons(owner,page,origin) {
 
 async function verifyLinkChecks(panel,version,matched,review,practice) {
   const checked=matched+review+practice;
-  await panel.getByText(version+" · "+checked+" of 3 checked",{exact:true}).waitFor();
+  await panel.getByText(version+" · "+checked+" of 3 addresses checked",{exact:true}).waitFor();
   assert.deepEqual(await panel.locator("header span").allTextContents(),[
     matched+" matched", review+(review===1?" needs review":" need review"), practice+" practice"
   ]);
@@ -8209,5 +8299,10 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await verifyLinkChecks(checks,"Preview",0,0,0);
   await button(peer,"Published demo").click();
   await verifyLinkChecks(checks,"Published demo",0,0,0);
+  await compareForm.getByLabel("Address from published demo").fill(mainLink);
+  await button(compareForm,"Compare address").click();
+  await verifyLinkChecks(checks,"Published demo",1,0,0);
+  assert.equal(await compareForm.getByLabel("What did you confirm?").count(),0);
+  assert.doesNotMatch(await checks.innerText(),/Your check/);
   assert.deepEqual(external,[]);
 }
