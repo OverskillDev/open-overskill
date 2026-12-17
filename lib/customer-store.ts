@@ -421,6 +421,10 @@ export class CustomerStore {
       ref, label, active:!!grant, previouslyInvited:grant !== undefined, ...(memberId ? {memberId} : {}),
       ...(grant && setupHeld ? {setupHeld:true as const} : {}),
       ...this.pilotGuidance(subject),
+      // A declined attempt can leave both app and daily counts at zero.
+      // Give Admin only a presentation hint, never the receipt or attempt.
+      ...(grant && memberId && this.supervised && this.pilotToken(memberId,"build") !== undefined
+        ? {quizShortcutHeld:true as const} : {}),
       ...(!memberId && grant ? {pendingRecipient:this.pendingRecipient(ref,grant)} : {}),
     }));
   }

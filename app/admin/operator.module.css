@@ -69,6 +69,14 @@
 .shell .invitationMessage { grid-column:1 / -1; min-width:0; padding:0; border:0; }
 .shell .invitationMessage summary { color:var(--accent-strong); font-size:14px; width:fit-content; padding:10px 0; min-height:44px; }
 .invitationMessage summary:focus-visible,.invitationMessage textarea:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+.invitationQuiz { margin:0 0 16px; max-width:35rem; }
+.invitationQuiz label { display:block; color:var(--foreground); font-size:14px; font-weight:550; }
+.invitationQuiz select { display:block; width:100%; min-height:44px; margin:6px 0; padding:8px; border:1px solid var(--border); border-radius:9px; color:var(--foreground); background:var(--background); font:inherit; font-size:16px; font-weight:400; }
+.invitationQuiz select:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
+@media (prefers-reduced-motion:no-preference) {
+  .invitationQuiz select { transition:border-color var(--duration-quick) var(--ease-smooth-out); }
+}
+.invitationQuiz select:hover:enabled { border-color:var(--accent-strong); }
 .invitationMessage textarea { display:block; width:100%; min-width:0; field-sizing:content; overflow-wrap:anywhere; resize:vertical; padding:12px 14px; font:inherit; line-height:1.5; color:var(--foreground); background:var(--background); border:1px solid var(--border); border-radius:9px; }
 @supports not (field-sizing:content) {
   .invitationMessage textarea { min-height:22em; }
