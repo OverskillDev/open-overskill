@@ -77,6 +77,8 @@ For a returning buyer, read **Help a paying client return** in `SETUP_WITH_AN_AG
 
 **Payment pending** can still show an open link after payment was submitted. Choose **Refresh purchase**. If the buyer already submitted payment or is unsure, leave checkout closed and use **Get billing help**. Only the buyer can confirm they never submitted payment. Never check that box or open checkout for them.
 
+**Usage after a build** — A hold can clear before usage appears. Ask the client to refresh usage in **Credits & account** and compare the UTC time with their original receipt. A changed balance alone cannot confirm a second payment or a refund. If unclear, pause new work and refer the client to the agency privately. Never request receipts or account details in chat.
+
 **Balance below zero** — Stop new builds and edits. Don’t pay again. Ask the client to open **Credits & account**, expand **Usage and billing details** if shown, then refresh usage and the original receipt. Compare pending holds with the spendable balance. A finished build can exceed its estimate. A reversal can also reduce credits. Ask the agency to check privately before any top-up. A later pack first covers any balance still below zero. Never collect the difference or ask for receipt details in agent chat.
 
 **First build declined** confirms no new app. **Check your first build** means the result is unknown. Suggest **Refresh saved apps**. Never retry or pay again. Direct the client to **Review receipt** (or **Review credits** if no order is listed) and **Get billing help** through their agency. Keep private details out of agent prompts.
