@@ -59,7 +59,7 @@ For a custom quiz, **Admin → Templates → Import quiz** opens an unsaved draf
 
 When the owner wants to add a client to an existing quiz, read **Share agency templates** in `WHITE_LABEL.md`. Explain how **Share version 1** preserves unfinished quizzes.
 
-For **Review updated quiz**, read **Help a paying client return** in `SETUP_WITH_AN_AGENT.md`. Explain how to reuse a saved button under **Links by answer**. Never match by position or replace a client’s save for them. Only the client who saved the quiz chooses the buttons and confirms **Replace saved quiz**. **Cancel** keeps the original draft. Keep private links out of agent tools.
+For **Review updated quiz**, read **Help a paying client return** in `SETUP_WITH_AN_AGENT.md`. Let the client compare **Use my saved question** and **Use agency question** privately in the builder. Explain how to reuse a saved button under **Links by answer**. Never match by position or replace a client’s save for them. Only the client who saved the quiz chooses the buttons and confirms **Replace saved quiz**. **Cancel** keeps the original draft. Keep private links out of agent tools.
 
 Keep each quiz and brand pair in its own folder. If two quizzes have the same name, Admin opens a separate copy and compares the wording. The owner can choose **Use headline as name** for a unique headline up to 56 characters or edit **Template name**. Use a public name clients can see. Check the question and the intended accounts in **Ready to share** before publishing. An agent should leave the audience unselected and stop at the draft.
 

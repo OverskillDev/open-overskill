@@ -293,7 +293,7 @@ type Props = {
   quizOnly?: boolean;
   supervised?: "closed" | "one" | "used" | "restored";
   saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
-  updating?: boolean; previousLinks?: NonNullable<Routes[number]>[];
+  updating?: boolean; previousQuestion?: string; previousLinks?: NonNullable<Routes[number]>[];
   busy: boolean; canGenerate: boolean; error: string; stale: boolean;
   funding?: WorkspaceFundingState | "checking"; onRefreshCredits: () => void;
   onSubmit: (event: FormEvent, details: CampaignInput) => void;
@@ -342,7 +342,7 @@ function PracticePicker({ value, field, answer, change }: {
   </label>;
 }
 
-export function CampaignEditor({ template, copy, saved, updating, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
+export function CampaignEditor({ template, copy, saved, updating, previousQuestion, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
   funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
@@ -352,6 +352,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
   const [selectedChanges, setSelectedChanges] = useState<number[]>([]);
   const formStart = useRef<HTMLInputElement>(null);
   const [business, setBusiness] = useState(initial?.business ?? "");
+  const questionField = useRef<HTMLInputElement>(null);
   const [question, setQuestion] = useState(initial?.question ?? template.question);
   const [color, setColor] = useState(initial?.color ?? defaultColor);
   const [destination, setDestination] = useState(initial?.destination ?? "");
@@ -488,7 +489,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
       <header>
         <span>Template v{template.version} · {template.title}</span>
         <h2 id="campaign-heading">{updating ? "Review updated quiz" : copy ? "Edit your campaign" : saved ? "Resume your quiz" : "Personalize your copy"}</h2>
-        {updating && <p className={styles.updateIntro}>Your agency updated this template. Check the new question and try each answer.
+        {updating && <p className={styles.updateIntro}>Your agency updated this template. Choose your wording and try each answer.
           {!!previousLinks?.length && <> Answers can move. Open <strong>Links by answer</strong> to assign your saved buttons again.</>}</p>}
       </header>
       <div className={styles.campaignColumns}>
@@ -498,9 +499,22 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
               onChange={e => { e.currentTarget.setCustomValidity(""); setBusiness(e.currentTarget.value); }} />
           </label>
           <label>Question
-            <input required name="question" maxLength={130} value={question}
+            <input ref={questionField} required name="question" maxLength={130} value={question}
               onChange={e => { e.currentTarget.setCustomValidity(""); setQuestion(e.currentTarget.value); }} />
           </label>
+          {updating && previousQuestion && <div className={styles.questionOptions} role="group" aria-label="Compare questions">
+            {[
+              { label: "Use agency question", text: template.question },
+              { label: "Use my saved question", text: previousQuestion },
+            ].map(({ label, text }, i) => <button key={label} type="button" aria-label={label}
+              aria-describedby={`question-option-${i}`} aria-pressed={question === text} onClick={() => {
+                questionField.current?.setCustomValidity("");
+                setQuestion(text);
+              }}>
+              <strong>{label}{question === text && <Check size={15} aria-hidden="true" />}</strong>
+              <bdi id={`question-option-${i}`}>{text}</bdi>
+            </button>)}
+          </div>}
           <fieldset className={styles.swatches}>
             <legend>Accent color</legend>
             {(Object.keys(palettes) as Color[]).map(key => <label key={key}>
