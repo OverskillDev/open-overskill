@@ -6191,6 +6191,51 @@ test('live edits and publication reject saved demo destinations until the creato
   assert.equal(provider.generate.mock.callCount(),1);
 });
 
+test('demo sample labels follow only compatible practice destinations across all four main buttons',()=>{
+  const {practiceDestinations,practiceButton,sampleButtonConflict}=require(path.join(out,'white-label.js'));
+  for(const expected of practiceDestinations) {
+    assert.equal(practiceButton(expected.cta),expected);
+    for(const actual of practiceDestinations) {
+      assert.equal(sampleButtonConflict(expected.cta,actual.url),expected!==actual);
+      assert.equal(sampleButtonConflict('Open our guide',actual.url),false);
+    }
+    assert.equal(sampleButtonConflict(expected.cta,'https://acme.example/calendar'),false);
+    assert.equal(sampleButtonConflict(expected.cta,'https://sample.example/other'),false);
+  }
+});
+
+test('demo sample mismatches fail before a build or publish and a corrected edit keeps the client copy',async()=>{
+  const owner=await demo('alice'), client=await demo('bob');
+  const calendar='https://sample.example/calendar', checklist='https://sample.example/checklist';
+  const cta='Get the funnel checklist';
+  const [template]=(await admin(owner.req,owner.user,publishQuiz(0,[client.user.id],{...quiz,cta}))).templates;
+  const db=persistence.getCustomerStore(),limits=db.workspaceLimits(client.user.id);
+  const build=(data,editing={})=>workspace.generateWorkspaceApp(client.req,client.user,{campaign:params(template,data),...editing});
+  const mismatch=e=>e.code==='invalid_destination' && e.message.includes('sample');
+  await assert.rejects(build({destination:calendar}),mismatch);
+  await assert.rejects(build({destination:checklist,routes:[{cta,destination:calendar},null]}),mismatch);
+  assert.deepEqual(db.workspaceLimits(client.user.id),limits);
+  const custom={cta:'Pick a time with our team',destination:calendar};
+  const good={destination:checklist,routes:[custom,null]};
+  const app=await build(good);
+  await complete(client.user,app.id);
+  const old=db.getApp(client.user.id,app.id);
+  const legacy={...old,campaign:{...old.campaign,destination:calendar}};
+  db.saveApp(client.user.id,legacy);
+  await assert.rejects(workspace.deployWorkspaceApp(client.req,client.user,app.id,app.jobId),mismatch);
+  assert.deepEqual(db.getApp(client.user.id,app.id).campaign,legacy.campaign);
+  const edit={appId:app.id,expectedJobId:app.jobId};
+  await assert.rejects(build({destination:calendar,routes:[custom,null]},edit),mismatch);
+  const current=await build(good,edit);
+  await complete(client.user,app.id);
+  const published=await workspace.deployWorkspaceApp(client.req,client.user,app.id,current.jobId);
+  assert.equal(published.deployState,'demo');
+  const snapshot=db.getApp(client.user.id,app.id).demoPublication.campaign;
+  assert.equal(snapshot.cta,cta);
+  assert.equal(snapshot.destination,checklist);
+  assert.deepEqual(snapshot.routes,[custom,null]);
+});
+
 test('the local demo can build and simulate publishing with sample.example links',async()=>{
   const owner=await demo('alice'), client=await demo('bob');
   const [template]=(await admin(owner.req,owner.user,publishQuiz(0,[client.user.id]))).templates;

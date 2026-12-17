@@ -50,6 +50,18 @@ export function practiceDestination(value: string) {
   return practiceDestinations.find(option => option.url === value);
 }
 
+// Pair the built-in labels with their exact local samples. Never guess a
+// service from the quiz title, a customer's own wording or a real URL.
+export function practiceButton(cta: string) {
+  return practiceDestinations.find(option => option.cta === cta);
+}
+
+export function sampleButtonConflict(cta: string, destination: string) {
+  const expected = practiceButton(cta);
+  const picked = practiceDestination(destination);
+  return Boolean(expected && picked && expected !== picked);
+}
+
 export function isPracticeAddress(value: string) {
   return validDestination(value) && /(^|\.)sample\.example$/.test(new URL(value).hostname);
 }

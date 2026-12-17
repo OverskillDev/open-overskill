@@ -8300,6 +8300,117 @@ for (const engine of [chromium, webkit]) {
     run(t,{engine,scenario:verifySampleButtons}));
   test(engine.name()+" demo sample destinations follow each quiz answer through edit, publish and sign-in",t=>
     run(t,{engine,scenario:verifySampleDestinations}));
+  test(engine.name()+" agency main samples keep each client's quiz button and destination together through publish",t=>
+    run(t,{engine,scenario:verifyMainSamples}));
+}
+
+async function verifyMainSamples(owner,bob,origin,open) {
+  const cara=await open(390), external=[], engine=bob.context().browser().browserType().name();
+  const funnel="Funnel health check", appointment="First appointment";
+  const calendar="Check appointment times", checklist="Get the funnel checklist", custom="My private wording";
+  const address=kind=>"https://sample.example/"+kind;
+  const clients=[
+    {page:bob,peer:cara,name:"Bob",business:"Northwind Design",title:funnel,kind:"checklist",cta:checklist},
+    {page:cara,peer:bob,name:"Cara",business:"Cedar Fitness",title:appointment,kind:"calendar",cta:calendar},
+  ];
+  for(const tab of [owner,bob,cara]) tab.context().on("request",req=>{
+    const url=new URL(req.url());
+    if(/^https?:$/.test(url.protocol) && url.origin!==origin) external.push(url.href);
+  });
+  for(const client of clients) {
+    const {page,name}=client;
+    await page.goto(origin+"/workspace");
+    await page.getByText("Continue as "+name,{exact:true}).click();
+    await button(page,"Create demo workspace").click();
+    await button(page,"Build app").waitFor();
+    client.id=(await browserRead(page,"/api/workspace")).user.id;
+  }
+  assert.notEqual(clients[0].id,clients[1].id);
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  for(const {title,id} of clients) {
+    await button(owner,"Customize "+title).click();
+    await owner.getByLabel("Selected creators").check();
+    await owner.getByRole("checkbox",{name:new RegExp(id)}).check();
+    await button(owner,"Publish template").click();
+    await button(owner,"Edit "+title).waitFor();
+  }
+  for(const {page,peer,business,title,kind,cta} of clients) {
+    const {templates}=await browserRead(page,"/api/workspace");
+    assert.deepEqual(templates.map(t=>t.title),[title]);
+    const answers=templates[0].choices.map(c=>c.label);
+    assert.equal(answers.length,3);
+    await button(page,"Refresh templates").click();
+    await button(page,"Use "+title).click();
+    const modal=page.getByRole("dialog"), build=button(modal,"Build from template");
+    const main=modal.getByLabel("Booking or funnel URL",{exact:true});
+    const picker=modal.getByRole("combobox",{name:"Sample destination",exact:true});
+    await modal.getByLabel("Business name").fill(business);
+    assert.deepEqual(await picker.evaluate(el=>Array.from(el.options,o=>o.value)),["",kind]);
+    if(kind==="checklist") {
+      const shortcut=button(modal,"Use sample checklist");
+      await shortcut.click();
+      assert.equal(await main.inputValue(),address(kind));
+      await main.fill(address("calendar"));
+      assert.ok(await build.isDisabled());
+      await shortcut.scrollIntoViewIfNeeded();
+      await snapshot(page,"sample-checklist-recovery-"+engine);
+      await shortcut.click();
+    } else await picker.selectOption(kind);
+    assert.equal(await main.inputValue(),address(kind));
+    await build.click();
+    await modal.waitFor({state:"hidden"});
+    const preview=page.frameLocator('iframe[title="App preview"]');
+    async function check(view,edited) {
+      for(const [i,answer] of answers.entries()) {
+        await view.getByRole("radio",{name:answer,exact:true}).check();
+        const summary=view.locator("section>details:visible>summary");
+        assert.equal(await summary.innerText(),edited && kind==="checklist" && !i ? custom : cta);
+        await summary.click();
+        assert.deepEqual(await view.locator("code:visible").allInnerTexts(),[address(kind)]);
+        assert.equal(await view.locator("li:visible").count(),kind==="checklist"?3:0);
+        assert.equal(await view.locator("section>details:visible").getByText("Tuesday at 10 am",{exact:true}).isVisible(),kind==="calendar");
+      }
+      assert.equal(await view.locator("a[href],form,script,iframe,[src]").count(),0);
+    }
+    await check(preview,false);
+    await button(page,"Edit campaign").click();
+    const revised=business+" · What do you need next?";
+    await modal.getByLabel("Question",{exact:true}).fill(revised);
+    if(kind==="checklist") {
+      const apply=button(modal,"Apply changes");
+      const toggle=button(modal,"Links by answer");
+      if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
+      await modal.getByLabel("Custom link for "+answers[0],{exact:true}).check();
+      const wording=modal.getByLabel("Button text for "+answers[0],{exact:true});
+      const route=modal.getByLabel("Sample destination for "+answers[0],{exact:true});
+      await route.selectOption(kind);
+      await wording.fill(calendar);
+      assert.ok(await apply.isDisabled());
+      await button(modal,"Use sample wording for "+answers[0]).click();
+      assert.equal(await wording.inputValue(),cta);
+      assert.ok(await apply.isEnabled());
+      await wording.fill(custom);
+      await route.selectOption("intake");
+      await route.selectOption(kind);
+      assert.equal(await wording.inputValue(),custom);
+    }
+    await button(modal,"Apply changes").click();
+    await preview.getByText(revised,{exact:true}).waitFor();
+    await page.goto(origin+"/workspace");
+    await page.getByRole("heading",{name:business+" · "+title,exact:true}).click();
+    await preview.getByText(revised,{exact:true}).waitFor();
+    await check(preview,true);
+    await button(page,"Publish demo").click();
+    const [visitor]=await Promise.all([page.waitForEvent("popup"),page.getByRole("link",{name:"Open demo",exact:true}).click()]);
+    await visitor.getByText(revised,{exact:true}).waitFor();
+    await check(visitor,true);
+    await snapshot(visitor,"sample-main-"+kind+"-"+engine);
+    assert.equal((await peer.request.get(visitor.url())).status(),404);
+    await visitor.close();
+  }
+  assert.deepEqual(external,[]);
 }
 
 async function verifySampleButtons(owner,page,origin) {
