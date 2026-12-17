@@ -966,6 +966,14 @@
 .campaignNotice { margin:20px 0 16px; }
 .campaignNotice + .campaignNotice { margin-top:-8px; }
 .campaignNotice a { text-decoration:underline; }
+.quizApproval {
+  display:flex; align-items:center; flex-wrap:wrap; gap:0 16px; margin:0 0 16px;
+  padding:8px 14px; border:1px solid var(--border); border-radius:12px; background:var(--muted);
+}
+.quizApproval p { flex:1 1 260px; margin:4px 0; font-size:13px; line-height:1.5; }
+.quizApproval .refreshLimits { min-height:44px; }
+.quizApproval .refreshLimits[aria-disabled="true"] { cursor:progress; text-decoration:none; }
+.quizApproval .refreshLimits:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .campaignDialog footer { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
 @media (hover:hover) and (pointer:fine) {
   .templateList button:not(:disabled):hover { border-color:var(--accent-strong); }

@@ -295,6 +295,7 @@ type Props = {
   saved?: CampaignInput; onSave?: (details: CampaignInput) => void; saving: boolean;
   updating?: boolean; previousQuestion?: string; previousButton?: string; previousLinks?: NonNullable<Routes[number]>[];
   busy: boolean; canGenerate: boolean; error: string; stale: boolean;
+  approval?: { checking: boolean; unavailable: boolean; refresh: () => void };
   funding?: WorkspaceFundingState | "checking"; onRefreshCredits: () => void;
   onSubmit: (event: FormEvent, details: CampaignInput) => void;
   onDismiss: () => void; onRefresh: () => void;
@@ -357,7 +358,7 @@ function PracticePicker({ value, field, answer, main, change }: {
 }
 
 export function CampaignEditor({ template, copy, saved, updating, previousQuestion, previousButton, previousLinks, comparison, onSave, saving, defaultColor, demo, privatePreview, supervised, quizOnly, busy, canGenerate, error, stale,
-  funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
+  approval, funding, onRefreshCredits, onSubmit, onDismiss, onRefresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const refreshing = useRef(false);
@@ -404,7 +405,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
   ];
   const practiceOnly = !demo && (isPracticeAddress(link) || normalized.some(route=>route && isPracticeAddress(route.destination)));
   const disabled = wrongMain || wrongAnswers.length > 0 || practiceOnly || updating || quizOnly || busy || stale || !canGenerate || unchanged || needsLink || changes.length > 0;
-  const checkCredits = !updating && !quizOnly && !stale && funding && funding !== "ready";
+  const checkCredits = !approval && !updating && !quizOnly && !stale && funding && funding !== "ready";
 
   useEffect(() => {
     if (!refreshing.current || funding === "checking") return;
@@ -699,7 +700,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
         : <>{generationCostNotice} Use fictional content only. {privatePreview ? "Open your private draft from your signed-in workspace. Publishing creates a separate public site." : "Anyone with the preview link can view your draft. Other creators may be able to copy the app."} {supervised
           ? copy
             ? canGenerate ? "Choosing Apply changes uses your one approved edit. Check every result and link first. Publishing needs separate approval." : "Editing requires separate approval and available credits."
-            : canGenerate ? "This uses your one approved build. Check every result and link before submitting." : "Building requires separate approval and confirmed credits."
+            : approval ? "" : canGenerate ? "This uses your one approved build. Check every result and link before submitting." : "Building requires separate approval and confirmed credits."
           : "Check every result and link before publishing."}</>}</p>}
       {error && <div className={styles.error} role="alert"><CircleAlert size={16} /><span>{error}</span></div>}
       {checkCredits && <p className={styles.campaignNotice} role="status">
@@ -722,6 +723,20 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
       {!stale && !onSave && checkCredits && <p className={styles.campaignNotice}>
         Keep this tab open to preserve your draft. <a href="/workspace" target="_blank" rel="noopener noreferrer">Open your workspace in a new tab</a> and review Credits &amp; account.
       </p>}
+      {approval && <div className={styles.quizApproval}>
+        <p id="quiz-approval-status" role="status" aria-atomic="true">
+          {approval.checking ? "Checking approval, payment and credits…"
+            : approval.unavailable ? "We couldn’t confirm your approval or payment. Try again here. Don’t pay again."
+            : canGenerate ? "One build approved. Check every answer and link before you build."
+            : "Payment confirmed. Ask your agency about first build approval, then refresh here."}
+        </p>
+        <button className={styles.refreshLimits} type="button" disabled={busy}
+          aria-describedby="quiz-approval-status" aria-busy={approval.checking} aria-disabled={approval.checking}
+          onClick={() => { if (!approval.checking) approval.refresh(); }}>
+          <RefreshCw size={15} aria-hidden="true" className={approval.checking ? styles.spinner : undefined} />
+          Refresh approval
+        </button>
+      </div>}
       <footer>
         <button type="button" className={styles.secondaryButton} onClick={onDismiss} disabled={busy}>Cancel</button>
         {checkCredits && <button type="button" className={styles.secondaryButton} disabled={busy}
@@ -731,7 +746,7 @@ export function CampaignEditor({ template, copy, saved, updating, previousQuesti
             onRefreshCredits();
           }}><RefreshCw size={16} aria-hidden="true" className={funding === "checking" ? styles.spinner : undefined} />Refresh credits</button>}
         {!stale && onSave && <button type="button" aria-describedby="quiz-save-notice"
-          className={updating || quizOnly || checkCredits || needsLink ? styles.primaryButton : styles.secondaryButton} disabled={busy}
+          className={updating || quizOnly || checkCredits || needsLink ? styles.primaryButton : styles.secondaryButton} disabled={busy || approval?.checking}
           onClick={e => {
             const details = fields(e.currentTarget.form!, "save");
             if (details) onSave(details);

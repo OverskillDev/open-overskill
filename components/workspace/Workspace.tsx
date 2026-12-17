@@ -1619,8 +1619,8 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // A positive balance alone never releases a supervised build. Saving a
   // template and reviewing an existing order remain independent of approval.
   const pilotOrderStarted = Boolean(supervised && (pilotBuildUsed || purchase || purchaseWriting || purchaseUncertain || supervised.checkout === "used"));
-  const pilotBuildAllowed = !supervised || (!restoredPilot && pilotPaid && (pilotEdit ? !limitsLoading :
-    supervised.build === "one" && !activeApp && !pilotBuildUsed));
+  const pilotBuildAllowed = !supervised || (!restoredPilot && pilotPaid && !limitsLoading &&
+    (pilotEdit || (supervised.build === "one" && !activeApp && !pilotBuildUsed)));
   const canGenerate = Boolean(pilotBuildAllowed && workspace?.provisioned && !workspace.credential?.expired && !restricted && !uncertainWrite && !reviewRequired && funding === "ready");
   // A new creator lands on Credits. Honor explicit navigation to the
   // template editor even at zero balance. canGenerate still gates all writes.
@@ -1938,6 +1938,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const canManageQuiz = showWorkspaceTools && !activeApp && !actionsOnHold && (!supervised || !restricted) &&
     !reviewRequired && !uncertainWrite && !unverifiedReturn;
   const canSaveQuiz = canManageQuiz && (!quiz || campaign?.saved);
+  // The modal makes Workspace limits inert. Reuse its read-only check here.
+  // A settled receipt triggers a fresh credit read. Keep failed reads retryable.
+  const quizApproval = campaign && !campaign.saved?.update && !campaignStale && !activeApp &&
+    supervised?.checkout === "used" && !restoredPilot && !pilotBuildUsed && !quizOnly &&
+    !paused && !builderHeld && !dailyFull && !libraryFull && !unverifiedReturn && !reviewRequired &&
+    !uncertainWrite && !purchaseUncertain && !reversed && (settledPack || purchaseReadUnavailable) &&
+    (funding === "ready" || funding === "checking") ? {
+      checking: limitsLoading || purchaseLoading || creditLoading,
+      unavailable: limitsError || purchaseReadUnavailable,
+      refresh: () => void refreshLimits(),
+    } : undefined;
   const linked = showQuizLink && canManageQuiz && templates.find(item => quizFragment(item) === quizLink);
   const linkedQuiz = showQuizLink && canManageQuiz &&
     <section className={styles.savedQuiz} aria-label="Quiz from your agency">
@@ -2551,8 +2562,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
             updating={campaign.saved?.update} previousQuestion={campaign.saved?.previousQuestion} previousButton={campaign.saved?.previousButton}
             previousLinks={campaign.saved?.previousLinks}
             onSave={canSaveQuiz ? details => void quizAction("save", details) : undefined}
+            approval={quizApproval}
             busy={busy} canGenerate={activeApp ? canEdit : canGenerate} onSubmit={generate}
             error={error || (builderHeld ? "This builder is read-only. Close this form to refresh access."
+              : quizApproval && limitsError ? ""
               : restricted && canSaveQuiz ? dailyFull ? "Daily build limit reached. You can still save your quiz for free."
                 : "App limit reached. You can still save your quiz for free."
               : restricted ? "Close this form to check your workspace limits before sending another request." : "")}
