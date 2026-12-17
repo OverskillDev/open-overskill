@@ -4943,7 +4943,40 @@ test("demo permits only fictional domains and models one shared slot across the 
 });
 
 const logoCodec = require(path.join(out, 'agency-logo.js'));
-const {publicBrand} = require(path.join(out, 'white-label.js'));
+const {publicBrand, invitationQuizzes} = require(path.join(out, 'white-label.js'));
+
+test('an invitation can point only to a current share for that client or waiting invitation', () => {
+  const shared = {id:'a',version:2,recipients:null}, chosen = {id:'b',version:4,recipients:['pending_north']};
+  const personal = {id:'c',version:3,recipients:['north']};
+  const slot = {active:true,pendingRecipient:'pending_north'};
+  const report = {status:'active',settings:{appLimit:3,dailyLimit:5},templates:[shared,chosen,personal],members:[{id:'north',state:'ready',paused:0}]};
+  assert.deepEqual(invitationQuizzes(slot,report),[shared,chosen]);
+  assert.deepEqual(invitationQuizzes({...slot,pendingRecipient:'pending_cedar'},report),[shared]);
+  assert.deepEqual(invitationQuizzes({...slot,memberId:'north'},report),[shared,personal]);
+  assert.deepEqual(invitationQuizzes({...slot,memberId:'absent'},report),[]);
+  assert.deepEqual(invitationQuizzes({...slot,pendingRecipient:undefined},report),[]);
+  assert.deepEqual(invitationQuizzes(slot,{...report,templates:[]}),[]);
+});
+
+test('invitation shortcuts stay out of removed, paused, uncertain and recovery messages', () => {
+  const slot = {active:true,memberId:'north',pilotRole:'pack_review'};
+  const member = {id:'north',state:'ready',paused:0,apps:0,builds:0};
+  const templates = [{id:'a',version:1,recipients:null}];
+  const report = {status:'active',settings:{appLimit:3,dailyLimit:5},templates,members:[member]};
+  for (const change of [{active:false},{setupHeld:true},{quizShortcutHeld:true}]) assert.deepEqual(invitationQuizzes({...slot,...change},report),[]);
+  for (const change of [{status:'unavailable'},{restoredPilot:true},{members:[]}])
+    assert.deepEqual(invitationQuizzes(slot,{...report,...change}),[]);
+  const forMember = change => ({...report,members:[{...member,...change}]});
+  for (const change of [{paused:1},{state:'expired'},{state:'provisioning'},{state:'failed'},
+    {state:'recovery_required'},{state:'unknown'},{apps:1},{builds:1}])
+    assert.deepEqual(invitationQuizzes(slot,forMember(change)),[]);
+  assert.deepEqual(invitationQuizzes(slot,forMember({state:'unprovisioned'})),templates);
+  const ordinary = {...slot,pilotRole:undefined};
+  assert.deepEqual(invitationQuizzes(ordinary,forMember({apps:1,builds:2})),templates);
+  assert.deepEqual(invitationQuizzes(ordinary,forMember({apps:3})),[]);
+  assert.deepEqual(invitationQuizzes(ordinary,forMember({builds:5})),[]);
+});
+
 function logoPixels() {
   const pixels = Buffer.alloc(128 * 128 * 4);
   // Ignore invisible RGB. Two corners exercise stride and orientation.
@@ -5448,6 +5481,10 @@ for (const status of [402,422]) {
     assert.equal(home.apps.length,0);
     assert.deepEqual(home.limits.supervised,{checkout:'used',build:'used',buildDeclined:true});
     assert.ok(!JSON.stringify(home.limits).includes(requestId));
+    const slots=persistence.getCustomerStore().invitationReport();
+    assert.equal(slots.find(s=>s.memberId===buyer.user.id).quizShortcutHeld,true);
+    assert.equal('quizShortcutHeld' in slots.find(s=>s.memberId===peer.user.id),false);
+    assert.ok(!JSON.stringify(slots).includes(requestId) && !JSON.stringify(slots).includes(receipt.id));
     assert.equal('buildDeclined' in (await limits(peer)).supervised,false);
     assert.equal((await latest()).receiptId,receipt.id);
     await supervisedRefusal(build(),'build');

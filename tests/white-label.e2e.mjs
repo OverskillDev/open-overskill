@@ -5120,6 +5120,12 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   await button(owner,"Creators").click();
   await button(owner,"Invite Northwind").click();
   await button(owner,"Invite Cedar").click();
+  const invite=label=>owner.getByTestId("invitation-row").and(owner.getByRole("article",{name:label,exact:true}));
+  const picker=row=>row.getByRole("combobox",{name:"Start with a quiz",exact:true});
+  const message=row=>row.getByLabel("Message to client");
+  await invite("Northwind").getByText("Preview invitation",{exact:true}).click();
+  await message(invite("Northwind")).waitFor();
+  assert.equal(await picker(invite("Northwind")).count(),0);
   await button(owner,"Templates").click();
   const calendar="First appointment", funnel="Funnel health check";
   for(const title of [calendar,funnel]) {
@@ -5155,6 +5161,61 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   }
   const first=await copy(calendar,true), second=await copy(funnel);
   await snapshot(owner,"agency-quiz-link-copy");
+  // Use the message a client actually receives. Only the owner sees the template
+  // names. The optional quiz is a navigation hint, never an invitation grant.
+  const ownerWrites=[];
+  const track=r=>{if(r.method()==="POST" && r.url().startsWith(origin+"/api/")) ownerWrites.push(new URL(r.url()).pathname);};
+  owner.on("request",track);
+  async function preview(label,links,returning=false) {
+    const row=invite(label), field=message(row), select=picker(row);
+    const summary=row.getByText(returning?"Preview return message":"Preview invitation",{exact:true});
+    await summary.waitFor();
+    if(!await field.isVisible()) await summary.click();
+    await select.waitFor();
+    const options=await select.evaluate(el=>Array.from(el.options,o=>[o.value,o.label]));
+    assert.deepEqual(options.map(([value])=>value).sort(),["",...links.map(link=>new URL(link).hash)].sort());
+    assert.equal(options.find(([value])=>value==="")[1],"Workspace only");
+    for(const link of links) {
+      const hash=new URL(link).hash, name=options.find(([value])=>value===hash)[1];
+      assert.ok(name.includes(link===first?calendar:funnel) && name.includes(hash.split(".").at(-1)));
+    }
+    assert.equal(await select.inputValue(),"");
+    assert.deepEqual((await field.inputValue()).match(/https?:\/\/\S+/g),[origin+"/workspace"]);
+    assert.doesNotMatch(await field.inputValue(),/Try this quiz/);
+    return row;
+  }
+  async function sendableLink(row,link,buyerRole,returning=false) {
+    const field=message(row), select=picker(row);
+    await select.selectOption(new URL(link).hash);
+    const text=await field.inputValue();
+    assert.deepEqual(text.match(/https?:\/\/\S+/g),[link]);
+    assert.match(text,/Try this quiz/);
+    assert.match(text,/Continue securely/);
+    assert.match(text,/Check account/);
+    if(!returning) assert.match(text,/Copy reference.*privately.*confirm.*Create workspace/);
+    assert.match(text,buyerRole ? /Review pack prices/ : /quiz-only account/);
+    assert.doesNotMatch(text.replace(link,""),/Funnel health check|First appointment|Northwind|Cedar|Casey|Blair|creator@example|second@example|pending_|[a-f0-9-]{36}/);
+    await owner.evaluate(blocked=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+      value:{writeText:async text=>{if(blocked) throw Error();window.copiedInvitation=text;}}}),!buyerRole);
+    try {
+      await button(row,"Copy message").click();
+      if(!buyerRole) await row.getByText(/Copy the selected message manually/).waitFor();
+      else await row.getByText(/Message copied/).waitFor();
+      const copied=buyerRole ? await owner.evaluate(()=>window.copiedInvitation) :
+        await field.evaluate(el=>document.activeElement===el && el.value.slice(el.selectionStart,el.selectionEnd));
+      assert.equal(copied,text);
+      return copied.match(/https?:\/\/\S+/)[0];
+    } finally {
+      await owner.evaluate(()=>{delete navigator.clipboard;delete window.copiedInvitation;});
+    }
+  }
+  await button(owner,"Creators").click();
+  const north=await preview("Northwind",[first,second]);
+  const northLink=await sendableLink(north,second,true);
+  await picker(north).evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+  await snapshot(owner,"agency-quiz-invitation-phone");
+  const cedarLink=await sendableLink(await preview("Cedar",[first]),first,false);
+  assert.equal(await picker(north).inputValue(),new URL(second).hash);
   const peer=await open(320), writes=[];
   const card=page=>page.getByRole("region",{name:"Quiz from your agency"});
   const action=page=>button(card(page),"Try this quiz");
@@ -5164,7 +5225,8 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
     page.on("request",r=>{
       if(r.method()==="POST" && r.url().startsWith(origin+"/api/workspace/")) writes.push(new URL(r.url()).pathname);
     });
-    await page.goto(second);
+    // The second client opens the other invitation first. It cannot change access.
+    await page.goto(northLink);
     await page.getByText("Sign in to check whether this quiz is available to you.").waitFor();
     assert.ok(!(await page.locator("body").innerText()).includes(funnel));
     await page.getByRole("link",{name:"Continue securely"}).click();
@@ -5179,6 +5241,17 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   assert.equal(await action(peer).count(),0);
   await button(peer,"Use "+calendar).waitFor();
   await snapshot(peer,"agency-quiz-link-other-client");
+  await peer.goto(cedarLink);
+  await action(peer).waitFor();
+  assert.match(await card(peer).innerText(),/Version 1.*First appointment/s);
+  await button(owner,"Refresh creators").click();
+  await owner.getByText("Creator accounts refreshed.",{exact:true}).waitFor();
+  // First sign-in replaces pending invitations with actual members. Select afresh.
+  const returning=await preview("Northwind",[first,second],true);
+  await preview("Cedar",[first],true);
+  assert.equal(await sendableLink(returning,first,true,true),first);
+  owner.off("request",track);
+  assert.deepEqual(ownerWrites,[]);
   await action(buyer).waitFor();
   assert.match(await card(buyer).innerText(),/Version 1.*Funnel health check/s);
   await button(buyer,"Use "+calendar).waitFor();
@@ -5220,13 +5293,19 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   await unavailable(buyer);
   assert.equal(await action(buyer).count(),0);
   const latest=await copy(funnel);
-  await buyer.goto(latest);
+  await button(owner,"Creators").click();
+  const update=await preview("Northwind",[first,latest],true);
+  const updatedLink=await sendableLink(update,latest,true,true);
+  await button(owner,"Templates").click();
+  await buyer.goto(updatedLink);
   await action(buyer).waitFor();
   assert.match(await card(buyer).innerText(),/Version 2/);
   assert.equal((await draft()).revision,saved.revision);
   owner.once("dialog",dialog=>dialog.accept());
   await button(owner,"Withdraw "+funnel).click();
   await button(owner,"Edit "+funnel).waitFor({state:"detached"});
+  await button(owner,"Creators").click();
+  await preview("Northwind",[first],true);
   assert.equal(buyer.url(),latest);
   await buyer.reload();
   await unavailable(buyer);
@@ -7852,7 +7931,18 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
           return;
         }
         await verifyPilotPayment(page,state,restart,!restorePilot && !declineFirstBuild);
-        if(declineFirstBuild) await verifyDeclinedFirstBuild(page,state,origin,restart);
+        if(declineFirstBuild) {
+          await verifyDeclinedFirstBuild(page,state,origin,restart);
+          await owner.goto(origin+"/admin");
+          await button(owner,"Creators").click();
+          const row=owner.getByTestId("invitation-row").and(owner.getByRole("article",{name:"Northwind",exact:true}));
+          await row.getByText("Preview return message",{exact:true}).click();
+          assert.equal(await row.getByRole("combobox",{name:"Start with a quiz"}).count(),0);
+          const message=await row.getByLabel("Message to client").inputValue();
+          assert.match(message,/contact us before paying or trying again/);
+          assert.doesNotMatch(message,/#quiz=|Try this quiz|Review pack prices|shared quiz|Pack review/);
+          await snapshot(owner,"agency-return-after-decline");
+        }
         else if(restorePilot) await verifyPilotRestore({page,owner,state,origin,dir,env,command,stop,start,restart,restorePilot,open});
         else {
           await verifyPrivateDraft(page,state,origin,open);

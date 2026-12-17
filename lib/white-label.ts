@@ -76,7 +76,7 @@ export function validDestination(value: string): boolean {
 export type Member = { id: string; name: string; apps: number; builds: number; paused: number; state: string; expiresAt?: string | null; recovery?: "lookup" | "recover" };
 export type ClientInvitation = {
   ref: string; label: string; active: boolean; memberId?: string; previouslyInvited?: boolean;
-  setupHeld?: true;
+  setupHeld?: true; quizShortcutHeld?: true;
   pilotRole?: "pack_review" | "quiz_only";
   // A template selection only. This is never a credential or an account ID.
   pendingRecipient?: string;
@@ -93,6 +93,21 @@ export type Dashboard = {
   teamId?: number; upgradeUrl?: string; revision: number; settings: Settings; templates: ManagedCampaign[];
   invitations?: ClientInvitation[]; members: Member[]; total: number; history: { action: string; target: string | null; at: string }[];
 };
+// The invitation offers a shortcut to an existing share. The workspace
+// still decides what this person may open after sign-in and setup.
+export function invitationQuizzes(slot: ClientInvitation, report: Dashboard): ManagedCampaign[] {
+  if (!slot.active || slot.setupHeld || slot.quizShortcutHeld || report.restoredPilot || report.status !== "active") return [];
+  const recipient = slot.memberId ?? slot.pendingRecipient;
+  if (!recipient) return [];
+  if (slot.memberId) {
+    const member = report.members.find(row => row.id === slot.memberId);
+    if (!member || member.paused || !["ready", "unprovisioned"].includes(member.state)) return [];
+    if (member.apps >= report.settings.appLimit || member.builds >= report.settings.dailyLimit) return [];
+    if (slot.pilotRole && (member.apps || member.builds)) return [];
+  }
+  return report.templates.filter(quiz => quiz.recipients === null || quiz.recipients.includes(recipient));
+}
+
 export function publicBrand({name, assistant, welcome, support, color, mark, logo, customColor}: Settings): Brand {
   return {name, assistant, welcome, support, color, mark, ...(logo ? {logo} : {}), ...(customColor ? {customColor} : {})};
 }
