@@ -197,7 +197,9 @@ The comparison runs in your browser and clears the pasted text without visiting 
 
 ### Verify where leads arrive
 
-**Practicing locally?** Use **Sample destination** for a calendar, lead intake, offer or funnel checklist. Set a main destination or pick a different one for any checked answer in **Links by answer**. Choosing a sample fills that URL field. Set the button text to match what visitors will see. [Try the three-answer walkthrough](EXAMPLES.md#practice-a-lead-handoff-without-connecting-accounts).
+**Practicing locally?** Start with a fresh three-answer quiz whose main button says *Check appointment times*. Enter the business name and choose **Use sample buttons**. This fills the main calendar link and adds intake, calendar and offer buttons in answer order. Check the choices under **Links by answer** before building. The shortcut stays out of saved quizzes and existing apps.
+
+For any other quiz, choose the main **Sample destination** first. Under **Links by answer**, check the answers that need their own destination. A new sample button suggests matching text until you edit either field. Saved and personalized wording stays intact when you switch samples. Choose **Use sample wording** to replace it. Rehearse each client separately. [Try the three-answer walkthrough](EXAMPLES.md#practice-a-lead-handoff-without-connecting-accounts).
 
 **Preparing for real visitors?** Replace every example address, including the main link. The local practice pages use `sample.example`. A free draft can retain those links, but a live build, edit or publication will stop until you replace them. Other example addresses, including `book.example.com`, carry a reminder in the editor. A matching address proves only that the two URLs agree. It does not verify the page, its owner or form delivery.
 

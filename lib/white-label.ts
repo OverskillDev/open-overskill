@@ -38,12 +38,12 @@ export type CampaignCopy = CampaignTemplate & {
 
 // Reserved practice addresses store a choice in the demo’s existing route
 // field. The demo renders only local HTML. No service owns these addresses.
-export const practiceDestinations = [
-  {id:"calendar", label:"Appointment calendar", url:"https://sample.example/calendar"},
-  {id:"intake", label:"Lead intake", url:"https://sample.example/intake"},
-  {id:"offer", label:"Offer page", url:"https://sample.example/offer"},
-  {id:"checklist", label:"Funnel checklist", url:"https://sample.example/checklist"},
-] as const;
+const calendar = {id:"calendar", label:"Appointment calendar", cta:"Check appointment times", url:"https://sample.example/calendar"} as const;
+const intake = {id:"intake", label:"Lead intake", cta:"Start sample intake", url:"https://sample.example/intake"} as const;
+const offer = {id:"offer", label:"Offer page", cta:"See sample offer", url:"https://sample.example/offer"} as const;
+const checklist = {id:"checklist", label:"Funnel checklist", cta:"Get the funnel checklist", url:"https://sample.example/checklist"} as const;
+export const practiceDestinations = [calendar, intake, offer, checklist] as const;
+export const sampleButtons = { main: calendar, answers: [intake, calendar, offer] } as const;
 
 export function practiceDestination(value: string) {
   return practiceDestinations.find(option => option.url === value);

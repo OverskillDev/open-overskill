@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Loader2, Pan
 import type { WorkspaceFundingState } from "@/lib/credit-account";
 import { compareQuizAddress, validButtonText, validCampaignLink, type AddressResult } from "@/lib/quiz-template";
 import { appointmentQuiz } from "@/lib/quiz-starters";
-import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
+import { isExampleAddress, isPracticeAddress, palettes, practiceDestination, practiceDestinations, sampleButtons, type Brand, type CampaignCopy, type CampaignTemplate } from "@/lib/white-label";
 import styles from "./workspace.module.css";
 
 export type CampaignInput = Pick<CampaignCopy, "id" | "version" | "business" | "color" | "destination" | "question" | "routes">;
@@ -271,8 +271,7 @@ function choicesToRecover(template: CampaignTemplate, current: CampaignInput, { 
   return changes;
 }
 
-// Only local sample accounts get these choices. Switching destination
-// never changes the agency’s wording or another answer’s saved link.
+// Only local sample accounts get these choices.
 function PracticePicker({ value, field, answer, change }: {
   value:string; field:string; answer?:string; change:(link:string)=>void;
 }) {
@@ -307,7 +306,13 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
   const [choice, setChoice] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(Boolean(saved?.routes?.some(Boolean)));
   const [routes, setRoutes] = useState<Routes>(() => template.choices.map((_, i) => initial?.routes?.[i] ?? null));
+  const linksButton = useRef<HTMLButtonElement>(null);
+  // Only follow the picker while a suggestion is untouched in this editor.
+  // Even identical text from a saved copy or a manual edit belongs to the client.
+  const suggested = useRef(new Set<number>());
   const customCount = routes.filter(Boolean).length;
+  const canFillSamples = demo && !initial && !updating && !previousLinks?.length && !destination &&
+    !customCount && template.choices.length === sampleButtons.answers.length && template.cta === appointmentQuiz.cta;
   const normalized = routes.map(route => route && { cta: route.cta.trim(), destination: route.destination.trim() });
   const link = destination.trim();
   const selected = choice === null ? null : normalized[choice];
@@ -342,7 +347,25 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
     };
   }, []);
 
-  function updateRoute(index: number, next: Routes[number]) {
+  function fillSamples() {
+    if (!canFillSamples) return;
+    const main = dialog.current?.querySelector<HTMLInputElement>('input[name="destination"]');
+    main?.setCustomValidity("");
+    suggested.current = new Set(sampleButtons.answers.map((_, i) => i));
+    // Move focus before the next interaction. A delayed focus can interrupt
+    // typing or sample selection, especially during the mobile panel reveal.
+    flushSync(() => {
+      setDestination(sampleButtons.main.url);
+      setRoutes(sampleButtons.answers.map(({ cta, url }) => ({ cta, destination: url })));
+      setChoice(0);
+      setExpanded(true);
+    });
+    linksButton.current?.focus();
+  }
+
+  function updateRoute(index: number, next: Routes[number], followSample = false) {
+    if (followSample) suggested.current.add(index);
+    else suggested.current.delete(index);
     setChoice(index);
     setRoutes(previous => previous.map((route, i) => i === index ? next : route));
   }
@@ -442,14 +465,23 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
               onChange={e => { e.currentTarget.setCustomValidity(""); setDestination(e.currentTarget.value); }} />
           </label>
           {demo && <PracticePicker value={link} field="destination" change={url=>{setDestination(url);setChoice(null);}}/>}
-          <p id="destination-hint">{demo && <>A sample fills the URL above. Try the button in your demo. It sends nothing. </>}{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
+          <p id="destination-hint">{demo && <>Samples stay in the demo. </>}{onSave && (quizOnly ? "This link is optional. " : "You can save without this link. Add it before building. ")}
             Use a public HTTPS link without tracking parameters, fragments or access codes.</p>
+          {!!customCount && !link && !quizOnly && <p role="status" className={styles.sampleWarning}>
+            {demo ? "Choose a main sample above or enter a URL." : "Enter a main URL before building."} Every quiz needs a main link, even with custom buttons.
+          </p>}
+          {canFillSamples && <div className={styles.samplePlan}>
+            <button type="button" className={styles.secondaryButton} onClick={fillSamples} aria-describedby="sample-plan">
+              <PanelsTopLeft size={16} aria-hidden="true" />Use sample buttons
+            </button>
+            <p id="sample-plan">Try intake, calendar and offer in answer order. The calendar is also the main link. You can edit all three before building.</p>
+          </div>}
           {!!examples.length && <p className={styles.sampleWarning} role="status">
             <strong>{practiceOnly ? "Replace demo links to build." : "For practice only."}</strong>{" "}
             Example {examples.length === 1 ? "address" : "addresses"} for {examples.join(", ")}.
             {" "}Use your own public calendar, intake or funnel links before sharing.
           </p>}
-          <button type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
+          <button ref={linksButton} type="button" className={styles.routeToggle} aria-expanded={expanded} aria-controls="answer-links"
             aria-label="Links by answer" aria-describedby="route-count" onClick={() => setExpanded(!expanded)}>
             Links by answer
             <span id="route-count">{customCount ? `${customCount} custom` : previousLinks?.length ? "Reuse buttons" : "Optional"}</span>
@@ -460,11 +492,12 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
               <p>Each checked answer needs button text and a link. Unchecked answers use the main link above.</p>
               {template.choices.map(({ label }, index) => {
                 const route = routes[index];
+                const sample = demo && route ? practiceDestination(route.destination.trim()) : undefined;
                 const reused = previousLinks?.findIndex(button => button.cta === route?.cta && button.destination === route?.destination);
                 return <div className={styles.routeRow} key={index}>
                   <label className={styles.routeChoice}>
                     <input type="checkbox" aria-label={`Custom link for ${label}`} checked={!!route}
-                      onChange={e => updateRoute(index, e.currentTarget.checked ? { cta: template.cta, destination: "" } : null)} />
+                      onChange={e => updateRoute(index, e.currentTarget.checked ? { cta: template.cta, destination: "" } : null, demo && e.currentTarget.checked)} />
                     {label}
                   </label>
                   {route && <div className={styles.routeFields} onFocus={() => setChoice(index)}>
@@ -496,7 +529,17 @@ export function CampaignEditor({ template, copy, saved, updating, previousLinks,
                         }} />
                     </label>
                     {demo && <PracticePicker value={route.destination.trim()} field={"link-"+index} answer={label}
-                      change={url=>updateRoute(index,{...route,destination:url})}/>}
+                      change={url=>{
+                        const follow = suggested.current.has(index);
+                        const cta = follow ? practiceDestination(url)?.cta ?? template.cta : route.cta;
+                        updateRoute(index, { cta, destination: url }, follow);
+                      }}/>}
+                    {sample && route.cta !== sample.cta && <button type="button" className={styles.sampleWording}
+                      aria-label={"Use sample wording for "+label} onClick={event=>{
+                        const input = event.currentTarget.form?.elements.namedItem("button-"+index);
+                        if (input instanceof HTMLInputElement) { input.setCustomValidity(""); input.focus(); }
+                        updateRoute(index, { ...route, cta: sample.cta }, true);
+                      }}>Use sample wording · {sample.cta}</button>}
                   </div>}
                 </div>;
               })}

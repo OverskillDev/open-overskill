@@ -7703,8 +7703,133 @@ test("hosted agency signed restore reopens the original private app but retires 
 test("hosted agency signed restore before payment shows current credits without claiming an order",t=>run(t,{fixture:true,operationReceipts:true,hosted:true,privateDraft:true,agencyPilot:true,restorePilot:"before-payment"}));
 
 for (const engine of [chromium, webkit]) {
+  test(engine.name()+" demo sample destinations build with one click and keep custom button text",t=>
+    run(t,{engine,scenario:verifySampleButtons}));
   test(engine.name()+" demo sample destinations follow each quiz answer through edit, publish and sign-in",t=>
     run(t,{engine,scenario:verifySampleDestinations}));
+}
+
+async function verifySampleButtons(owner,page,origin) {
+  const engine=page.context().browser().browserType().name();
+  const answers=["I’m just exploring","I have a specific project","I’m already a client"];
+  const kinds=["intake","calendar","offer"];
+  const labels=["Start sample intake","Check appointment times","See sample offer"];
+  const address=kind=>"https://sample.example/"+kind;
+  const external=[];
+  for(const tab of [owner,page]) tab.context().on("request",req=>{
+    const url=new URL(req.url());
+    if(/^https?:$/.test(url.protocol) && url.origin!==origin) external.push(url.href);
+  });
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize First appointment").click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit First appointment").waitFor();
+  await page.goto(origin+"/workspace");
+  await page.getByText("Continue as Bob").click();
+  await button(page,"Create demo workspace").click();
+  const start=button(page,"Use First appointment"), modal=page.getByRole("dialog");
+  const main=modal.getByLabel("Booking or funnel URL",{exact:true});
+  const fill=button(modal,"Use sample buttons"), toggle=button(modal,"Links by answer");
+  const custom=i=>modal.getByRole("checkbox",{name:"Custom link for "+answers[i],exact:true});
+  const picker=i=>modal.getByRole("combobox",{name:"Sample destination for "+answers[i],exact:true});
+  const wording=i=>modal.getByLabel("Button text for "+answers[i],{exact:true});
+  const link=i=>modal.getByLabel("URL for "+answers[i],{exact:true});
+  const noPrefill=async()=>assert.equal(await modal.getByRole("button",{name:"Use sample buttons",exact:true,disabled:false}).count(),0);
+
+  // Preserve a partial setup even if only one answer has been checked.
+  await start.click();
+  await fill.waitFor();
+  await main.fill("https://example.com/intro");
+  await noPrefill();
+  await button(modal,"Cancel").click();
+  await start.click();
+  await toggle.click();
+  await custom(0).check();
+  await noPrefill();
+  await modal.getByText(/Every quiz needs a main link/).waitFor();
+  await picker(0).selectOption("intake");
+  assert.equal(await wording(0).inputValue(),labels[0]);
+  await button(modal,"Cancel").click();
+
+  // Suggestions follow the picker until the creator edits either field.
+  await start.click();
+  await fill.click();
+  assert.ok(await toggle.evaluate(el=>el===document.activeElement));
+  await picker(2).selectOption("checklist");
+  assert.equal(await wording(2).inputValue(),"Get the funnel checklist");
+  await link(2).focus();
+  await link(2).fill("https://example.com/review");
+  assert.equal(await link(2).inputValue(),"https://example.com/review");
+  assert.equal(await picker(2).inputValue(),"");
+  await picker(2).selectOption("offer");
+  assert.equal(await wording(2).inputValue(),"Get the funnel checklist");
+  await wording(0).fill("Tell us about your visit");
+  await picker(0).selectOption("calendar");
+  assert.equal(await wording(0).inputValue(),"Tell us about your visit");
+  await button(modal,"Cancel").click();
+
+  // Build directly from a fresh template, with no manual link or CTA entry.
+  await start.click();
+  await modal.getByLabel("Business name").fill("Northwind Design");
+  await fill.scrollIntoViewIfNeeded();
+  await snapshot(page,"sample-buttons-start-"+engine);
+  await fill.click();
+  await noPrefill();
+  assert.equal(await main.inputValue(),address("calendar"));
+  assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+  for(const [i,kind] of kinds.entries()) {
+    assert.ok(await custom(i).isChecked());
+    assert.equal(await picker(i).inputValue(),kind);
+    assert.equal(await link(i).inputValue(),address(kind));
+    assert.equal(await wording(i).inputValue(),labels[i]);
+  }
+  await wording(0).scrollIntoViewIfNeeded();
+  await snapshot(page,"sample-buttons-"+engine);
+  await button(modal,"Build from template").click();
+  await modal.waitFor({state:"hidden"});
+  const preview=page.frameLocator('iframe[title="App preview"]');
+  const markers={intake:"Sample intake",calendar:"Tuesday at 10 am",offer:"Sample offer",checklist:"Sample checklist"};
+  async function verifyButtons(view) {
+    for(const [i,kind] of kinds.entries()) {
+      await view.getByRole("radio",{name:answers[i],exact:true}).check();
+      const summary=view.locator("section>details:visible>summary");
+      assert.equal(await summary.innerText(),labels[i]);
+      await summary.click();
+      await view.getByText(markers[kind],{exact:true}).waitFor();
+      assert.deepEqual(await view.locator("code:visible").allInnerTexts(),[address(kind)]);
+    }
+    assert.equal(await view.locator("a[href], form, script, iframe, [src]").count(),0);
+  }
+  await verifyButtons(preview);
+  await button(page,"Publish demo").click();
+  const [visitor]=await Promise.all([page.waitForEvent("popup"),page.getByRole("link",{name:"Open demo",exact:true}).click()]);
+  await verifyButtons(visitor);
+  await snapshot(visitor,"sample-buttons-offer-"+engine);
+  await visitor.close();
+
+  // Even a default-looking label on a saved app belongs to its creator.
+  await button(page,"Edit campaign").click();
+  await toggle.waitFor();
+  await noPrefill();
+  if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
+  await picker(2).selectOption("checklist");
+  assert.equal(await wording(2).inputValue(),labels[2]);
+  await button(modal,"Use sample wording for "+answers[2]).click();
+  assert.equal(await wording(2).inputValue(),"Get the funnel checklist");
+  labels[2]="Read our three steps";
+  kinds[2]="checklist";
+  await wording(2).fill(labels[2]);
+  await picker(2).selectOption("offer");
+  assert.equal(await wording(2).inputValue(),labels[2]);
+  await picker(2).selectOption(kinds[2]);
+  assert.equal(await wording(2).inputValue(),labels[2]);
+  await snapshot(page,"sample-buttons-edited-"+engine);
+  await button(modal,"Apply changes").click();
+  await modal.waitFor({state:"hidden"});
+  await verifyButtons(preview);
+  assert.deepEqual(external,[]);
 }
 
 async function verifyLinkChecks(panel,version,matched,review,practice) {

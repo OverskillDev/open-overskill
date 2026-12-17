@@ -81,8 +81,8 @@ In the free local demo, use the **First appointment** template as a starting poi
 | I want a consultation | Choose a time to talk about your goals. | Check appointment times | Appointment calendar |
 | I have a funnel | Start with a review of your existing funnel. | Review the intro session | Offer page |
 
-1. In Bob’s workspace, choose **Funnel review**. Enter *Northwind Design*. Pick **Appointment calendar** as the main **Sample destination**.
-2. Open **Links by answer**. Check the first and last answers and give each the button and sample destination in the table. Leave the middle answer unchecked so it uses the main button.
+1. In Bob’s workspace, choose **Funnel review**. Enter *Northwind Design*. Choose **Use sample buttons**. This fills the main calendar link and gives each answer its own button. Nothing is built or sent yet.
+2. Under **Links by answer**, check the destinations against the table. Personalize the first and last button text. To set up manually, choose **Appointment calendar** as the main **Sample destination**, check the first and last answers and give each the button and destination in the table. The unchecked middle answer uses the main button.
 3. Choose **Build from template**. Try each answer in the preview, then choose **Publish demo → Open demo**. Check the fictional contact, sample appointment times and sample order. No data goes to HighLevel or ClickFunnels. No checkout runs.
 4. Choose **Edit campaign**. Under **Links by answer**, change the last button to *Get the funnel checklist* and select **Funnel checklist**. Choose **Apply changes**. Confirm that the new preview shows three steps and the previous demo still shows the offer. Publish the demo again, sign out, return as Bob and check **Your apps → Open demo**.
 
