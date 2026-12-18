@@ -5465,6 +5465,14 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
     const text=await field.inputValue();
     assert.deepEqual(text.match(/https?:\/\/\S+/g),[link]);
     assert.match(text,/Try this quiz/);
+    if (returning) {
+      assert.match(text,/Open existing quiz/);
+      assert.match(text,/Resume quiz/);
+      if (link.endsWith(".2")) {
+        assert.match(text,/Review template update/);
+        assert.match(text,/Review updated quiz/);
+      }
+    } else assert.doesNotMatch(text,/Open existing quiz|Resume quiz/);
     assert.match(text,/Continue securely/);
     assert.match(text,/Check account/);
     if(!returning) assert.match(text,/Copy reference.*privately.*confirm.*Create workspace/);
@@ -5546,6 +5554,13 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   await button(buyer,"Checkout closed").waitFor();
   const saved=await draft();
   assert.equal(saved.title,funnel);
+  assert.equal(saved.templateId,new URL(second).hash.slice(6,-2));
+  await buyer.goto("about:blank");
+  await buyer.goto(northLink);
+  await button(card(buyer),"Resume quiz").waitFor();
+  assert.equal(await action(buyer).count(),0);
+  assert.deepEqual(await draft(),saved);
+  await snapshot(buyer,"agency-link-existing-save");
   await buyer.goto(origin+"/workspace?purchase_id="+state.purchaseId+new URL(first).hash);
   await buyer.locator("#purchase-return-warning").waitFor();
   assert.equal(await card(buyer).count(),0);
@@ -5568,13 +5583,33 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   await unavailable(buyer);
   assert.equal(await action(buyer).count(),0);
   const latest=await copy(funnel);
+  await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+    value:{writeText:async text=>{window.copiedUpdate=text;}}}));
+  await button(owner,"Copy update message for "+funnel).click();
+  await owner.getByText(/Update message copied/).waitFor();
+  const general=await owner.evaluate(()=>window.copiedUpdate);
+  assert.deepEqual(general.match(/https?:\/\/\S+/g),[latest]);
+  assert.match(general,/use your invited account/);
+  assert.match(general,/before a paid edit/);
+  assert.doesNotMatch(general,/Local demo|same computer|Northwind|Cedar|Funnel health check/);
   await button(owner,"Creators").click();
   const update=await preview("Northwind",[first,latest],true);
   const updatedLink=await sendableLink(update,latest,true,true);
   await button(owner,"Templates").click();
   await buyer.goto(updatedLink);
-  await action(buyer).waitFor();
+  const review=button(card(buyer),"Review updated quiz");
+  await review.waitFor();
+  assert.equal(await action(buyer).count(),0);
   assert.match(await card(buyer).innerText(),/Version 2/);
+  assert.equal((await draft()).revision,saved.revision);
+  await snapshot(buyer,"agency-link-review-save");
+  await review.press("Enter");
+  const reviewDialog=buyer.getByRole("dialog");
+  await reviewDialog.getByRole("heading",{name:"Review updated quiz",exact:true}).waitFor();
+  await button(reviewDialog,"Use my saved question").click();
+  assert.equal(await question.inputValue(),"Which funnel step should we fix?");
+  await button(reviewDialog,"Cancel").click();
+  await review.waitFor();
   assert.equal((await draft()).revision,saved.revision);
   owner.once("dialog",dialog=>dialog.accept());
   await button(owner,"Withdraw "+funnel).click();
@@ -5586,7 +5621,8 @@ async function verifyQuizLink(owner,buyer,origin,open,state) {
   await unavailable(buyer);
   assert.equal((await draft()).revision,saved.revision);
   assert.equal(await credits(),0);
-  assert.deepEqual(writes.slice(2),["/api/workspace/quiz-draft","/api/workspace/quiz-draft"]);
+  // Only the explicit save, resume and review calls touched the draft route.
+  assert.deepEqual(writes.slice(2),Array(3).fill("/api/workspace/quiz-draft"));
   assert.equal(state.builds+state.publishes,0);
   assert.equal(state.paid,false);
 }
@@ -5864,6 +5900,47 @@ async function verifyManagedAudience(owner,_,origin) {
   await button(owner,"Edit Agency quiz").waitFor();
   assert.equal(writes.length,2);
   assert.deepEqual(writes[1].recipients,[cedar.id]);
+
+  // Reinvitation preserves pauses. Only the other client needs free renewal.
+  first.active=true;
+  north.state="expired";
+  second.pilotRole="quiz_only";
+  cedar.state="unprovisioned";
+  cedar.paused=1;
+  await button(owner,"Creators").click();
+  const refresh=()=>button(owner,"Refresh creators").click();
+  async function support(slot,reason) {
+    const row=invited.filter({hasText:slot.label});
+    await row.getByText(reason,{exact:true}).waitFor();
+    await row.getByText("Preview support message",{exact:true}).click();
+    const text=await row.getByLabel("Message to client").inputValue();
+    assert.match(text,/same verified account/);
+    assert.match(text,/Don’t buy credits to restore access/);
+    assert.deepEqual(text.match(/https?:\/\/\S+/g),[origin+"/workspace"]);
+    assert.doesNotMatch(text,/Northwind|Cedar|Alex Lee|Create workspace|Copy reference|Try this quiz|finish setup/);
+    assert.ok(!text.includes(north.id) && !text.includes(cedar.id));
+    assert.equal(await row.locator("select").count(),0);
+    return text;
+  }
+  await refresh();
+  const expired=await support(first,"Client needs to renew access");
+  assert.match(expired,/Renewal is free.*Verify your account.*Confirm renewal/);
+  const paused=await support(second,"New actions paused");
+  assert.match(paused,/New actions are paused/);
+  assert.doesNotMatch(paused,/renewal|Verify your account|Your apps|Credits & account/i);
+  await snapshot(owner,"agency-paused-expired-invitations");
+
+  // One manager's access resumes while the other awaits a renewal lookup.
+  north.recovery="lookup";
+  cedar.paused=0;
+  await refresh();
+  const interrupted=await support(first,"Check interrupted renewal");
+  assert.match(interrupted,/check your last renewal/);
+  assert.doesNotMatch(interrupted,/Verify your account|Confirm renewal/);
+  await returning.getByText("Preview return message",{exact:true}).click();
+  assert.match(await returning.getByLabel("Message to client").inputValue(),/Copy reference.*Create workspace/);
+  assert.equal(await returning.locator("select option").count(),2);
+  assert.equal(writes.length,2);
 }
 
 async function verifyAgencyLimits(owner,page,origin,open) {
@@ -9805,6 +9882,8 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   assert.equal(cedar.before.campaign.id,peak.before.campaign.id);
   const [first,second,third]=cedar.before.campaign.choices, reordered=[second,first,third];
   const beforeLink=(await browserRead(page,"/api/workspace")).limits.builds;
+  const copyUpdate=button(owner,"Copy update message for "+title);
+  assert.equal(await copyUpdate.count(),0);
   await publishAgentRevision(owner,title,update,reordered,capture);
   await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
     value:{writeText:async text=>{window.quizUrl=text;}}}));
@@ -9812,6 +9891,31 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   await owner.getByText(/Quiz link copied/).first().waitFor();
   const shared=await owner.evaluate(()=>window.quizUrl);
   assert.equal(shared,origin+"/workspace#quiz="+cedar.before.campaign.id+".2");
+  await copyUpdate.click();
+  await owner.getByText(/Update message copied/).waitFor();
+  const message=await owner.evaluate(()=>window.quizUrl);
+  const urls=message.match(/https?:\/\/\S+/g);
+  assert.deepEqual(urls,[shared]);
+  for(const action of ["Open existing quiz","Review template update","Review updated quiz","Resume quiz","Try this quiz"]) {
+    assert.ok(message.includes(action),"Missing handoff instruction: "+action);
+  }
+  assert.match(message,/Local demo only.*same computer/);
+  assert.match(message,/payments and publishing are simulated/);
+  assert.doesNotMatch(message,/paid edit|invited account/);
+  const copy=message.replace(shared,"");
+  for(const detail of [title,update,special.destination,...clients.flatMap(c=>[c.name,c.user,c.question,c.destination,c.before.id])]) {
+    assert.ok(!copy.includes(detail),"Only the shared link and general directions belong in the update message");
+  }
+  await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+    value:{writeText:async()=>{throw Error("Clipboard blocked");}}}));
+  await copyUpdate.click();
+  const manual=owner.getByRole("textbox",{name:"Update message for "+title,exact:true});
+  await manual.and(owner.locator("textarea:focus")).waitFor();
+  assert.equal(await manual.inputValue(),message);
+  assert.ok(await manual.evaluate(el=>el.readOnly && document.activeElement===el &&
+    el.selectionStart===0 && el.selectionEnd===el.value.length));
+  await capture(owner,"update-message");
+  await owner.evaluate(()=>{delete navigator.clipboard;delete window.quizUrl;});
   const region=tab=>tab.getByRole("region",{name:"Quiz from your agency"});
   const existing=tab=>region(tab).getByRole("button",{name:/^Open existing quiz/});
   for(const c of clients) {
@@ -9819,12 +9923,12 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
     // A fragment pasted over the editor must leave that editor open.
     // A client opening the link from a message lands on the chooser.
     if(c===peak && !web) {
-      await tab.goto(shared);
+      await tab.goto(urls[0]);
       await button(tab,"Review template update").waitFor();
       await button(tab,"Your apps").click();
     } else {
       await tab.goto("about:blank");
-      await tab.goto(shared);
+      await tab.goto(urls[0]);
     }
     await existing(tab).waitFor();
     assert.equal(await existing(tab).count(),1);
@@ -9953,14 +10057,43 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   assert.equal(await published(peak),peak.original);
   assert.deepEqual((await app(peak)).campaign,peak.before.campaign);
   for(const other of [owner,peak.tab]) assert.equal((await other.request.get(cedar.url)).status(),404);
+  // Reopening the same message after publication should reopen the existing
+  // app, without offering the update again or starting another build.
+  const cedarPublished=await published(cedar);
+  const peerBuilds=(await browserRead(peak.tab,"/api/workspace")).limits.builds;
   await page.goto("about:blank");
-  await page.goto(shared);
-  await button(region(page),"Try this quiz").waitFor();
-  assert.equal(await existing(page).count(),0);
+  await page.goto(urls[0]);
+  const same=existing(page), another=button(region(page),"Start a new copy");
+  await same.waitFor();
+  assert.equal(await same.count(),1);
+  const label=(await same.innerText()).replace(/\s+/g," ");
+  assert.match(label,/Open existing quiz.*Cedar Fitness.*v2/);
+  assert.ok(label.includes(cedar.question));
+  assert.equal(await button(region(page),"Try this quiz").count(),0);
+  assert.doesNotMatch(await region(page).innerText(),/Review template update|Peak Athletics/);
+  assert.ok(await another.isVisible());
+  assert.ok(await region(page).getByRole("button").first().and(same).isVisible());
+  assert.ok(await another.evaluate(el=>getComputedStyle(el).borderTopColor!=="rgba(0, 0, 0, 0)"));
+  await same.focus();
+  await same.scrollIntoViewIfNeeded();
+  await capture(page,"same-version");
+  await page.keyboard.press("Enter");
+  await frame(page).getByText(cedar.question,{exact:true}).waitFor();
+  assert.equal(origin+await link(page).getAttribute("href"),cedar.url);
+  assert.equal(await button(page,"Review template update").count(),0);
   await peak.tab.goto(shared.slice(0,-1)+"1");
   await region(peak.tab).getByText("This quiz link is unavailable.").waitFor();
   assert.equal(await existing(peak.tab).count(),0);
-  assert.equal(await published(peak),peak.original);
+  for(const c of clients) {
+    const current=await browserRead(c.tab,"/api/workspace");
+    const expected=c===cedar ? edited : peak.before;
+    assert.equal(current.apps.length,1);
+    assert.equal(current.apps[0].id,c.before.id);
+    assert.equal(current.apps[0].jobId,expected.jobId);
+    assert.deepEqual(current.apps[0].campaign,expected.campaign);
+    assert.equal(current.limits.builds,c===cedar ? before : peerBuilds);
+    assert.equal(await published(c),c===cedar ? cedarPublished : peak.original);
+  }
 }
 
 async function publishAgentRevision(owner,title,question,choices,capture) {

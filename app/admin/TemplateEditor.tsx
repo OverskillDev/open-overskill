@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, CalendarDays, Check, Dumbbell, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, Copy, Dumbbell, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
-import { brandStyle, quizFragment, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
+import { brandStyle, quizFragment, quizReturnSteps, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
 import { MembershipReview, useMembershipReview } from "./MembershipReview";
 import s from "./operator.module.css";
@@ -22,29 +22,56 @@ type Props = {
   onChange: (change: object, message: string) => Promise<string | {stale:true} | undefined>;
 };
 
-function CopyQuizLink({ template, disabled }: { template: ManagedCampaign; disabled: boolean }) {
+function CopyQuizLink({ template, disabled, demo }: { template: ManagedCampaign; disabled: boolean; demo: boolean }) {
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
-  async function copy() {
+  const [manualMessage, setManualMessage] = useState("");
+  const manual = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (manualMessage) {
+      manual.current?.focus();
+      manual.current?.select();
+    }
+  }, [manualMessage]);
+  async function copy(update = false) {
     const url = new URL("/workspace", window.location.origin);
     url.hash = quizFragment(template);
+    const message = [
+      "Here’s version "+template.version+" of our quiz. " + (demo
+        ? "Local demo only. Open this link on the same computer in the client’s demo profile."
+        : "Open this link in a new tab and use your invited account."),
+      url.href,
+      quizReturnSteps(template.version),
+      demo ? "Builds, payments and publishing are simulated."
+        : "Opening this link won’t spend credits or publish anything. Check with us before a paid edit.",
+    ].join("\n\n");
     setFeedback("");
+    setManualMessage("");
+    setFallback("");
     try {
-      await navigator.clipboard.writeText(url.href);
-      setFallback("");
-      setFeedback("Quiz link copied. Only clients in this audience can use it.");
+      await navigator.clipboard.writeText(update ? message : url.href);
+      setFeedback(update ? (demo ? "Update message copied. Try it on this computer." : "Update message copied. Review it and send it privately to this audience.")
+        : "Quiz link copied. Only clients in this audience can use it.");
     } catch {
-      setFallback(url.href);
-      setFeedback("Select the link below and copy it manually.");
+      if (update) setManualMessage(message);
+      else setFallback(url.href);
+      setFeedback(update ? "Copy the selected message manually."
+        : "Select the link below and copy it manually.");
     }
   }
   return <>
-    <button type="button" className={s.fileAction} disabled={disabled} onClick={copy}
+    <button type="button" className={s.fileAction} disabled={disabled} onClick={() => void copy()}
       aria-label={"Copy quiz link for " + template.title}>
       <Link2 size={15} aria-hidden="true"/>Copy quiz link
     </button>
+    {template.version > 1 && <button type="button" className={s.fileAction} disabled={disabled}
+      aria-label={"Copy update message for " + template.title} onClick={() => void copy(true)}>
+      <Copy size={15} aria-hidden="true"/>Copy update message
+    </button>}
     <div className={s.quizLink} role="status">
       {feedback && <small>{feedback}</small>}
+      {manualMessage && <textarea ref={manual} readOnly rows={10} aria-label={"Update message for " + template.title}
+        value={manualMessage} onFocus={event => event.currentTarget.select()} />}
       {fallback && <input readOnly type="url" aria-label={"Quiz link for " + template.title} value={fallback}
         onFocus={event => event.currentTarget.select()} />}
     </div>
@@ -364,7 +391,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
             if (window.confirm("Withdraw “"+template.title+"” from the library? Clients will lose access to saved quizzes they haven’t built. Apps they already built stay available."))
               void onChange({action:"withdraw",id:template.id,version:template.version},"Template withdrawn. Built apps are unchanged.");
           }}>Withdraw</button>
-          <CopyQuizLink key={template.version} template={template} disabled={busy || reading} />
+          <CopyQuizLink key={template.version} template={template} demo={report.plan === "demo"} disabled={busy || reading} />
         </div>
         {error && fileErrorFor===template.id && <p role="alert" className={s.templateError}>{error}</p>}
       </article>)}
