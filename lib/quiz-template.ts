@@ -130,15 +130,19 @@ export function parseQuizFile(bytes: Uint8Array): CampaignContent {
   return content;
 }
 
-export function serializeQuizFile(template: CampaignContent): string {
+export function copyQuizWording(template: CampaignContent): CampaignContent {
   // Select fields individually. Never spread the source or let its toJSON
   // supply recipients, client details, destinations or source identifiers.
   const { title, headline, question, cta, choices } = template;
-  const content = validateQuizContent({
+  return validateQuizContent({
     title, headline, question, cta,
     choices: Array.isArray(choices) && choices.length <= 5
       ? Array.from(choices, item => ({ label: item?.label, result: item?.result }))
       : choices,
   });
+}
+
+export function serializeQuizFile(template: CampaignContent): string {
+  const content = copyQuizWording(template);
   return JSON.stringify({ format, version, content }, null, 2) + "\n";
 }

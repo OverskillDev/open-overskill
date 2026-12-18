@@ -208,7 +208,18 @@ Check the proposed wording, match the business and account reference, then check
 
 **Adding a second client while the first is still working?** In **Admin → Templates**, edit the current template. Keep the wording and every existing recipient. Select the additional approved account and check the full audience. On version 1 the button reads **Share version 1**. Only the agency owner should confirm sharing. The first client can still choose **Resume quiz**, even after leaving to buy credits. The second starts from the template without the first client’s answers, links or payment history.
 
-If you see **Publish version 2**, stop and check the wording and audience. Clients who still have access can review a newer version before replacing an unfinished quiz. Withdrawing the template stops them from resuming it. Removing someone also requires a replacement. To offer different wording without interrupting anyone, download the template, import it under a new name and choose its audience separately.
+If you see **Publish version 2**, stop and check the wording and audience. Clients who still have access can review a newer version before replacing an unfinished quiz. Withdrawing the template stops them from resuming it. Removing someone also requires a replacement.
+
+### Tailor a copy for another client
+
+Your agency has a routine inspection quiz for Summit Roofing. Valley Roofing needs a storm damage quiz. Keep Summit’s wording, link and customers’ work intact.
+
+1. In **Admin → Templates**, find the inspection quiz and choose **Make a copy**. This opens an unsaved draft. Only the template wording carries over. The audience, client edits, brand, booking links and responses stay separate.
+2. Give it a distinct name such as **Storm damage inspection**. Check every answer and result for names or details that belong to Summit. Tailor the question for Valley.
+3. Choose **Selected creators** and check Valley’s account reference. Check **Ready to share** before choosing **Publish template**. If settings changed, review the latest settings and choose the audience again. Cancel discards this draft.
+4. Choose **Copy quiz link** on the new template. Send that link privately to Valley. It opens a separate version 1 for eligible clients. Valley adds its own brand and destination before building. Opening a link neither grants access nor spends credits.
+
+Templates evolve independently. Use **Edit** on the one you intend to update. Each copy takes one of 25 library slots once published. If the library is full, check for unfinished client work before withdrawing anything.
 
 This editor supports a single-question qualifier. It cannot import arbitrary app source, copy an existing client’s records, authorize a CRM, verify destination ownership or assign a domain on a client’s behalf. The admin console does not grant access to a client’s saved campaign or billing details. Back up the database with the rest of the installation. Restoring an older backup can restore withdrawn templates and earlier audiences. Check sharing before allowing sign-ins again.
 
