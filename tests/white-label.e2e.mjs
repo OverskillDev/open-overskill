@@ -7686,10 +7686,16 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       assert.match(await setupSection.innerText(),/New workspaces start at zero credits/);
       assert.doesNotMatch(await setupSection.innerText(),/Alice|Bob|demo credits/);
     } else {
-      assert.match(await setupSection.innerText(),/Share with Bob only/);
+      assert.match(await setupSection.innerText(),/One agency, two clients/);
+      assert.match(await setupSection.innerText(),/Cedar Fitness.*Peak Athletics/);
+      assert.match(await setupSection.innerText(),/Peak should still show 10 am/);
+      const single=setupSection.locator("details");
+      await single.locator("summary").click();
+      assert.match(await single.innerText(),/select only Bob/);
       assert.match(await setupSection.innerText(),/1,000 demo credits/);
       assert.doesNotMatch(await setupSection.innerText(),/Client invitations|starts? at zero|buy existing pack/i);
       assert.equal(await setupSection.getByRole("link",{name:"Open the sample quiz"}).getAttribute("href"),"/?example=agency#agency");
+      await single.locator("summary").click();
       await owner.getByRole("link",{name:"Setup guide",exact:true}).click();
       await owner.waitForURL(url=>url.hash==="#setup");
       await snapshot(owner,"demo-roles");
@@ -9635,6 +9641,120 @@ async function verifyMonthlyRevision(owner,buyer,origin,open,state) {
 for(const engine of [chromium,webkit]) test("local agency adopts a newer quiz while keeping both published URLs · "+engine.name(),t=>
   run(t,{engine,scenario:verifyPublishedQuizAdoption}));
 
+async function openAgencyGuide(owner,origin,title,capture) {
+  const web=owner.context().browser().browserType()===webkit;
+  const size=owner.viewportSize();
+  if(web) {
+    await owner.setViewportSize({width:375,height:844});
+    await owner.emulateMedia({reducedMotion:"reduce"});
+  }
+  await owner.goto(origin+"/white-label");
+  await owner.getByRole("link",{name:"Setup guide",exact:true}).click();
+  await owner.waitForURL(url=>url.hash==="#setup");
+  const steps=owner.locator("#setup");
+  assert.equal(await steps.locator("article").count(),4);
+  assert.equal(await steps.getByRole("link",{name:"the workspace",exact:true}).getAttribute("href"),"/workspace");
+  assert.equal(await steps.getByRole("link",{name:"Open agency admin"}).getAttribute("href"),"/admin");
+  assert.match(await steps.innerText(),/All active creators.*future clients/);
+  const single=steps.locator("details");
+  await single.locator("summary").focus();
+  await owner.keyboard.press("Enter");
+  await single.getByRole("link",{name:"Open the sample quiz"}).waitFor();
+  if(web) assert.equal(await single.locator("div").evaluate(el=>getComputedStyle(el).animationName),"none");
+  assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await owner.keyboard.press("Enter");
+  await steps.evaluate(el=>el.scrollIntoView({behavior:"instant"}));
+  await capture(owner,"seller-guide");
+  if(web) {
+    await owner.setViewportSize(size);
+    await owner.emulateMedia({reducedMotion:"no-preference"});
+  }
+  await owner.getByRole("link",{name:"Explore the console",exact:true}).click();
+  await owner.waitForURL(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Builder").click();
+  await owner.getByLabel("Builder name",{exact:true}).fill("Forma Studio");
+  await owner.getByLabel("Initials",{exact:true}).fill("FS");
+  await button(owner,"Save changes").click();
+  await owner.getByText(/Saved. Changes/).waitFor();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize "+title).click();
+  if(title==="Gym trial") {
+    await capture(owner,"gym-template");
+    assert.match(await owner.getByRole("textbox",{name:"Result 1",exact:true}).inputValue(),/10 am/);
+    assert.equal(await owner.getByLabel("All active creators").isChecked(),true);
+  }
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+title).waitFor();
+}
+
+test("agency owner changes the trial class for one of two gyms through the setup guide",t=>
+  run(t,{scenario:verifyGymUpdate}));
+
+async function verifyGymUpdate(owner,bob,origin,open) {
+  const title="Gym trial";
+  const cedar={tab:bob,user:"Bob",business:"Cedar Fitness",time:"12:30 pm"};
+  const peak={tab:await open(1360),user:"Cara",business:"Peak Athletics",time:"10 am"};
+  await openAgencyGuide(owner,origin,title,snapshot);
+  for(const c of [cedar,peak]) {
+    const {tab,user,business}=c;
+    await tab.goto(origin+"/workspace");
+    await tab.getByText("Continue as "+user).click();
+    await button(tab,"Create demo workspace").click();
+    await button(tab,"Use "+title).click();
+    const field=name=>tab.getByRole("dialog").getByLabel(name,{exact:true});
+    c.link="https://book.example.com/"+user.toLowerCase();
+    await field("Business name").fill(business);
+    await field("Question").fill("What would you like to try at "+business+"?");
+    await field("Booking or funnel URL").fill(c.link);
+    await button(tab,"Build from template").click();
+    await tab.frameLocator('iframe[title="App preview"]').getByText("Try a class",{exact:true}).waitFor();
+    await button(tab,"Publish demo").click();
+    c.url=origin+await tab.getByRole("link",{name:"Open demo",exact:true}).getAttribute("href");
+    c.original=await (await tab.request.get(c.url)).text();
+    assert.ok(c.original.includes("10 am") && c.original.includes(c.link));
+  }
+  assert.notEqual(cedar.url,peak.url);
+  await button(owner,"Edit "+title).click();
+  const result=owner.getByRole("textbox",{name:"Result 1",exact:true});
+  await result.fill((await result.inputValue()).replace("10 am","12:30 pm"));
+  await button(owner,"Publish version 2").click();
+  await owner.getByText(/Version 2 published/).waitFor();
+  await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
+    value:{writeText:async text=>{window.quizUrl=text;}}}));
+  await button(owner,"Copy quiz link for "+title).click();
+  await owner.getByText(/Quiz link copied/).first().waitFor();
+  const manager=await bob.context().newPage();
+  await manager.goto(await owner.evaluate(()=>window.quizUrl));
+  await manager.getByRole("button",{name:/^Open existing quiz.*Cedar Fitness/}).click();
+  await button(manager,"Review template update").click();
+  const review=manager.getByRole("dialog");
+  await button(review,"Use my saved question").click();
+  await review.getByRole("checkbox",{name:"I checked the answers and links"}).check();
+  await button(review,"Apply changes").click();
+  await review.waitFor({state:"hidden"});
+  const preview=manager.frameLocator('iframe[title="App preview"]');
+  await preview.getByRole("radio",{name:"Try a class"}).check();
+  await preview.getByText(/12:30 pm/).waitFor();
+  assert.equal(await (await manager.request.get(cedar.url)).text(),cedar.original);
+  await button(manager,"Publish demo").click();
+  await manager.getByRole("link",{name:"Open demo",exact:true}).waitFor();
+  assert.equal(await (await peak.tab.request.get(peak.url)).text(),peak.original);
+  for(const c of [cedar,peak]) {
+    const client=c===cedar ? manager : c.tab;
+    const [visitor]=await Promise.all([client.waitForEvent("popup"),client.getByRole("link",{name:"Open demo",exact:true}).click()]);
+    assert.equal(visitor.url(),c.url);
+    await visitor.getByText("What would you like to try at "+c.business+"?",{exact:true}).waitFor();
+    await visitor.getByRole("radio",{name:"Try a class",exact:true}).check();
+    await visitor.getByText("Join the Saturday beginner class at "+c.time,{exact:false}).waitFor();
+    await visitor.locator("summary:visible").click();
+    assert.equal(await visitor.locator("code:visible").innerText(),c.link);
+    await snapshot(visitor,"gym-"+c.user);
+    await visitor.close();
+  }
+  await manager.close();
+}
+
 async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   const web=page.context().browser().browserType()===webkit;
   const capture=(tab,name)=>snapshot(tab,"quiz-adopt-"+(web?"webkit-":"")+name);
@@ -9652,17 +9772,7 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
     assert.equal(response.status(),200);
     return response.text();
   };
-  await owner.goto(origin+"/admin");
-  await button(owner,"Explore as Alice").click();
-  await button(owner,"Builder").click();
-  await owner.getByLabel("Builder name",{exact:true}).fill("Forma Studio");
-  await owner.getByLabel("Initials",{exact:true}).fill("FS");
-  await button(owner,"Save changes").click();
-  await owner.getByText(/Saved. Changes/).waitFor();
-  await button(owner,"Templates").click();
-  await button(owner,"Customize "+title).click();
-  await button(owner,"Publish template").click();
-  await button(owner,"Edit "+title).waitFor();
+  await openAgencyGuide(owner,origin,title,capture);
   for(const c of clients) {
     const {tab,user,name,question,cta}=c;
     await tab.goto(origin+"/workspace");

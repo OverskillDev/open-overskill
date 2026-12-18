@@ -144,6 +144,13 @@
 }
 .shell details { padding:18px 0; border-bottom:1px solid var(--border); }
 .shell summary { cursor:pointer; font-weight:550; font-size:16px; }
+.shell .sampleGuide summary { width:fit-content; padding-block:10px; min-height:44px; }
+.shell .sampleGuide summary:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
+@media (prefers-reduced-motion:no-preference) {
+  .sampleGuide summary { transition:color var(--duration-quick) ease-out; }
+  .sampleGuide summary:hover { color:var(--accent-strong); }
+  .sampleGuide[open] > div { animation:resultIn var(--duration-quick) var(--ease-smooth-out) both; }
+}
 .shell details p { margin:10px 0 0; }
 .shell details a, .shell p a { text-decoration:underline; text-underline-offset:3px; }
 .section { margin-top:48px; scroll-margin-top:24px; }
