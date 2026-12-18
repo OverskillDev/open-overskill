@@ -113,7 +113,7 @@ export function LogoEditor({logo, initials, decoding, onDecoding, onChange}: Pro
         }}>Remove logo</button>}
       </div>
     </div>
-    <small id={id}>PNG or JPEG up to 2 MB. A square icon works best. Saving makes it visible on your sign-in page, workspace and help center.</small>
+    <small id={id}>PNG or JPEG up to 2 MB. A square logo works best. Save to show it on your sign-in page, workspace and help center. This logo doesn’t set the icon for a client app saved to a phone. That icon may show Overskill.</small>
     {decoding && <small role="status">Preparing logo…</small>}
     {error && <small className={styles.error} role="alert">{error}</small>}
   </div>;

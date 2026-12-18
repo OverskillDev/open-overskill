@@ -1096,7 +1096,15 @@
 .answerPicker { position: relative; min-width: 0; }
 .answerPicker select { display: block; -webkit-appearance: none; appearance: none; padding-inline-end: 36px; text-overflow: ellipsis; }
 .answerPicker svg { position: absolute; inset-inline-end: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-.addressCheck :is(input,select,button):focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.agencyNote { padding: 4px 2px 12px; }
+.agencyNote textarea {
+  display: block; width: 100%; resize: vertical; font: inherit; font-size: 14px;
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+  color: var(--foreground); background: var(--background);
+}
+.agencyNote > div { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.agencyNote button { min-height: 44px; font-size: 13px; }
+.addressCheck :is(input,select,button,textarea):focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
 .addressCheck form p { margin: 0; }
 .addressCheck form button { min-height: 44px; font-size: 13px; }
 .addressCheck [role="status"]:not(:empty) { color: var(--foreground); padding: 10px; background: var(--workspace-accent-wash); border-radius: 7px; }

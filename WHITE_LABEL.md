@@ -132,6 +132,8 @@ The builder sends the same label in `partner_attribution.partner` and `metadata.
 
 Use **Discard** to undo unsaved edits. To return to initials, choose **Remove logo → Save changes**. The brand is public across this installation. Managed attribution remains visible. Provider sign-in, checkout, generated apps and service email can retain their own branding. Design instructions travel with new builds and edits. Keep them free of sensitive information. For deeper customization see [components](COMPONENTS.md).
 
+**Before sharing a client app**, agree on its name with that client. If a custom phone icon is essential, raise it before launch. The supervised builder has no setting for that icon. After approved publication, open the public link while signed out. Check the page and tab titles, then try **Add to Home Screen** on a phone. Verify the saved name and icon for each client. The icon can still show Overskill even when the builder shows your agency logo.
+
 ### Move a brand between builders
 
 If your agent set up a demo, keep the brand you liked. Use this method for another local builder or an approved installation where you already have administrator access.
@@ -223,6 +225,10 @@ Under **Links by answer**, check the answers that need their own destination. A 
 | The page, client account or result was wrong or missing. Hold traffic and check with the client before repeating the test. | **Needs follow-up** |
 
 **Your check** shows what you reported for each answer. The address counts track URLs alone. Comparing a published button again clears a successful observation. **Needs follow-up** stays flagged in this tab, even after another match. Confirm the result with the client before changing it. The warning asks you to hold traffic. It cannot pause a campaign. Switching to the preview keeps the published notes separate. Closing the app, refreshing, editing or publishing clears them. No test data or notes go to the builder server. Get the client’s permission before submitting anything and agree how to suppress follow-up messages and remove test records. Use fictional details only. Never place a real order for this check.
+
+**Send a progress note to your agency.** Compare at least one address under **Published app** or **Published demo**. Below the form, select **Review agency note**. Read the note, then choose **Copy note** and paste it into a private message to your agency outside the builder. Keep it out of **Build conversation**. Submitting an edit there can spend credits. If copying fails, copy the selected text manually. Nothing goes to the agency automatically. The note includes the template version and numbered outcomes in saved answer order. It omits names, answer text, links and contact details.
+
+**For the agency reviewing the note**, match the client, app and publication together first. Two apps can share a template version. A client can edit an app without changing that number. Check the numbered answers against the client's saved list. For example, a match on answer 2 with **Right page only** still leaves a booking unconfirmed. A **Needs follow-up** on answer 3 means hold traffic and check that destination together. A note reports what the client saw. It cannot approve a launch or prove a CRM write. Ask for a fresh check after any change. An earlier copy on the clipboard or in a message stays unchanged.
 
 Have the client verify the booking page or form in the account they control. Keep a short checklist for each published version with the client, public address, answer, expected destination, test time and outcome. Check the main link as well as every override on desktop and phone. Verify the final business name and calendar after any redirects.
 
