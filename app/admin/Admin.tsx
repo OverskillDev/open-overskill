@@ -936,6 +936,7 @@ export function Admin({exampleId, quizGuide = false, hosted = false}: {exampleId
           initialDraft={preparedTracker} onDirty={dirty=>{setTemplateDirty(dirty); if (!dirty) setPreparedTracker(undefined);}}
           onOpen={()=>setNotice("")} onReview={reviewTemplate}
           onChange={(change,message)=>refresh(change,0,message)}/> : tab === "Templates" ? <TemplateEditor key={templateReset} report={report} quizGuide={quizGuide && report.plan === "demo"}
+          demoWorkspace={!hosted && identity?.demoAvailable && report.plan === "demo" && !quizGuide ? <WorkspaceLink/> : undefined}
           onTracker={demoTrackers ? (title,steps)=>{
             if (busy || dirty || (report.trackers?.length ?? 0) >= 12) return;
             // Unmount the monthly review. Only fixed wording crosses to the new tab.

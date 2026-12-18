@@ -59,6 +59,20 @@ Check that both filenames are available before writing. Never overwrite a file. 
 
 **Include this with the Admin link.** Your brand is saved on this computer. The unsaved quiz stays in the review tab. If you open Admin in a new tab or browser, choose **Explore as Alice** if prompted, then **Templates → Import quiz** and select `campaign.quiz.json`. You can try every answer again in **Visitor preview**. No client has access to this draft.
 
+## Agency owner walkthrough with two demo clients
+
+**This is a separate exercise for the owner after the agent stops.** Try it in a fresh local demo using fictional details. You run one builder. Two clients use your template to make different apps. Their visitors see the finished apps.
+
+Suppose your agency sells seasonal campaigns to local businesses. The reason to offer a builder is that each office can change an offer next month without waiting for you. If your team handles every edit, delivering finished apps may be simpler.
+
+1. Keep the agent’s **Review imported quiz** tab open. If you only have the two files, open the local `/admin` page as Alice. Go to **Builder → Move a brand between builders → Import both files**. Choose both JSON files, check the branding, then choose **Use in preview** and **Save changes** if required. Choose **Review quiz**. Confirm the question matches your original and neither audience is selected.
+2. Under **Who can use this template?**, open **Set up two demo clients** and copy the workspace link. Keep Alice signed in. Open the link on this computer in two other browser profiles, one for Bob and one for Cara. Tabs in the same profile share a sign-in. Choose the corresponding demo identity, then **Create demo workspace** if needed. Check each account reference in **Credits & account**.
+3. Return to Alice. Choose **Selected creators → Refresh accounts**. Match the two references and check only Bob and Cara. If asked to **Review latest settings**, check the wording and select the clients again. Verify both names before choosing **Publish template**. This puts one template in two libraries. It does not publish a visitor app or send a message.
+4. In each workspace choose **Refresh templates**, open the shared template and enter different business names and destinations. For example, use *Summit Roofing* with `https://book.example.com/summit` and *Valley Exteriors* with `https://offers.example.com/valley`. Choose **Build from template**. Check the result and address for each answer. Use **Edit campaign** to change one question, then **Apply changes**. Confirm the other client’s wording and the agency original stayed the same.
+5. Choose **Publish demo** and **Open demo** in each client profile. Verify each app leads to its own sample destination. Use the signed-in demo profiles for this check. These are local previews. Generation, billing and publication are simulated. The example addresses do not connect to a CRM, book a meeting or record a sale.
+
+For a paid pilot, each client would sign in with a verified account and fund its own workspace with credit packs. Keep the demo profiles and local links on this computer. Paid enrollment is closed.
+
 ## Tools for agents
 
 **Start with the free demo.** You can save a brand and assign the working quiz to sample clients. Sign-in, generation, billing and publication are simulated. The paid pilot is closed. The agency would host the builder on its own domain with Powered by Overskill attribution. Each client would fund its own workspace. Overskill would run generation and host published apps.

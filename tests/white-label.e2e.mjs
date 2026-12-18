@@ -5039,6 +5039,7 @@ async function verifyPairedImport(owner,_,origin,_open,state) {
     await button(source,"Review quiz").click();
     await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
     assert.equal(await field("Template name").inputValue(),title);
+    assert.equal(await owner.getByText("Set up two demo clients",{exact:true}).count(),0);
     assert.equal(await field("Question").inputValue(),content.question);
     assert.equal(await field("Button text").inputValue(),content.cta);
     assert.deepEqual(await owner.locator("textarea").evaluateAll(nodes=>nodes.map(n=>n.value)),content.choices.map(c=>c.result));
@@ -5694,14 +5695,39 @@ async function verifyAudienceExtension(owner,bob,origin,open) {
     await button(client,"Build app").waitFor();
     return (await home(client)).user.id;
   }
-  const first=await enter(bob,"Bob"), second=await enter(cara,"Cara");
-  assert.notEqual(first,second);
   await owner.setViewportSize({width:375,height:812});
   await owner.goto(origin+"/admin");
   await button(owner,"Explore as Alice").click();
   await button(owner,"Templates").click();
-  await button(owner,"Customize "+title).click();
+  const content={title,headline:"Plan your first visit",question:"What would you like to try?",
+    choices:[{label:"Group",result:"Join a class."},{label:"Solo",result:"Book a tour."}],cta:"See available times"};
+  await owner.getByLabel("Offline quiz or quiz JSON file").setInputFiles({
+    name:"visit.quiz.json",mimeType:"application/json",
+    buffer:Buffer.from(JSON.stringify({format:"open-overskill-quiz",version:1,content})),
+  });
+  await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+  const guide=owner.locator("details").filter({has:owner.getByText("Set up two demo clients",{exact:true})});
+  assert.equal(await question(owner).inputValue(),content.question);
+  await owner.emulateMedia({reducedMotion:"reduce"});
+  await guide.locator("summary").press("Enter");
+  assert.equal(await guide.locator("code").innerText(),origin+"/workspace");
+  assert.ok(await button(guide,"Copy workspace link").isVisible());
+  assert.equal(await guide.locator(":scope > div").evaluate(el=>getComputedStyle(el).animationName),"none");
+  await guide.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  await snapshot(owner,"agency-two-demo-clients");
+  for(const name of ["Selected creators","All active creators"]) assert.ok(!await owner.getByLabel(name).isChecked());
   await owner.getByLabel("Selected creators").check();
+  const refresh=button(owner,"Refresh accounts");
+  await refresh.waitFor();
+  const first=await enter(bob,"Bob"), second=await enter(cara,"Cara");
+  assert.notEqual(first,second);
+  await refresh.click();
+  for(const id of [first,second]) {
+    await box(owner,id).waitFor();
+    assert.ok(!await box(owner,id).isChecked());
+  }
+  assert.equal(await question(owner).inputValue(),content.question);
+  assert.deepEqual((await report()).templates,[]);
   await box(owner,first).check();
   await button(owner,"Publish template").click();
   await edit(owner).waitFor();
@@ -5731,6 +5757,7 @@ async function verifyAudienceExtension(owner,bob,origin,open) {
       if(req.method()==="POST" && new URL(req.url()).pathname==="/api/operator") writes.push(req.postDataJSON());
     });
     await edit(tab).click();
+    assert.equal(await tab.getByText("Set up two demo clients",{exact:true}).count(),0);
     await box(tab,second).check();
     assert.ok(await box(tab,first).isChecked());
     await share(tab).waitFor();
