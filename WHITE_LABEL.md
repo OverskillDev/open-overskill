@@ -478,7 +478,9 @@ For example, your free consultation might move from the first answer to the seco
 
 If the agency releases another update during review, refresh and check the latest answers again. A withdrawn quiz, a different template with the same title or a restored pilot cannot replace this save. Existing apps keep their own copies.
 
-**I already built the quiz. How do I use a newer version?** Open the existing app in **Your apps** and choose **Refresh templates**. To make your own changes to the current version, use **Edit campaign**. To try the agency’s newer version of this same template, choose **Review template update**. The agency cannot push changes into your app.
+**I already built the quiz. How do I use a newer version?** Sign in to your agency’s builder. When your quiz is eligible for an update, choose **Open existing quiz** near the top of your workspace. Match the business name, question and version change (for example, v1 → v2). Opening and comparing use no credits and leave the published page alone. Starting a new copy gives you a separate app.
+
+If you don’t see the update, open the existing app in **Your apps** and choose **Refresh templates**. Check that your agency shared a newer version with this account. A supervised workspace needs an available edit for that exact draft. To make your own changes to the current version, use **Edit campaign**. To try the agency’s newer version of this same template, choose **Review template update**. The agency cannot push changes into your app.
 
 1. Check the proposed question, answers and main button. Your business name, color and main destination carry over. You can restore your own question and button. A new answer order can change which link belongs where.
 2. Under **Links by answer**, check each answer that needs its own destination and choose a saved button or enter a new one. All other answers use the main button. Confirm the list under **Where each answer goes**. Cancel to leave the app alone.

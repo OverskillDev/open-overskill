@@ -1786,10 +1786,23 @@ async function verifyFirstBuildChoice(page,state,origin,restart,owner) {
     await button(owner,"Templates").click();
     await publishAgentRevision(owner,pilotQuiz.title,pilotQuiz.revised);
     assert.equal(await button(page,"Review template update").count(),0);
+    await page.goto(origin+"/workspace");
+    await page.getByRole("heading",{name:app.name,exact:true}).waitFor();
+    assert.equal(await agencyUpdates(page).count(),0);
   }
   await page.setViewportSize({width:1360,height:920});
   await restart(state.purchaseId,{stage:"edit",appId:state.draft.appId,expectedJobId:app.jobId,previewReviewed:true});
-  await page.getByRole("heading",{name:app.name,exact:true}).click();
+  if(adopt) {
+    const offer=agencyUpdates(page).getByRole("button");
+    await offer.waitFor();
+    assert.match(await offer.innerText(),/v1 → v2/);
+    assert.match(await agencyUpdates(page).innerText(),/uses your approved edit and credits.*separate approval/);
+    await snapshot(page,"agency-approved-return");
+    await offer.click();
+    await button(page,"Review template update").waitFor();
+    assert.equal(state.builds,1);
+    assert.equal(writes.length,1);
+  } else await page.getByRole("heading",{name:app.name,exact:true}).click();
   const frame=page.frameLocator('iframe[title="App preview"]');
   await button(page,"View private draft").click();
   await frame.getByRole("heading",{name:"Private planner ready"}).click();
@@ -9989,6 +10002,63 @@ async function verifyGymUpdate(owner,bob,origin,open) {
   await manager.close();
 }
 
+function agencyUpdates(tab) {
+  return tab.getByRole("region",{name:"Agency updates",exact:true});
+}
+
+test("local agency updates distinguish two quizzes for one business and drop a withdrawn offer",t=>
+  run(t,{scenario:verifyMultipleOffers}));
+
+async function verifyMultipleOffers(owner,tab,origin) {
+  const titles=["First appointment","Gym trial"], name="Cedar Fitness", question="When would you like to start?";
+  await openAgencyGuide(owner,origin,titles[0],snapshot);
+  await button(owner,"Customize "+titles[1]).click();
+  await button(owner,"Publish template").click();
+  await button(owner,"Edit "+titles[1]).waitFor();
+  await tab.goto(origin+"/workspace");
+  await tab.getByText("Continue as Bob").click();
+  await button(tab,"Create demo workspace").click();
+  for(const title of titles) {
+    await button(tab,"Use "+title).click();
+    const field=name=>tab.getByRole("dialog").getByLabel(name,{exact:true});
+    await field("Business name").fill(name);
+    await field("Question").fill(question);
+    await field("Booking or funnel URL").fill("https://book.example.com/cedar");
+    await button(tab,"Build from template").click();
+    await tab.frameLocator('iframe[title="App preview"]').getByText(question,{exact:true}).waitFor();
+    await button(tab,"Your apps").click();
+    await button(owner,"Edit "+title).click();
+    await owner.getByLabel("Question",{exact:true}).fill("What brings you here today?");
+    await button(owner,"Publish version 2").click();
+    await button(owner,"Edit "+title).waitFor();
+  }
+  const before=await browserRead(tab,"/api/workspace");
+  await tab.emulateMedia({reducedMotion:"reduce"});
+  await tab.reload();
+  const updates=agencyUpdates(tab);
+  await updates.waitFor();
+  assert.equal(await updates.evaluate(el=>getComputedStyle(el).animationName),"none");
+  assert.match(await updates.innerText(),/Visitors won’t see changes until you publish/);
+  assert.equal(await updates.getByRole("button").count(),2);
+  for(const title of titles) assert.equal(await updates.getByText(title,{exact:true}).count(),1);
+  await snapshot(tab,"agency-two-updates");
+  await updates.getByRole("button").filter({hasText:titles[0]}).click();
+  await button(tab,"Review template update").waitFor();
+  await tab.getByText("Template v1 · "+titles[0],{exact:true}).waitFor();
+  await button(tab,"Your apps").click();
+  owner.once("dialog",d=>d.accept());
+  await button(owner,"Withdraw "+titles[0]).click();
+  await owner.getByText(/Template withdrawn/).waitFor();
+  await button(tab,"Refresh templates").click();
+  await tab.getByText("1 template available",{exact:true}).waitFor();
+  assert.equal(await updates.getByText(titles[0],{exact:true}).count(),0);
+  assert.equal(await updates.getByRole("button").count(),1);
+  assert.ok((await updates.innerText()).includes(titles[1]));
+  const after=await browserRead(tab,"/api/workspace");
+  assert.deepEqual(after.apps.map(a=>[a.id,a.jobId]),before.apps.map(a=>[a.id,a.jobId]));
+  assert.equal(after.limits.builds,before.limits.builds);
+}
+
 async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   const web=page.context().browser().browserType()===webkit;
   const capture=(tab,name)=>snapshot(tab,"quiz-adopt-"+(web?"webkit-":"")+name);
@@ -10042,6 +10112,29 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   const copyUpdate=button(owner,"Copy update message for "+title);
   assert.equal(await copyUpdate.count(),0);
   await publishAgentRevision(owner,title,update,reordered,capture);
+  // A returning manager should find the revision without receiving a link.
+  // Opening the offer only reads the existing app, even on a phone.
+  for(const c of clients) {
+    const {tab}=c, peer=c===cedar ? peak : cedar;
+    await tab.goto("about:blank");
+    await tab.goto(origin+"/workspace");
+    const panel=agencyUpdates(tab), offer=panel.getByRole("button");
+    await offer.waitFor({timeout:6000});
+    assert.equal(await offer.count(),1);
+    const label=await offer.innerText();
+    assert.match(label,/v1 → v2/);
+    assert.ok(label.includes(c.name) && label.includes(c.question) && label.includes(title));
+    assert.ok(!label.includes(peer.name) && !label.includes(peer.question));
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1));
+    await offer.focus();
+    await capture(tab,c.user+"-return");
+    await tab.keyboard.press("Enter");
+    await button(tab,"Review template update").waitFor();
+    assert.equal(await tab.getByRole("dialog").count(),0);
+    assert.equal((await app(c)).jobId,c.before.jobId);
+    assert.equal(await published(c),c.original);
+    assert.equal(origin+await link(tab).getAttribute("href"),c.url);
+  }
   await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,
     value:{writeText:async text=>{window.quizUrl=text;}}}));
   await button(owner,"Copy quiz link for "+title).click();
@@ -10088,6 +10181,7 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
       await tab.goto(urls[0]);
     }
     await existing(tab).waitFor();
+    assert.equal(await agencyUpdates(tab).count(),0);
     assert.equal(await existing(tab).count(),1);
     assert.ok((await existing(tab).innerText()).includes(c.name));
     assert.ok(!(await region(tab).innerText()).includes(c===cedar?peak.name:cedar.name));
@@ -10242,6 +10336,11 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   await region(peak.tab).getByText("This quiz link is unavailable.").waitFor();
   assert.equal(await existing(peak.tab).count(),0);
   for(const c of clients) {
+    await c.tab.goto("about:blank");
+    await c.tab.goto(origin+"/workspace");
+    await c.tab.getByRole("heading",{name:c.before.name,exact:true}).waitFor();
+    if(c===peak) await agencyUpdates(c.tab).waitFor();
+    assert.equal(await agencyUpdates(c.tab).count(),c===cedar ? 0 : 1);
     const current=await browserRead(c.tab,"/api/workspace");
     const expected=c===cedar ? edited : peak.before;
     assert.equal(current.apps.length,1);
