@@ -6,7 +6,7 @@ import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, rea
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Settings, Member, CampaignCopy, ManagedCampaign, ManagedTracker, TrackerTemplate, WorkspaceLimits } from "./white-label";
-import type { Personalization, TemplateChange } from "./campaigns";
+import type { Personalization, QuizBrief, TemplateChange } from "./campaigns";
 import { payloadHash, reviewedDeployment, type ReceiptIntent, type SavedIntent } from "./operation-receipt";
 import type { SupervisedPilot, SupervisedOffer } from "./customer-configuration";
 import { creatorCredentialExpiry, PilotError } from "./pilot-security";
@@ -37,6 +37,7 @@ export interface CustomerApp {
   demoExample?: { id: string; edited: boolean };
   demoBrand?: Pick<Settings, "name" | "mark">;
   campaign?: CampaignCopy;
+  quizBriefs?: QuizBrief[];
   // One private, render-only copy. Never nest a prior app, message or receipt.
   demoPublication?: Readonly<Pick<CustomerApp, "jobId" | "name" | "prompt" | "campaign" | "demoExample" | "demoBrand"> & {ownerName: string}>;
   demoDomains?: import("./app-domains-types").DomainDetail[];

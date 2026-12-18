@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { inputString, PilotError } from "./pilot-security";
-import { QuizValidationError, unsafeCampaignText, validateQuizContent, validCampaignLink, validButtonText } from "./quiz-template";
+import { QuizValidationError, unsafeCampaignText, validateQuizContent, validateQuizLayout, validCampaignLink, validButtonText } from "./quiz-template";
 import { palettes, type CampaignContent, type CampaignCopy, type CampaignTemplate, type ManagedCampaign } from "./white-label";
 
 type Reference = Pick<CampaignTemplate, "id" | "version">;
@@ -132,31 +133,76 @@ export function buildBrief(copy: CampaignCopy, edit: boolean) {
   ].join("\n");
 }
 
-// Core returns the full submitted instructions as a user message. Only replace
-// an exact reconstruction for this saved template. Earlier turns can have a
-// different business, question, accent or destination from the current copy.
-export function campaignRequestText(content: string, copy: CampaignCopy): string {
+// Keep an exact reference for this app without storing a second copy of
+// the generated instructions or the client's destinations.
+export type QuizBrief = { hash: string; title: string; messageId?: number };
+export function quizBrief(content: string, title: string): QuizBrief {
+  return { hash: createHash("sha256").update(content).digest("hex"), title };
+}
+
+// The original wording and answer order may have changed. Read them only
+// for a request this app recorded. A plausible JSON shape is not proof.
+export function campaignRequestText(
+  content: string, copy: CampaignCopy, history?: readonly QuizBrief[], messageId?: number,
+): string {
   const edit = content.startsWith(editPrompt + "\n");
   if (!edit && !content.startsWith(createPrompt + "\n")) return content;
   try {
-    const { business, question, accent, destination, routes } = JSON.parse(content.slice(content.lastIndexOf("\n") + 1));
+    const { business, headline, question, choices, cta, accent, destination, routes } = JSON.parse(content.slice(content.lastIndexOf("\n") + 1));
     if (!Array.isArray(accent) || accent.length !== 2) return content;
     const color = Object.entries(palettes).find(([, pair]) => pair[0] === accent[0] && pair[1] === accent[1])?.[0];
     if (!color) return content;
     const values = personalization({ id: copy.id, version: copy.version, business, question, color, destination,
       ...(routes !== undefined ? { routes } : {}) });
-    if (values.routes && values.routes.length !== copy.choices.length) return content;
-    if (buildBrief({ ...copy, ...values, routes: values.routes }, edit) !== content) return content;
+    let source = copy;
+    if (history) {
+      const { hash } = quizBrief(content, copy.title);
+      const previous = history.find(item => item.hash === hash && item.messageId === messageId)
+        ?? history.find(item => item.hash === hash && item.messageId === undefined);
+      if (!previous) return content;
+      source = { ...copy, ...validateQuizLayout({ title: previous.title, headline, choices, cta }) };
+    }
+    if (values.routes && values.routes.length !== source.choices.length) return content;
+    if (buildBrief({ ...source, ...values, routes: values.routes }, edit) !== content) return content;
     return [
-      `${edit ? "Update" : "Create"} “${copy.title}” for ${values.business}.`,
+      `${edit ? "Update" : "Create"} “${source.title}” for ${values.business}.`,
       `Use the ${values.color} accent. Ask “${values.question}”`,
-      ...(values.routes?.some(Boolean) ? copy.choices.map(({ label }, i) => {
+      ...(values.routes?.some(Boolean) ? source.choices.map(({ label }, i) => {
         const button = values.routes?.[i];
-        return `${label} · ${button?.cta ?? copy.cta} → ${button?.destination ?? values.destination}`;
-      }) : [`${copy.cta} → ${values.destination}`]),
+        return `${label} · ${button?.cta ?? source.cta} → ${button?.destination ?? values.destination}`;
+      }) : [`${source.cta} → ${values.destination}`]),
     ].join("\n");
   } catch {
     // Ordinary chat, including pasted JSON, must remain readable as written.
     return content;
   }
+}
+
+// Link known turns to their actual user message IDs before replacing the
+// transcript. The generation response only identifies the assistant message.
+// Never mutate the prior snapshot needed to undo a rejected edit.
+export function quizHistory(
+  prior: { campaign?: CampaignCopy; quizBriefs?: QuizBrief[]; messages: { id: number; role: string; content?: string | null }[] } | undefined,
+  submitted?: QuizBrief,
+) {
+  const history = prior?.quizBriefs?.slice() ?? [];
+  if (prior?.campaign) {
+    for (const { role, content, id } of prior.messages) {
+      if (role !== "user" || !content || !Number.isSafeInteger(id)) continue;
+      if (!prior.quizBriefs) {
+        // An older installation can only backfill still-recognizable turns.
+        if (campaignRequestText(content, prior.campaign) !== content) {
+          history.push({ ...quizBrief(content, prior.campaign.title), messageId: id });
+        }
+        continue;
+      }
+      const { hash } = quizBrief(content, prior.campaign.title);
+      if (history.some(item => item.hash === hash && item.messageId === id)) continue;
+      const index = history.findIndex(item => item.hash === hash && item.messageId === undefined);
+      if (index >= 0) history[index] = { ...history[index], messageId: id };
+    }
+  }
+  if (submitted) history.push(submitted);
+  // Match the workspace transcript limit. Retain no extra links or prompts.
+  return history.slice(-100);
 }

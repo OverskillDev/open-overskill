@@ -5718,6 +5718,102 @@ test('conversation uses the exact links on each build, including an old single-l
   }
 });
 
+test('quiz history keeps each turn’s answers, buttons and links after a template update', () => {
+  const {buildBrief,campaignRequestText}=require(path.join(out,'campaigns.js'));
+  const special={cta:'Show designs',destination:'https://offers.example.com/intro'};
+  const first={...quiz,...params({id:'450102c6-8329-42d3-9cc7-e33ee02aecad',version:1}),routes:[special,null]};
+  const revised={...first,version:2,headline:'Choose a next step',cta:'Check times',
+    choices:[...first.choices].reverse(),routes:[null,special],destination:'https://book.example.com/new'};
+  const {quizBrief}=require(path.join(out,'campaigns.js'));
+  const before=buildBrief(first,false),after=buildBrief(revised,true);
+  const history=[quizBrief(before,first.title),quizBrief(after,revised.title)];
+  const text=campaignRequestText(before,revised,history);
+  assert.equal(text,[
+    'Create “Service finder” for Fern & Co.',
+    'Use the iris accent. Ask “What do you need?”',
+    'Design · Show designs → https://offers.example.com/intro',
+    'Launch · Book a call → https://book.example.com/fern',
+  ].join('\n'));
+  const more={...revised,title:'Another quiz',choices:[...revised.choices,{label:'Talk',result:'Arrange a call.'}]};
+  assert.equal(campaignRequestText(after,more,history),[
+    'Update “Service finder” for Fern & Co.',
+    'Use the iris accent. Ask “What do you need?”',
+    'Launch · Check times → https://book.example.com/new',
+    'Design · Show designs → https://offers.example.com/intro',
+  ].join('\n'));
+  assert.equal(campaignRequestText(before,revised),before);
+  for(const raw of [before.slice(before.lastIndexOf('\n')+1),before+' ',after.replace('Check times','Talk to us'),
+      after.replace('book.example.com','other.example.com'),'Can you change this? '+after,before.slice(0,-1)]) {
+    assert.equal(campaignRequestText(raw,revised,history),raw);
+  }
+  for(const invalid of [before.slice(0,-1),before.replace('Design','<Design>'),before.replace('Launch','Design'),
+      before.replace('Show designs','<Link>'),before.replace('https://book','http://book')]) {
+    assert.equal(campaignRequestText(invalid,revised,[quizBrief(invalid,first.title)]),invalid);
+  }
+});
+
+test('quiz chat accepts client questions and preserves ordinary text and legacy turns across a revision',()=>{
+  const {db,user}=live();
+  const {buildBrief,quizBrief,quizHistory}=require(path.join(out,'campaigns.js'));
+  const campaign={...quiz,...params({id:'450102c6-8329-42d3-9cc7-e33ee02aecad',version:1}),
+    question:'When is your {event} at studio.example?'};
+  const sent=buildBrief(campaign,false);
+  const entry=quizBrief(sent,campaign.title);
+  const messages=[{id:10,role:'user',content:sent},{id:11,role:'assistant',content:sent}];
+  const prior=readyApp(db,user,{campaign,messages});
+  const revised={...campaign,version:2,title:'New title',choices:[...campaign.choices].reverse()};
+  const next=quizBrief(buildBrief(revised,true),revised.title);
+  const first=quizHistory(undefined,entry);
+  const old=quizHistory(prior,next);
+  const fresh=quizHistory({...prior,quizBriefs:first},next);
+  assert.deepEqual(old,fresh);
+  assert.deepEqual(first,[entry]);
+  assert.equal(first[0].messageId,undefined);
+  const display=(copy,refs,extra=[])=>workspace.publicWorkspaceApp({
+    ...prior, campaign:copy,quizBriefs:refs,messages:[...messages,...extra],
+  }).messages.map(m=>m.content);
+  const rendered=display(campaign,first);
+  assert.ok(rendered[0].includes('Ask “When is your {event} at studio.example?”'));
+  assert.equal(rendered[1],sent);
+  const pasted=[{id:12,role:'user',content:sent},{id:13,role:'user',content:sent.replace('fern','ivy')}];
+  assert.deepEqual(display(revised,fresh,pasted),[...rendered,...pasted.map(m=>m.content)]);
+  assert.deepEqual(display(revised,[next]),[sent,sent]);
+  assert.deepEqual(quizHistory({...prior,campaign:revised},next),[next]);
+  assert.deepEqual(quizHistory({...prior,quizBriefs:fresh}),fresh);
+  let retained=[];
+  for(let i=0;i<101;i++) retained=quizHistory({messages:[],campaign,quizBriefs:retained},quizBrief(sent+String(i),campaign.title));
+  assert.equal(retained.length,100);
+  assert.equal(retained[0].hash,quizBrief(sent+'1',campaign.title).hash);
+  assert.ok(!JSON.stringify(retained).includes('https://'));
+});
+
+test('rejected quiz edits restore the exact prior conversation and discard the new request reference',async()=>{
+  process.env.OPEN_OVERSKILL_OPERATION_RECEIPTS='1';
+  const {db,user,req}=activePublisher();
+  const {buildBrief,quizBrief}=require(path.join(out,'campaigns.js'));
+  const original=params({id:'450102c6-8329-42d3-9cc7-e33ee02aecad',version:1});
+  const campaign={...quiz,...original};
+  const sent=buildBrief(campaign,false);
+  const prior=readyApp(db,user,{campaign,quizBriefs:[quizBrief(sent,campaign.title)],
+    messages:[{role:'user',id:73,content:sent}]});
+  const before=workspace.publicWorkspaceApp(prior);
+  provider.generate=async(_,input,key)=>{
+    const pending=db.getApp(user.id,prior.id);
+    assert.equal(pending.quizBriefs.length,2);
+    assert.equal(pending.quizBriefs[0].messageId,73);
+    assert.deepEqual(pending.quizBriefs[1],quizBrief(input.prompt,campaign.title));
+    const {json}=operationReceipt('edit',key,pending.receipt.payloadSha256,{state:'rejected',app_id:input.appId});
+    return {ok:false,status:422,json};
+  };
+  await assert.rejects(workspace.generateWorkspaceApp(req,user,{
+    appId:prior.id,expectedJobId:prior.jobId,campaign:{...original,question:'Which day?'},
+  }),{status:422,code:'build_rejected'});
+  const restored=db.getApp(user.id,prior.id);
+  assert.deepEqual(restored,prior);
+  assert.deepEqual(workspace.publicWorkspaceApp(restored),before);
+  assert.equal('quizBriefs' in before,false);
+});
+
 test('agency pilot exposes the current approval after a receipt refresh and refuses an untracked build', async t=>{
   const {buyer,allowBuild,build,receipt,calls,limits} = supervisedAgency(t,true);
   await allowBuild();
@@ -6697,10 +6793,21 @@ test('adoptTemplate uses the authorized edit and still requires a separate super
   assert.deepEqual(spec.routes,links);
   assert.deepEqual(spec.choices,changed.choices);
   assert.equal(spec.headline,'Plan a project');
+  const raw=[writes[0].input.prompt,writes[1].input.prompt,writes[0].input.prompt.replace('Book a call','Just text')];
+  provider.getMessages=async(_,job_id)=>({ok:true,status:200,json:{app_id:'first-app',job_id,
+    messages:raw.map((content,id)=>({id,role:'user',content}))}});
+  const verifyChat=app=>{
+    assert.equal('quizBriefs' in app,false);
+    assert.ok(app.messages[0].content.endsWith('Design · Book a call → https://book.example.com/fern\nLaunch · Start a launch → https://funnel.example.com/launch'));
+    assert.ok(app.messages[1].content.endsWith('Launch · Start a launch → https://funnel.example.com/launch\nDesign · Book a call → https://book.example.com/fern'));
+    assert.equal(app.messages[2].content,raw[2]);
+  };
+  verifyChat(await read());
   await supervisedRefusal(publish(),'publish');
   approve('publish');
   restart();
   assert.equal((await publish()).status,202);
+  verifyChat(await read());
   assert.equal((await read()).publishedUrl,url);
   await supervisedRefusal(edit(buyer,{prompt:undefined,expectedJobId:'second-job',
     adoptTemplate:true,campaign:params({id:source.id,version:4},{routes:links})}),'build');

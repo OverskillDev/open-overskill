@@ -209,6 +209,8 @@ Before a hosted paid pilot, review and configure the exact core contract, then v
 
 ## Durable data and credentials
 
+Hosted quiz conversations keep up to 100 request hashes and their quiz titles in the private app record. When a later edit starts, the builder can associate earlier requests with observed user message IDs. These references follow the same backup and deletion rules as the app. They contain no additional copies of prompts or destinations and stay out of the client response. Existing transcripts retain their original text. An older turn that no longer matches the saved quiz cannot be reconstructed reliably.
+
 SQLite stores identity profiles, session hashes, app metadata, operation records and customer-scoped purchase journal entries. Creator credentials and pending OIDC secrets use AES-256-GCM, with authenticated context binding encrypted records to their owner. Database files use mode 0600. The `.data` directory, database files, encryption material, environment files, backups and identity records must be excluded from Git and public exports.
 
 The demo generates its own private local key under `.data`; live mode refuses to generate one automatically. Back up the database and live key securely as separate secrets. Losing the key requires explicit credential recovery. Replacing it without a migration fails decryption; it does not safely rotate existing records. Profile information, prompts and app transcripts are database content, not field-encrypted secrets, so storage/backups also need access controls and appropriate disk encryption.

@@ -445,6 +445,8 @@ If the agency releases another update during review, refresh and check the lates
 3. **Apply changes** requests an edit on this app. Hosted edits use workspace credits. A matching result needs no edit. If the template changes or sharing ends during review, refresh the app and templates before trying again.
 4. Check the actual preview, including every result and destination. Publication is separate. In the local demo, the existing demo URL continues to show the previous release until you choose **Publish demo**. In the supervised pilot, only one separately approved edit before first publication is available. Once published, that pilot app cannot be edited again.
 
+**Why does an older chat message show a different button?** Hosted quiz conversations summarize the question and links you submitted at the time. If a template changes the answer order, earlier messages keep the original pairings. Open **Edit campaign** to check the current links. Check the published app separately to see what visitors can use. If the builder cannot match an older request, you may see its original instructions.
+
 **Two tabs changed the quiz.** Keep the older tab open. In the quiz dialog choose **Refresh workspace** for a saved quiz or **Refresh app** for a finished build. Use the button in the dialog. Reloading the browser loses unsent changes.
 
 For example, you reworded the question on your phone and changed the calendar on your laptop. Under **Compare your edits**, check **Question** and leave the calendar unchecked. Choose **Review selected edits**. The form now uses your question and the newer calendar. Check each answer, then save or apply once. **Keep latest version** drops your unsent edits. Comparing uses no credits. A live build or edit does.
