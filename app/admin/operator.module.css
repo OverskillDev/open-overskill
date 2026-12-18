@@ -262,6 +262,16 @@
 .quizRow button:hover { color:var(--danger); }
 .quizRow textarea,.trackers textarea { display:block; resize:vertical; width:100%; margin-top:7px; padding:11px 13px; background:var(--background); color:var(--foreground); border-radius:9px; border:1px solid var(--border); font-size:15px; font-weight:400; }
 .audience { min-width:0; }
+.shell .demoClients { margin:12px 0 4px; border:0; border-radius:12px; background:var(--muted); padding:0 14px; font-size:14px; }
+.shell .demoClients summary { color:var(--accent-strong); font-size:14px; }
+.demoClients > div { padding-bottom:14px; }
+.shell .demoClients p { color:var(--foreground); }
+.demoClients p:first-child { margin:0; }
+.demoClients .workspaceLink { border:0; gap:8px; padding-top:10px; }
+.demoClients .workspaceLink small:empty { display:none; }
+.demoClients button:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+.demoClients ol { margin:12px 0; padding-left:20px; list-style:decimal; }
+.demoClients li+li { margin-top:8px; }
 .audience legend { font-size:17px; font-weight:550; letter-spacing:-.02em; }
 .audience label:has(input[type=radio]),.accounts label { display:flex; gap:10px; align-items:center; cursor:pointer; margin:0; padding:10px 0; }
 .audience input:is([type=radio],[type=checkbox]) { width:18px; height:18px; flex:none; margin:0; padding:0; accent-color:var(--accent-strong); }

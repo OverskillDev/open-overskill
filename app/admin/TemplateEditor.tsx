@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, Copy, Dumbbell, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { copyQuizWording, parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
 import { brandStyle, quizFragment, quizReturnSteps, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
@@ -12,6 +12,7 @@ type Review = "needed" | "ready" | "changed" | "withdrawn" | "audience" | "full"
 type Props = {
   report: Dashboard;
   quizGuide?: boolean;
+  demoWorkspace?: ReactNode;
   initialQuiz?: CampaignContent;
   onTracker?: (title: string, steps: string[]) => void;
   busy: boolean;
@@ -241,7 +242,7 @@ function editorContent(report: Dashboard, initial: CampaignContent, source?: Man
   return {title, headline, choices, question, cta};
 }
 
-export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
+export function TemplateEditor({ report, quizGuide, demoWorkspace, initialQuiz, onTracker, busy, onChange, onDirty, onOpen, onBrowse, onReview }: Props) {
   const [draft, setDraft] = useState<Draft | undefined>(()=>initialQuiz
     ? {content:editorContent(report,initialQuiz), imported:initialQuiz, recipients:undefined}
     : undefined);
@@ -615,6 +616,19 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
       {!blocked && !revising && !fileUpdate && <fieldset className={s.audience}>
         <legend>Who can use this template?</legend>
         <small>Only active creators with a workspace can make a copy. All active creators includes future clients.</small>
+        {demoWorkspace && !roster && !source && !copying && <details className={s.sampleGuide+" "+s.demoClients}>
+          <summary>Set up two demo clients</summary>
+          <div>
+            <p>Keep this tab open as Alice, the agency owner. Both clients use your builder. Each gets a private copy of this template.</p>
+            {demoWorkspace}
+            <ol>
+              <li>On this computer, open the link in two other browser profiles. Use a separate profile for each client.</li>
+              <li>Choose <strong>Continue as Bob</strong> in one and <strong>Continue as Cara</strong> in the other. In each, choose <strong>Create demo workspace</strong> if needed. Find the account reference in <strong>Credits &amp; account</strong>.</li>
+              <li>Back here, choose <strong>Selected creators</strong>, then <strong>Refresh accounts</strong>. Match both references and check only Bob and Cara.</li>
+            </ol>
+            <p>Review both names before you choose <strong>Publish template</strong>. That adds it to their libraries. Each client can then edit and publish a separate demo app.</p>
+          </div>
+        </details>}
         <label><input name="audience" type="radio" checked={recipients === null} onChange={()=>update({recipients:null})}/>All active creators</label>
         <label><input name="audience" type="radio" checked={!!recipients} onChange={()=>{update({recipients:[]}); void browse(0);}}/>Selected creators</label>
         {recipients && <>
