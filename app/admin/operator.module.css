@@ -240,6 +240,11 @@
 .quizLink:empty { display:none; }
 .quizLink { flex-basis:100%; grid-column:1 / -1; min-width:0; overflow-wrap:anywhere; }
 .quizLink small { margin-top:0; }
+.quizLink textarea { display:block; width:100%; margin-top:8px; min-height:12em; font-size:16px; line-height:1.45; resize:vertical; overflow-wrap:anywhere; }
+.quizLink textarea:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  .quizLink small { animation:resultIn var(--duration-quick) var(--ease-smooth-out) both; }
+}
 .libraryEntry .secondary { padding:8px 14px; }
 .libraryEntry button[aria-pressed=true] { color:var(--accent-strong); text-decoration:underline; text-underline-offset:5px; }
 .quiz { margin:16px 0; border:1px solid var(--border); padding:clamp(15px,2.5vw,26px); border-radius:16px; background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 15%,transparent),transparent 56%),var(--background); }

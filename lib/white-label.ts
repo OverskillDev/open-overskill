@@ -29,6 +29,17 @@ export type CampaignTemplate = CampaignContent & { id: string; version: number }
 export function quizFragment(template: Pick<CampaignTemplate, "id" | "version">) {
   return `#quiz=${template.id}.${template.version}`;
 }
+// The agency can share one message without knowing who has saved or built a copy.
+export function quizReturnSteps(version: number) {
+  return [
+    "In Your apps, find the shared quiz.",
+    "Already built it? Choose “Open existing quiz” if shown, or find your original app in Your apps." +
+      (version > 1 ? " If your version is older, choose “Review template update” when available. Check your question and each button’s destination." : ""),
+    "Saved it without building? Choose “Resume quiz”" +
+      (version > 1 ? " or “Review updated quiz” for a newer version." : "."),
+    "First time? Choose “Try this quiz” for free. If you expected to see your work, check your account and ask us before starting over.",
+  ].join("\n");
+}
 export type ManagedCampaign = CampaignTemplate & { recipients: string[] | null };
 export type TrackerTemplate = { id: string; version: number; title: string; steps: string[] };
 export type ManagedTracker = TrackerTemplate & { recipients: string[] };

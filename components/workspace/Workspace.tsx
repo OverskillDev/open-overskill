@@ -42,7 +42,7 @@ type WorkspaceApp = {
 type BuilderAccess = "active" | "inactive" | "unknown";
 type QuizDraft = { revision: string; template: CampaignTemplate; campaign: CampaignInput;
   update?: true; previousQuestion?: string; previousButton?: string; previousLinks?: { cta: string; destination: string }[] };
-type QuizSummary = { revision: string; title?: string; needsDestination?: true; update?: { title: string; version: number } };
+type QuizSummary = { revision: string; templateId?: string; title?: string; needsDestination?: true; update?: { title: string; version: number } };
 type WorkspaceData = { quizOnly?: true; privatePreview?: true; quizDraft?: QuizSummary; builderAccess: BuilderAccess; limits: WorkspaceLimits; credential?: { expiresAt:string|null; expired:boolean; verifiedForRenewal?:boolean; deadline?:number }; operator?: boolean; administratorOnly?: boolean; user: Customer; apps: WorkspaceApp[]; templates?: CampaignTemplate[]; trackers?: TrackerTemplate[]; provisioned: boolean; setupStatus: "new" | "pending" | "review" | "failed" | "ready"; mode: "demo" | "live" };
 type BuildReference = { requestId: string; appId?: string };
 type BuildReceipt = { requestId: string; app: WorkspaceApp; limits: WorkspaceLimits };
@@ -1200,7 +1200,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         return;
       }
       setWorkspace(current => current?.user.id === customerId ? { ...current,
-        quizDraft: draft ? { revision: draft.revision, title: draft.template.title,
+        quizDraft: draft ? { revision: draft.revision, templateId: draft.template.id, title: draft.template.title,
           needsDestination: draft.campaign.destination === "" ? true : undefined } : undefined } : current);
       if (kind === "save") {
         setCampaign(null);
@@ -1979,49 +1979,21 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const currentCheck = appCheck && appCheck.apps === workspace?.apps ? appCheck : undefined;
   // The agency shares a template version. Only this workspace can identify
   // existing copies, and opening one still requires the normal app read.
-  const earlierQuizzes = linked && workspace && !refreshingTemplates && templateCheck !== "failed"
-    ? workspace.apps.flatMap(app => {
-        const copy = app.campaign;
-        return copy && copy.id === linked.id && copy.version < linked.version &&
-          confirmed(app, app.id) && app.status?.status === "completed" && app.deployState !== "queued" &&
-          !app.deployIssue && !app.publicationFailed && !currentCheck?.failed.has(app.id)
-          ? [{ app, copy }] : [];
-      }) : [];
-  const linkedQuiz = showQuizLink && canManageQuiz &&
-    <section className={styles.savedQuiz} aria-label="Quiz from your agency">
-      <div role="status">
-        {refreshingTemplates ? <strong>Checking this quiz…</strong>
-          : templateCheck === "failed" ? <strong>Couldn’t check this quiz. Refresh templates to try again.</strong>
-          : linked ? <>
-            <small className={styles.sharedLabel}>Shared quiz · Version {linked.version}</small>
-            <strong><bdi>{linked.title}</bdi></strong>
-            <p>{earlierQuizzes.length ? <>Open your existing quiz, then choose <strong>Review template update</strong>. Opening it won’t spend credits or change what visitors see.</>
-              : quiz ? "Trying this template won’t change your saved quiz. To continue your saved work, use the controls below."
-              : "Add your brand and try each answer for free. This won’t publish an app or spend credits."}</p>
-            {!!earlierQuizzes.length && quiz && <p>Your saved quiz is separate. You can still resume it below.</p>}
-          </> : <>
-            <strong>This quiz link is unavailable.</strong>
-            <p>Check that you signed in with the invited account. Ask your agency for the current link.</p>
-          </>}
-      </div>
-      {!!earlierQuizzes.length && <div role="group" aria-label="Existing quizzes" className={styles.existingQuizzes}>
-        {earlierQuizzes.map(({ app, copy }) =>
-          <button key={app.id} type="button" className={styles.secondaryButton} disabled={busy}
-            onClick={() => void openApp(app)}>
-            <span>Open existing quiz · <bdi>{copy.business}</bdi> · v{copy.version}
-              <small>{appStatus(app)} · {relativeDate(app.updatedAt)} · <bdi>{copy.question}</bdi></small>
-            </span>
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>)}
-      </div>}
-      {linked && !refreshingTemplates && templateCheck !== "failed" &&
-        <button type="button" className={earlierQuizzes.length ? styles.secondaryButton : styles.primaryButton}
-          disabled={busy} aria-haspopup="dialog" onClick={() => personalize(linked)}>
-          {earlierQuizzes.length ? "Start a new copy" : "Try this quiz"} <ArrowRight size={15} aria-hidden="true" />
-        </button>}
-    </section>;
-  const savedQuiz = quiz && canManageQuiz &&
-    <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
+  const matchingApps = linked && workspace && !refreshingTemplates && templateCheck !== "failed"
+    ? workspace.apps.filter(app => app.campaign?.id === linked.id) : [];
+  const existingQuizzes = matchingApps.flatMap(app => {
+    const copy = app.campaign;
+    return linked && copy && copy.version <= linked.version &&
+      confirmed(app, app.id) && app.status?.status === "completed" && app.deployState !== "queued" &&
+      !app.deployIssue && !app.publicationFailed && !currentCheck?.failed.has(app.id)
+      ? [{ app, copy }] : [];
+  });
+  // Only match a visible template ID. Two clients or two templates may use
+  // the same title. Never replace a save or select an app from the URL.
+  const linkedSave = !!linked && !refreshingTemplates && templateCheck !== "failed" &&
+    quiz?.templateId === linked.id && !!(quiz.title || quiz.update);
+  const hasEarlier = linked && existingQuizzes.some(({copy}) => copy.version < linked.version);
+  const savedContents = quiz && canManageQuiz && <>
       <div role="status"><strong>{quiz.update ? `Updated template · ${quiz.update.title}` : quiz.title ? `Quiz saved · ${quiz.title}` : "Saved quiz unavailable"}</strong>
         <p>{quiz.update ? "Review the new answers with your business name, color and main link. Your saved quiz stays as it is until you replace it."
           : !quiz.title ? "This template changed or is no longer shared. Check with your agency or discard this save to start over."
@@ -2034,8 +2006,50 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
         Review updated quiz <ArrowRight size={15} aria-hidden="true" /></button>}
       {quiz.title && <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => void quizAction("resume")}>
         Resume quiz <ArrowRight size={15} aria-hidden="true" /></button>}
+  </>;
+  const savedQuiz = savedContents &&
+    <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
+      {savedContents}
     </section>;
-
+  const linkedQuiz = showQuizLink && canManageQuiz &&
+    <section className={styles.savedQuiz} aria-label="Quiz from your agency"
+      ref={linkedSave ? draftPanel : undefined} tabIndex={linkedSave ? -1 : undefined}>
+      <div role="status">
+        {refreshingTemplates ? <strong>Checking this quiz…</strong>
+          : templateCheck === "failed" ? <strong>Couldn’t check this quiz. Refresh templates to try again.</strong>
+          : linked ? <>
+            <small className={styles.sharedLabel}>Shared quiz · Version {linked.version}</small>
+            {!linkedSave && <strong><bdi>{linked.title}</bdi></strong>}
+            {existingQuizzes.length ? <p>
+              {hasEarlier ? <>Open your existing quiz, then choose <strong>Review template update</strong> for an older version. </>
+                : <>Your app already uses this version. Open it to pick up where you left off. </>}
+              Opening it won’t spend credits or change what visitors see.
+            </p> : matchingApps.length ? <p>Check the status of your existing quiz in Your apps before starting another copy.</p>
+              : !linkedSave && <p>{quiz ? "Trying this template won’t change your saved quiz. To continue your saved work, use the controls below."
+                : "Add your brand and try each answer for free. This won’t publish an app or spend credits."}</p>}
+            {!!matchingApps.length && quiz && !linkedSave && <p>Your saved quiz is separate. Check it below.</p>}
+          </> : <>
+            <strong>This quiz link is unavailable.</strong>
+            <p>Check that you signed in with the invited account. Ask your agency for the current link.</p>
+          </>}
+      </div>
+      {!!existingQuizzes.length && <div role="group" aria-label="Existing quizzes" className={styles.existingQuizzes}>
+        {existingQuizzes.map(({ app, copy }) =>
+          <button key={app.id} type="button" className={styles.secondaryButton} disabled={busy}
+            onClick={() => void openApp(app)}>
+            <span>Open existing quiz · <bdi>{copy.business}</bdi> · v{copy.version}
+              <small>{appStatus(app)} · {relativeDate(app.updatedAt)} · <bdi>{copy.question}</bdi></small>
+            </span>
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>)}
+      </div>}
+      {linkedSave && savedContents}
+      {linked && !linkedSave && !refreshingTemplates && templateCheck !== "failed" &&
+        <button type="button" className={matchingApps.length ? styles.secondaryButton : styles.primaryButton}
+          disabled={busy} aria-haspopup="dialog" onClick={() => personalize(linked)}>
+          {matchingApps.length ? "Start a new copy" : "Try this quiz"} <ArrowRight size={15} aria-hidden="true" />
+        </button>}
+    </section>;
   const addQuizLink = Boolean(savedQuiz && quiz?.title && quiz.needsDestination);
   const accountHeading = !onboarding || supervised ? "Credits & account"
     : funding === "ready" ? "You have credits available."
@@ -2535,7 +2549,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                   <h1>{savedQuiz ? "Review your saved quiz" : "No saved apps in this backup"}</h1>
                   {!savedQuiz && <p>If you expected to see an app, ask your agency to check the original workspace.</p>}
                 </div>
-                {savedQuiz}
+                {!linkedSave && savedQuiz}
               </> : quizOnly && firstApp ? <>
                 <div className={styles.welcome}>
                   <span className={styles.eyebrow}>YOUR WORKSPACE</span>
@@ -2544,7 +2558,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                     : templates.length ? "Pick a template, change the question and try each answer. Use fictional details."
                     : "Ask your agency to share a quiz, then refresh templates."}</p>}
                 </div>
-                {savedQuiz}
+                {!linkedSave && savedQuiz}
               </> : <>
               {restricted ? <>
                 <h1 className={styles.visuallyHidden}>Your workspace</h1>
@@ -2558,7 +2572,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
                 <h1>Continue your quiz</h1>
                 <p>You can also start a new app below.</p>
               </div> : <div className={styles.welcome}><span className={styles.eyebrow}>{firstApp ? "BUILD YOUR FIRST APP" : "YOUR IDEAS START HERE"}</span><h1>What will you build, {customerName}?</h1><p>Describe it. Shape it. Make it yours.</p></div>}
-              {savedQuiz}
+              {!linkedSave && savedQuiz}
               {trackers.length > 0 && <TrackerLibrary key={customerId} items={trackers}
                 disabled={busy || uncertainWrite || Boolean(reviewRequired) || refreshingTemplates || templateCheck === "failed"}
                 onUse={({id, version}, text) => {

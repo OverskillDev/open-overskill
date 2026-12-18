@@ -42,6 +42,7 @@ export async function GET(req: Request) {
       ? { title: shared.title, version: shared.version } : undefined;
     const library = { templates, builderAccess, ...(trackers.length > 0 && { trackers }),
       ...(saved && { quizDraft: { revision: saved.revision, title: current?.title, update,
+        ...((current || update) && { templateId: saved.campaign.id }),
         ...(current && saved.campaign.destination === "" && { needsDestination: true }) } }) };
     if (view === "templates") return customerResponse({ ...library, limits: home.limits,
       ...(home.credential?.expired && { credentialExpired: true }) });

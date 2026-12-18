@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, ChevronRight, Settings2, Users, History, Sparkles,
 import { SalesDraft } from "@/components/AgencyInquiry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { findExample } from "@/lib/showcase";
-import { accountsPerPage, brandStyle, invitationQuizzes, isAccountReference, palettes, quizFragment, type CampaignContent, type ClientInvitation, type Dashboard, type ManagedTracker, type Settings } from "@/lib/white-label";
+import { accountsPerPage, brandStyle, invitationQuizzes, isAccountReference, palettes, quizFragment, quizReturnSteps, type CampaignContent, type ClientInvitation, type Dashboard, type ManagedTracker, type Settings } from "@/lib/white-label";
 import { parseTracker, trackerStart } from "@/lib/tracker-demo";
 import { validPublicText } from "@/lib/quiz-template";
 import { TemplateEditor } from "./TemplateEditor";
@@ -65,8 +65,24 @@ function WorkspaceLink({onNotice}: {onNotice?:(message:string)=>void}) {
 
 type InvitationBrand = Pick<Settings,"name" | "support">;
 
-function InvitationMessage({brand, quizzes, returning, disabled, pilotRole, restoredPilot, setupHeld, matchReference}: {
+const accessSteps = {
+  paused: {
+    owner: "New actions paused",
+    client: "New actions are paused. Contact us before continuing. Signing in again won’t lift the pause.",
+  },
+  expired: {
+    owner: "Client needs to renew access",
+    client: "Renewal is free. On Renew workspace access, choose Verify your account if prompted, then Confirm renewal. Your apps and credits stay in the same workspace.",
+  },
+  interrupted: {
+    owner: "Check interrupted renewal",
+    client: "We need to check your last renewal. Contact us before trying again. Keep your original account.",
+  },
+};
+
+function InvitationMessage({brand, quizzes, returning, disabled, pilotRole, restoredPilot, setupHeld, matchReference, accessStep}: {
   quizzes: Dashboard["templates"]; brand: InvitationBrand; returning: boolean; disabled: boolean; setupHeld?: boolean; matchReference: boolean;
+  accessStep?: keyof typeof accessSteps;
   pilotRole?: ClientInvitation["pilotRole"]; restoredPilot?: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -85,10 +101,11 @@ function InvitationMessage({brand, quizzes, returning, disabled, pilotRole, rest
     : "Setup is free. You start with 0 credits. Open Your apps to try a shared quiz for free." + (pilotRole === "pack_review" ? " AI builds use paid credits." : "");
   const withQuiz = [
     returning ? "" : "Setup is free. You start with 0 credits.",
-    "In Your apps, choose “Try this quiz” to customize it for free. If it’s missing, ask us for a new link.",
+    returning ? quizReturnSteps(quiz?.version ?? 1)
+      : "In Your apps, choose “Try this quiz” to customize it for free. If it’s missing, ask us for a new link.",
     pilotRole === "pack_review" ? "AI builds use paid credits." : "",
-    pilotStep ?? (returning ? guidance : paidNotice),
-  ].filter(Boolean).join(" ");
+    pilotStep ?? (returning ? "Check Credits & account before buying a pack." : paidNotice),
+  ].filter(Boolean).join("\n");
   const message = (restoredPilot ? [
     "Review your account with "+brand.name+".",
     workspaceAddress(),
@@ -101,7 +118,14 @@ function InvitationMessage({brand, quizzes, returning, disabled, pilotRole, rest
     workspaceAddress(),
     "Choose Continue securely and use the same verified account. Choose Check workspace status. If you still need help, share your account reference privately with us.",
     "Contact "+brand.support,
+  ] : accessStep ? [
+    "Workspace access at "+brand.name+".",
+    workspaceAddress(),
+    "Choose Continue securely with the same verified account.",
+    accessSteps[accessStep].client,
+    "Don’t buy credits to restore access. Need help? Contact "+brand.support,
   ] : [
+    quiz && returning ? "Your quiz in "+brand.name+" · Version "+quiz.version :
     quiz ? "Here’s a free quiz to customize in "+brand.name+"." :
       returning ? "Welcome back to "+brand.name+"." : pilotStep ? "You’re invited to try "+brand.name+"." : "You’re invited to build apps with "+brand.name+".",
     workspaceAddress() + (quiz ? quizFragment(quiz) : ""),
@@ -127,7 +151,7 @@ function InvitationMessage({brand, quizzes, returning, disabled, pilotRole, rest
     }
   }
   return <details className={s.invitationMessage} onToggle={()=>setFeedback("")}>
-    <summary>{setupHeld ? "Preview support message" : returning ? "Preview return message" : "Preview invitation"}</summary>
+    <summary>{setupHeld || accessStep ? "Preview support message" : returning ? "Preview return message" : "Preview invitation"}</summary>
     <div>
       {!!quizzes.length && <div className={s.invitationQuiz}>
         <label>Start with a quiz
@@ -179,14 +203,20 @@ function ClientInvitations({invitations, report, loadedAt, disabled, onChange, o
     {invitations.map(slot=>{
       const {ref,label,active,memberId,previouslyInvited,pilotRole,setupHeld} = slot;
       const account = removalOnly ? undefined : memberId;
-      const role = removalOnly || restoredPilot || setupHeld || slot.quizShortcutHeld ? undefined : pilotRole;
-      const matchReference = active && !!role && (!account || !!report?.members.some(m=>m.id===account && !m.paused && m.state==="unprovisioned"));
+      const member = report?.members.find(m=>m.id===account);
+      const accessStep = !active || removalOnly || restoredPilot || setupHeld ? undefined
+        : member?.paused ? "paused"
+        : member?.state === "expired" ? member.recovery === "lookup" ? "interrupted" : "expired"
+        : undefined;
+      const role = removalOnly || restoredPilot || setupHeld || accessStep || slot.quizShortcutHeld ? undefined : pilotRole;
+      const matchReference = active && !!role && (!account || member?.state==="unprovisioned");
       const returning = previouslyInvited || !!account;
       const action = active ? "Remove access" : returning ? "Reinvite" : "Invite";
       const status = active ? (removalOnly || memberId ? "Sign-in allowed" : "Awaiting first sign-in") : (returning ? "Access removed" : "Not invited");
       return <article key={ref} className={s.invitationRow} aria-label={label} data-testid="invitation-row">
         <div className={s.invitationName}>
           <strong>{label}</strong>
+          {accessStep && <div className={s.invitationStatus}>{accessSteps[accessStep].owner}</div>}
           {role && <div className={s.invitationStatus}>{role === "pack_review" ? "Pack review · approval required to buy" : "Quiz only · nothing to buy"}</div>}
           {account && !matchReference && <small id={"invited-"+account}>{account}</small>}
         </div>
@@ -206,7 +236,7 @@ function ClientInvitations({invitations, report, loadedAt, disabled, onChange, o
           <small id={"invited-"+account}>{account}</small>
         </p>}
         {active && !removalOnly && brand && report && <InvitationMessage
-          key={loadedAt?.getTime()} quizzes={invitationQuizzes(slot,report)}
+          key={loadedAt?.getTime()} quizzes={invitationQuizzes(slot,report)} accessStep={accessStep}
           brand={brand} returning={!!account} disabled={disabled} pilotRole={role} restoredPilot={restoredPilot} setupHeld={setupHeld} matchReference={matchReference}/>}
       </article>;
     })}

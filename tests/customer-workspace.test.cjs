@@ -3808,7 +3808,7 @@ test('private quiz draft survives restart and fresh sign-in without sharing a cl
   }
   const report=await admin(owner.req,owner.user);
   const home=await (await homeRoute.GET(returned.req)).json();
-  assert.deepEqual(home.quizDraft,{revision:draft.revision,title:template.title});
+  assert.deepEqual(home.quizDraft,{revision:draft.revision,templateId:template.id,title:template.title});
   assert.equal((await (await homeRoute.GET(other.req)).json()).quizDraft,undefined);
   assert.doesNotMatch(JSON.stringify([home,report]),/Fern & Co|Which project|funnel\.example|book\.example/);
   assert.deepEqual(reopened.workspaceLimits(returned.user.id),limits);
@@ -3854,7 +3854,7 @@ test('a quiz waiting for the main link reopens only for its creator and hides th
   const returned=await demo('bob');
   const home=async who=>(await homeRoute.GET(who.req)).json();
   const revision=draft.revision, resume={action:'resume',revision};
-  const summary={revision,title:template.title,needsDestination:true};
+  const summary={revision,templateId:template.id,title:template.title,needsDestination:true};
   assert.deepEqual((await home(returned)).quizDraft,summary);
   const library=await homeRoute.GET(new Request(origin+'/api/workspace?view=templates',{
     headers:{cookie:returned.cookie,'x-open-overskill-customer':returned.user.id},
@@ -3883,7 +3883,7 @@ test('refreshing the quiz library reads only shared templates and the current cl
   assert.equal(response.headers.get('cache-control'),'no-store');
   const {recipients,...content}=template;
   assert.deepEqual(await response.json(),{templates:[content],limits:before,builderAccess:'active',
-    quizDraft:{revision:draft.revision,title:template.title}});
+    quizDraft:{revision:draft.revision,templateId:template.id,title:template.title}});
   assert.equal((await read(cara,bob.user.id)).status,409);
   assert.deepEqual(await (await read(cara)).json(),{templates:[],limits:db.workspaceLimits(cara.user.id),builderAccess:'active'});
   await manage({action:'access',revision:1,target:bob.user.id,paused:true});
@@ -3953,7 +3953,7 @@ test('quiz draft review keeps the client’s main link and leaves reordered answ
   for (const suffix of ['', '?view=templates']) {
     const response=await homeRoute.GET(new Request(req.url+suffix,{headers:req.headers}));
     const summary=await response.json();
-    assert.deepEqual(summary.quizDraft,{revision,update:{title:update.title,version:2}});
+    assert.deepEqual(summary.quizDraft,{revision,templateId:campaign.id,update:{title:update.title,version:2}});
     assert.doesNotMatch(JSON.stringify(summary),/Fern & Co|Which project|funnel\.example|book\.example|previousLinks/);
   }
   const review={action:'review_update',revision,version:2};
@@ -4061,7 +4061,7 @@ test('quiz draft replacement requires the latest shared version of the same quiz
   const other=(await manage(publishQuiz(3,null,{...quiz,title:'Other quiz'}))).templates.find(t=>t.id!==id);
   assert.equal((await post({...replace,campaign:params(other,{question:other.question})})).code,'draft_changed');
   const {draft:saved}=await post({...replace,campaign:latest.campaign});
-  assert.deepEqual((await (await homeRoute.GET(client.req)).json()).quizDraft,{revision:saved.revision,title:quiz.title,needsDestination:true});
+  assert.deepEqual((await (await homeRoute.GET(client.req)).json()).quizDraft,{revision:saved.revision,templateId:campaign.id,title:quiz.title,needsDestination:true});
   assert.equal((await postBuild(client,{campaign:saved.campaign,draftRevision:saved.revision,requestId:crypto.randomUUID()})).status,400);
   assert.deepEqual(await post({action:'resume',revision:saved.revision}),{draft:saved});
 });
@@ -4230,7 +4230,7 @@ test('a missing main link never spends credits, even with custom routes, and can
   const {draft:updated}=await (await postQuizDraft(client,{action:'save',revision,campaign:complete})).json();
   assert.notEqual(updated.revision,revision);
   const home=await (await homeRoute.GET(client.req)).json();
-  assert.deepEqual(home.quizDraft,{revision:updated.revision,title:draft.template.title});
+  assert.deepEqual(home.quizDraft,{revision:updated.revision,templateId:draft.template.id,title:draft.template.title});
   const result=await submit({campaign:complete,draftRevision:updated.revision});
   assert.equal(result.status,202);
   const {app}=await result.json();
