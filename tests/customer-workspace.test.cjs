@@ -3654,7 +3654,7 @@ const quiz = {
 };
 const publishQuiz = (revision, recipients = null, content = quiz) => ({action:'template', revision, recipients, content});
 const params = ({id,version}, changes = {}) => ({id,version,business:'Fern & Co',color:'iris',destination:'https://book.example.com/fern',...changes});
-const {parseQuizFile,serializeQuizFile,QuizValidationError,QUIZ_FILE_LIMIT} = require(path.join(out,'quiz-template.js'));
+const {copyQuizWording,parseQuizFile,serializeQuizFile,QuizValidationError,QUIZ_FILE_LIMIT} = require(path.join(out,'quiz-template.js'));
 const quizFile = content => ({format:'open-overskill-quiz',version:1,content});
 const quizBytes = value => new TextEncoder().encode(JSON.stringify(value));
 
@@ -4338,6 +4338,10 @@ test('portable quiz copies only public plain text with a fixed format version an
   };
   const copy = {...quiz,title:'Café design ✨',question:source.question};
   const file = serializeQuizFile(source);
+  const draft = copyQuizWording(source);
+  assert.deepEqual(draft,copy);
+  draft.choices[0].label='New wording';
+  assert.equal(source.choices[0].label,quiz.choices[0].label);
   assert.deepEqual(JSON.parse(file),quizFile(copy));
   assert.doesNotMatch(file,/private|destination|recipients|business|color|https:/);
   const content = parseQuizFile(Buffer.from(file));

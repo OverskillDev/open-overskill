@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, Copy, Dumbbell, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
-import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
+import { copyQuizWording, parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
 import { brandStyle, quizFragment, quizReturnSteps, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
 import { MembershipReview, useMembershipReview } from "./MembershipReview";
 import s from "./operator.module.css";
 
-type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; followUp?: boolean; fileTitle?: string; audienceConfirmed?: boolean };
+type Draft = { source?: ManagedCampaign; content: CampaignContent; recipients?: string[] | null; imported?: CampaignContent; copiedFrom?: string; followUp?: boolean; fileTitle?: string; audienceConfirmed?: boolean };
 type Accounts = Pick<Dashboard, "members" | "total" | "invitations" | "revision">;
 type Review = "needed" | "ready" | "changed" | "withdrawn" | "audience" | "full";
 type Props = {
@@ -299,22 +299,33 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     heading.current?.scrollIntoView({block:"nearest", behavior:"instant"});
   }, [editing]);
 
-  function open(source?: ManagedCampaign, initial = example, origin?: "import" | "review" | "update") {
+  function open(source?: ManagedCampaign, initial = example, origin?: "import" | "review" | "update" | "copy") {
     membership.clear();
     membership.setOpen(false);
     setError("");
     // A cancelled edit can leave the roster newer than the library.
     if (accounts.revision !== report.revision) setReview("needed");
-    const needsAudience = origin === "import" || origin === "review" || (!source && !!report.invitations);
+    const needsAudience = origin === "copy" || origin === "import" || origin === "review" || (!source && !!report.invitations);
     const content = source && (origin === "review" || origin === "update")
       ? { ...initial, title: source.title }
       : editorContent(report,initial,source);
     setDraft({ source, content, recipients:needsAudience ? undefined : source?.recipients ?? null,
       imported:origin === "import" ? initial : undefined, followUp:origin === "review",
+      copiedFrom:origin === "copy" ? initial.title : undefined,
       fileTitle:origin === "update" ? initial.title : undefined });
     if (source?.recipients) void browse(0);
     if (origin) onDirty(true);
     onOpen();
+  }
+  function copyTemplate(template: ManagedCampaign) {
+    if (!canAddQuiz || busy || reading) return;
+    try {
+      // No source binding. Publishing this draft must always create a new template.
+      open(undefined, copyQuizWording(template), "copy");
+    } catch (e) {
+      setFileErrorFor(template.id);
+      setError(e instanceof QuizValidationError ? e.message : "Couldn’t copy this quiz. Check its wording and try again.");
+    }
   }
   async function importQuiz(file: File, target?: ManagedCampaign) {
     if (inFlight.current || busy || (!target && !canAddQuiz)) return;
@@ -369,7 +380,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
       {error && !fileErrorFor && <p role="alert" className={s.templateError}>{error}</p>}
       {report.templates.length>=25 && <small>Library full. Withdraw one of your 25 templates before adding another.</small>}
       {report.templates.length>0 && <h3 className={s.libraryHeading}>Your library · {report.templates.length}</h3>}
-      {report.templates.length > 0 && <small>Choose Update from file for revised quiz JSON. Import quiz starts a separate template. A quiz link opens one version after sign-in and grants no access.</small>}
+      {report.templates.length > 0 && <small>Choose Make a copy to tailor a quiz for another client. Update from file revises the original. A quiz link opens one version after sign-in and grants no access.</small>}
       {report.templates.map(template => <article key={template.id} className={s.libraryEntry}>
         <strong><bdi>{template.title}</bdi></strong>
         <small className={s.libraryQuestion}><bdi>{template.question}</bdi></small>
@@ -377,6 +388,10 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         <div className={s.buttons}>
           <button type="button" className={s.secondary} disabled={busy || reading} aria-label={"Edit "+template.title}
             onClick={()=>open(template)}><Pencil size={14}/> Edit</button>
+          <button type="button" className={s.fileAction} disabled={!canAddQuiz || busy || reading}
+            aria-label={"Make a copy of "+template.title} onClick={()=>copyTemplate(template)}>
+            <Copy size={15} aria-hidden="true"/>Make a copy
+          </button>
           {report.templates.length>1 && <button type="button" aria-label={"Preview "+template.title} aria-pressed={!reviewing && template.id===preview?.id}
             onClick={()=>{ membership.setOpen(false); showPreview(template); }}>Preview</button>}
           <button type="button" className={s.fileAction} disabled={busy || reading} aria-label={"Download "+template.title}
@@ -465,7 +480,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const people = roster ? eligible : [...eligible, ...missing.map(id=>({id,name:"Selected account"}))];
   const unavailable = roster ? missing : [];
   const client = eligible.find(person => person.id === recipient);
-  const needsAudience = (fileUpdate && (!draft.audienceConfirmed || recipients === undefined ||
+  const copying = draft.copiedFrom !== undefined;
+  const needsAudience = (copying && (recipients === undefined || recipients?.length === 0)) ||
+    (fileUpdate && (!draft.audienceConfirmed || recipients === undefined ||
     !sameAudience(source.recipients,recipients))) || (revising && (!recipient || !!rosterError || (roster && !client) ||
     recipients?.length !== 1 || recipients[0] !== recipient)) || (review === "ready" && recipients === undefined) ||
     ((review === "ready" || !!roster) && recipients?.length === 0);
@@ -477,6 +494,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const version = (source?.version ?? 0)+1;
   const original = draft.imported;
   const matchingTitle = (name:string) => report.templates.find(t=>titleKey(t.title) === titleKey(name));
+  const duplicateCopyName = copying && !!matchingTitle(content.title);
   const match = original && matchingTitle(original.title);
   const differs = match && original && wordingChanges(match,{...original,title:match.title}).length > 0;
   const suggestion = content.headline.trim();
@@ -484,7 +502,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     : suggestion.length > 56 ? "The headline is longer than 56 characters. Enter a shorter template name."
     : original && matchingTitle(suggestion) ? "That headline is already a template name."
     : suggestion === content.title.trim() ? "The template name matches the headline." : "";
-  const reviewImport = original && !blocked && !conflict && !loading && recipients !== undefined &&
+  const reviewImport = (original || copying) && !blocked && !conflict && !loading && recipients !== undefined &&
     recipients?.length !== 0 && content.title.trim() && content.question.trim() && !matchingTitle(content.title);
   const showImpact = source && !blocked && !conflict && recipients !== undefined && recipients?.length !== 0;
   const keptAudience = recipients === null || (recipients && source?.recipients?.every(id=>recipients.includes(id)));
@@ -495,7 +513,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
   const unchanged = keepVersion && !extending;
   return <form className={s.grid} data-brand={report.settings.color} style={brandStyle(report.settings)} onSubmit={async event=>{
     event.preventDefault();
-    if (busy || loading || blocked || needsAudience || conflict || unchanged) return;
+    if (busy || loading || blocked || needsAudience || conflict || unchanged || duplicateCopyName) return;
     if (new Set(content.choices.map(c=>c.label.trim().toLowerCase())).size !== content.choices.length) {
       setError("Give each answer a different label."); return;
     }
@@ -512,7 +530,8 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
     else if (problem?.stale) { setError(""); setReview("needed"); }
   }}>
     <fieldset className={s.card} disabled={busy}>
-      <h2 tabIndex={-1} ref={heading}>{fileUpdate ? "Review file update · v"+source.version : source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      <h2 tabIndex={-1} ref={heading}>{copying ? "New template copy" : fileUpdate ? "Review file update · v"+source.version : source ? "Edit template · v"+source.version : draft.imported ? "Review imported quiz" : "New campaign template"}</h2>
+      {copying && <p className={s.importStatus}>You copied the wording from “<bdi>{draft.copiedFrom}</bdi>”. Check for client names and choose a new audience. Publishing starts version 1 with its own link. The original and its clients’ work stay unchanged.</p>}
       {fileUpdate && <p className={s.importStatus}>Review the wording from “<bdi>{draft.fileTitle}</bdi>” for <strong><bdi>{source.title}</bdi></strong>. The library name and audience stay the same. Check each change below before publishing.</p>}
       {revising ? <p className={s.importStatus}>Review the suggested wording for <bdi>{source.title}</bdi>. We kept the template name and cleared the counts. Confirm the original client to compare versions.</p>
         : draft.followUp && <p className={s.importStatus}>This draft contains only the suggested wording. The review counts have been cleared. Check the visitor preview, then choose who can use the quiz.</p>}
@@ -524,7 +543,9 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         <strong>A template already uses this name.</strong>{" "}
         “<bdi>{match.title}</bdi>” {differs ? "has different wording." : "has the same wording."} Check the new name below.
       </div>}
-      <label>Template name<input ref={titleInput} readOnly={fileUpdate} autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}/></label>
+      <label>Template name<input ref={titleInput} readOnly={fileUpdate} autoComplete="off" required maxLength={56} value={content.title} onChange={e=>edit({title:e.target.value})}
+        aria-invalid={duplicateCopyName || undefined} aria-describedby={duplicateCopyName ? "copy-name-error" : undefined}/></label>
+      {duplicateCopyName && <small id="copy-name-error" role="alert" className={s.templateError}>That name is already in your library. Give this copy a different name.</small>}
       <label>Headline<input required maxLength={92} value={content.headline} onChange={e=>edit({headline:e.target.value})}/></label>
       {original && <div className={s.nameAction}>
         <button type="button" className={s.inline} disabled={!!nameHint}
@@ -675,7 +696,7 @@ export function TemplateEditor({ report, quizGuide, initialQuiz, onTracker, busy
         onClick={()=>void browse(0)}>Refresh accounts</button>}
       {(conflict || error) && <p role="alert" className={s.templateError}>{[conflict,error].filter(Boolean).join(" ")}</p>}
       <div className={s.buttons}>
-        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged ||
+        <button className={s.cta} disabled={loading || blocked || needsAudience || !!conflict || !!unchanged || duplicateCopyName ||
           (draft.followUp && (recipients === undefined || recipients?.length === 0))}
           aria-details={reviewImport ? "import-review" : showImpact && !unchanged ? "template-review" : undefined}
           aria-describedby={showImpact ? "template-impact" : undefined}>

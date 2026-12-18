@@ -100,7 +100,15 @@ async function hostedGateway(t,dir,tls,port,providerPort,env,draft) {
         upstream:!!(req.headers["x-overskill-draft"] || req.headers["x-api-key"] || req.headers.authorization)});
     }
     const upstream=request({host:"127.0.0.1",port,method:req.method,path:req.url,
-      headers:{...req.headers,"x-forwarded-proto":"https"}},response=>{
+      headers:{...req.headers,"x-forwarded-proto":"https"}},async response=>{
+      // Delay the real browser response at the local edge. Playwright's
+      // route.fetch runs in Node, outside Chromium's test-only DNS rules.
+      const hold=draft?.publicationRead;
+      if (hold && req.method==="GET" && "https://"+req.headers.host+req.url===hold.url) {
+        delete draft.publicationRead;
+        hold.ready.resolve(response.statusCode);
+        await hold.release.promise;
+      }
       res.writeHead(response.statusCode,response.headers);
       response.pipe(res);
     });
@@ -3922,23 +3930,19 @@ async function verifyPilotContinuation(page,state,origin,restart) {
   // Leave this editor while the provider read is outstanding. A late
   // confirmation must not overwrite the clipboard from a different screen.
   await page.evaluate(()=>{delete window.copiedLink;});
-  let releaseLink;
-  const delayLink=new Promise(resolve=>{releaseLink=resolve;});
-  let checked;
-  const checkDone=new Promise(resolve=>{checked=resolve;});
-  await page.route(checkUrl,async r=>{
-    const response=await r.fetch();
-    checked();
-    await delayLink;
-    await r.fulfill({response}).catch(()=>{});
-  },{times:1});
+  const linkGate={url:checkUrl,ready:Promise.withResolvers(),release:Promise.withResolvers()};
+  state.draft.publicationRead=linkGate;
   try {
     await copyPublic.click();
     await page.getByText("Checking link…",{exact:true}).waitFor();
-    await checkDone;
+    const status=await Promise.race([linkGate.ready.promise,delay(16000,null,{ref:false})]);
+    assert.equal(status,200,"Expected a successful publication check at the local edge");
     await button(page,"Your apps").first().click();
     await copyPublic.waitFor({state:"detached"});
-  } finally { releaseLink(); }
+  } finally {
+    delete state.draft.publicationRead;
+    linkGate.release.resolve();
+  }
   await page.waitForLoadState("networkidle");
   assert.equal(await page.evaluate(()=>window.copiedLink),undefined);
   await page.evaluate(()=>{delete navigator.clipboard;delete window.copiedLink;delete window.canCopyLink;});
@@ -5820,6 +5824,132 @@ async function verifyAudienceExtension(owner,bob,origin,open) {
 }
 
 test("agency owner shares an unchanged quiz with another client without replacing saved work",t=>run(t,{scenario:verifyAudienceExtension}));
+
+for (const engine of [chromium,webkit]) test("agency copies a roofing quiz for a second business without sharing the original client’s work · "+engine.name(),t=>
+  run(t,{engine,scenario:verifyRoofingCopy}));
+async function verifyRoofingCopy(owner,bob,origin,open,state) {
+  const cara=await open(390), writes=[];
+  const capture=step=>snapshot(owner,"agency-roofing-"+owner.context().browser().browserType().name()+"-"+step);
+  const home=page=>browserRead(page,"/api/workspace");
+  const library=async()=>(await browserRead(owner,"/api/operator")).templates;
+  const question=page=>page.getByLabel("Question",{exact:true});
+  const booking=page=>page.getByLabel("Booking or funnel URL");
+  const title="Roof inspection", variant="Storm damage inspection";
+  const name=owner.getByLabel("Template name",{exact:true}), publish=button(owner,"Publish template");
+  const selected=owner.getByLabel("Selected creators");
+  const box=id=>owner.getByRole("checkbox",{name:new RegExp(id)});
+  async function enter(page,person) {
+    await page.goto(origin+"/workspace");
+    await page.getByText("Continue as "+person,{exact:true}).click();
+    await button(page,"Create demo workspace").click();
+    await button(page,"Build app").waitFor();
+    page.on("request",r=>{
+      if(r.method()==="POST" && r.url().startsWith(origin+"/api/workspace/")) writes.push(new URL(r.url()).pathname);
+    });
+    return (await home(page)).user.id;
+  }
+  const first=await enter(bob,"Bob"), second=await enter(cara,"Cara");
+  async function save(page,business,path) {
+    await page.getByLabel("Business name").fill(business);
+    await booking(page).fill("https://book.example.com/"+path);
+    await button(page,"Save for later").click();
+    await button(page,"Resume quiz").first().waitFor();
+    return home(page);
+  }
+  await owner.setViewportSize({width:375,height:812});
+  await owner.goto(origin+"/admin");
+  await button(owner,"Explore as Alice").click();
+  await button(owner,"Templates").click();
+  await button(owner,"Customize First appointment").click();
+  await name.fill(title);
+  await owner.getByLabel("Headline",{exact:true}).fill("Plan your roof inspection");
+  await question(owner).fill("What brings you to our roofing team?");
+  for (const [i,[answer,result]] of [
+    ["I see missing shingles","Tell us when you first noticed the gap."],
+    ["There’s a water stain","Let us know which room needs a closer look."],
+    ["I want a checkup","Choose a time to review the condition of your roof."],
+  ].entries()) {
+    await owner.getByLabel("Answer "+(i+1),{exact:true}).fill(answer);
+    await owner.getByRole("textbox",{name:"Result "+(i+1),exact:true}).fill(result);
+  }
+  await selected.check();
+  await box(first).check();
+  await publish.click();
+  const copy=button(owner,"Make a copy of "+title);
+  await copy.waitFor();
+  const [original]=await library();
+  assert.deepEqual(original.recipients,[first]);
+  await bob.goto(origin+"/workspace#quiz="+original.id+".1");
+  await button(bob,"Try this quiz").click();
+  await question(bob).fill("What should Summit check on your roof?");
+  const saved=await save(bob,"Summit Roofing","summit");
+  assert.equal(saved.quizDraft.title,title);
+
+  await copy.press("Enter");
+  await owner.getByRole("heading",{name:"New template copy"}).waitFor();
+  assert.equal(await name.inputValue(),"Copy of "+title);
+  assert.equal(await question(owner).inputValue(),original.question);
+  assert.equal(await owner.locator('input[name=audience]:checked').count(),0);
+  assert.ok(await publish.isDisabled());
+  await capture("copy");
+  async function chooseSecond() {
+    await selected.check();
+    await box(second).check();
+    assert.ok(!await box(first).isChecked());
+  }
+  await chooseSecond();
+  await name.fill(title);
+  assert.ok(await publish.isDisabled());
+  await owner.getByRole("alert").filter({hasText:"Give this copy a different name"}).waitFor();
+  await name.fill(variant);
+  const prompt="What changed after the storm?";
+  await question(owner).fill(prompt);
+  assert.deepEqual(await library(),[original]);
+  // A second administrator tab changes access while the copy is being tailored.
+  const admin=await owner.context().newPage();
+  await admin.goto(origin+"/admin");
+  await button(admin,"Creators").click();
+  const row=admin.getByTestId("creator-row").filter({hasText:second});
+  await button(row,"Pause").click();
+  await button(row,"Resume").click();
+  await button(row,"Pause").waitFor();
+  await publish.click();
+  await button(owner,"Review latest settings").click();
+  await owner.getByRole("heading",{name:"Choose the audience again"}).waitFor();
+  assert.equal(await owner.locator('input[name=audience]:checked').count(),0);
+  assert.ok(await publish.isDisabled());
+  assert.equal(await question(owner).inputValue(),prompt);
+  await chooseSecond();
+  await publish.scrollIntoViewIfNeeded();
+  await capture("audience");
+  await publish.click();
+  await button(owner,"Edit "+variant).waitFor();
+  const both=await library(), fresh=both.find(item=>item.id!==original.id);
+  assert.equal(both.length,2);
+  assert.deepEqual(both.find(item=>item.id===original.id),original);
+  assert.deepEqual(fresh,{...original,id:fresh.id,title:variant,question:prompt,version:1,recipients:[second]});
+  await owner.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{throw Error();}}}));
+  await button(owner,"Copy quiz link for "+variant).click();
+  const link=await owner.getByLabel("Quiz link for "+variant,{exact:true}).inputValue();
+  assert.equal(link,origin+"/workspace#quiz="+fresh.id+".1");
+  await cara.goto(link);
+  await button(cara,"Try this quiz").click();
+  assert.equal(await question(cara).inputValue(),prompt);
+  assert.equal(await booking(cara).inputValue(),"");
+  assert.equal(await cara.getByLabel("Business name").inputValue(),"");
+  const other=await save(cara,"Valley Roofing","valley");
+  assert.equal(other.quizDraft.templateId,fresh.id);
+  assert.deepEqual(other.templates.map(t=>t.id),[fresh.id]);
+  await bob.reload();
+  await button(bob.getByRole("region",{name:"Quiz from your agency"}),"Resume quiz").click();
+  assert.equal(await booking(bob).inputValue(),"https://book.example.com/summit");
+  const reopened=await home(bob);
+  assert.deepEqual(reopened.quizDraft,saved.quizDraft);
+  assert.deepEqual(reopened.templates.map(t=>t.id),[original.id]);
+  assert.deepEqual(writes,Array(3).fill("/api/workspace/quiz-draft"));
+  assert.equal(state.builds+state.publishes,0);
+  assert.equal(state.paid,false);
+}
 
 async function verifyManagedAudience(owner,_,origin) {
   await owner.goto(origin+"/admin");
@@ -10172,6 +10302,7 @@ async function verifyFileUpdateAudience(owner,bob,origin,open) {
   await owner.reload();
   await button(owner,"Templates").click();
   assert.ok(await button(owner,"Import quiz").isDisabled());
+  assert.ok(await button(owner,"Make a copy of "+title).isDisabled());
   const full=await report();
   assert.equal(full.templates.length,25);
   const writes=[];
