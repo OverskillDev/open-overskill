@@ -1,5 +1,4 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import { quizAdmin } from "@/lib/showcase";
 import { SiteHeader } from "@/components/SiteHeader";
 import { customerMode } from "@/lib/customer-configuration";
 import { FirstInstallationDraft } from "@/components/AgencyInquiry";
@@ -25,22 +24,32 @@ const topics = [
 
 function DemoSetup() {
   return <section className={s.section} id="setup">
-    <h2>Try the agency and client roles on this computer</h2>
+    <h2>One agency, two clients, a new offer next month</h2>
+    <p>Try this on a fresh local demo. Use three separate browser profiles so each person stays signed in. All names and links are examples.</p>
     <div className={s.tiles}>
-      <article className={s.card}><h2><span className={s.number}>1</span>Prepare the quiz</h2>
-        <p>Open the sample quiz. Choose <strong>Edit this client’s quiz</strong>, change the headline and select <strong>Download offline quiz</strong>. Play the quiz in your browser and keep that same file for Admin.</p>
-        <a className={s.inline} href="/?example=agency#agency" target="_blank" rel="noopener noreferrer">Open the sample quiz <ArrowUpRight size={15}/></a></article>
-      <article className={s.card}><h2><span className={s.number}>2</span>Set up the agency</h2>
-        <p>From the quiz, choose <strong>Open agency admin → Explore as Alice</strong>. Keep your saved brand or choose <strong>Load Forma Studio → Save changes</strong>.</p>
-        <p>Keep Alice signed in. Copy the workspace link from Admin into a separate private window for Bob.</p></article>
-      <article className={s.card}><h2><span className={s.number}>3</span>Share with Bob only</h2>
-        <p>In the private window, choose <strong>Continue as Bob → Create demo workspace</strong>. Find Bob’s account reference in <strong>Credits &amp; account</strong>.</p>
-        <p>As Alice, choose <strong>Continue to Templates → Import quiz</strong> and open the offline quiz file. Check the headline, choose <strong>Selected creators</strong>, match Bob’s reference and select only Bob. Choose <strong>Publish template</strong>.</p></article>
-      <article className={s.card}><h2><span className={s.number}>4</span>Try it as the client</h2>
-        <p>In Bob’s workspace, choose <strong>Your apps → Refresh templates</strong>. Under <strong>Campaign templates</strong>, choose the quiz, enter a sample business name and use <code>https://book.example.com/demo</code> for the link. Choose <strong>Build from template</strong>.</p>
-        <p><strong>Publish demo</strong> creates a private preview. Sign out and back in as Bob to reopen it. His 1,000 demo credits are simulated. Skip invitations and checkout.</p>
-        <a className={s.inline} href="/help">Creator help <ChevronRight size={15}/></a></article>
+      <article className={s.card}><h2><span className={s.number}>1</span>Brand your builder</h2>
+        <p>As Alice, you run Forma Studio. In agency admin, choose <strong>Explore as Alice → Builder</strong>. Set the builder name to Forma Studio and the initials to FS. Choose <strong>Save changes</strong>.</p>
+        <a className={s.inline} href="/admin" target="_blank" rel="noopener noreferrer">Open agency admin <ArrowUpRight size={15}/></a></article>
+      <article className={s.card}><h2><span className={s.number}>2</span>Share one template</h2>
+        <p>In <strong>Templates</strong>, choose <strong>Example · Gym trial</strong>. Look for the 10 am class in <strong>Result 1</strong>, then choose <strong>Publish template</strong>.</p>
+        <p>Use <strong>All active creators</strong> for this fictional run. It includes future clients. For a private offer, use Selected creators and check each account reference.</p></article>
+      <article className={s.card}><h2><span className={s.number}>3</span>Try both client accounts</h2>
+        <p>Copy the link to <a href="/workspace">the workspace</a> into each client profile. Choose Bob for Cedar Fitness and Cara for Peak Athletics. In each, choose <strong>Create demo workspace → Gym trial</strong>.</p>
+        <p>Enter the gym name and a question. Use <code>https://book.example.com/bob</code> or <code>https://book.example.com/cara</code>. Choose <strong>Build from template → Publish demo</strong> in each account.</p></article>
+      <article className={s.card}><h2><span className={s.number}>4</span>Send next month’s offer</h2>
+        <p>As Alice, choose <strong>Edit</strong> on the same template. Move the class in <strong>Result 1</strong> to 12:30 pm. Check who can see it, then choose <strong>Publish version 2 → Copy quiz link</strong>.</p>
+        <p>As Bob, open the link in a new tab. Choose <strong>Open existing quiz → Review template update → Use my saved question</strong>. Check the answers and links. Confirm, then <strong>Apply changes</strong>. Preview and <strong>Publish demo</strong>. Leave Cara’s app alone.</p></article>
     </div>
+    <p><strong>Check the result.</strong> Choose <strong>Open demo → Try a class</strong> in each account. Cedar should show 12:30 pm at its original address. Peak should still show 10 am. Each private demo keeps its own booking link. Each client starts with 1,000 demo credits.</p>
+    <details className={s.sampleGuide}>
+      <summary>Have a quiz file for just one client?</summary>
+      <div>
+        <p>In the sample, choose <strong>Edit this client’s quiz → Download offline quiz</strong>. Open agency admin from the sample. As Bob, create a workspace in another profile and find the account reference in <strong>Credits &amp; account</strong>.</p>
+        <p>As Alice, use <strong>Templates → Import quiz</strong>. Select the file, check the headline and choose <strong>Selected creators</strong>. Match Bob’s reference and select only Bob. Choose <strong>Publish template</strong>. Bob can now choose <strong>Your apps → Refresh templates</strong>.</p>
+        <a className={s.inline} href="/?example=agency#agency" target="_blank" rel="noopener noreferrer">Open the sample quiz <ArrowUpRight size={15}/></a>
+      </div>
+    </details>
+    <a className={s.inline} href="/help">Creator help <ChevronRight size={15}/></a>
   </section>;
 }
 
@@ -51,9 +60,9 @@ export default function Offers() {
     <div className={s.kicker}>White label · {demo ? "Local demo" : hosted ? "Hosted setup" : "Live API settings"}</div>
     <h1>Run your agency’s own branded AI app builder.</h1>
     <p className={s.lead}>{demo
-      ? "Alice runs the agency. Bob is her client. Try both fictional accounts to share a quiz and save Bob’s app locally. AI, bookings and payments are off."
+      ? "Your agency sells monthly campaigns to gyms. Put one template in your own builder. Two gym managers tailor it, and each decides when to publish your next offer. Try it locally with simulated credits. AI, bookings and payments are off."
       : "Clients can adapt your quiz and link to their own HighLevel calendar or ClickFunnels funnel. Each client has a separate workspace and credit balance. Live builds and edits can use paid credits."}</p>
-    <div className={s.buttons}><a className={s.cta} href={demo ? quizAdmin : "/admin"}>Explore the console <ChevronRight size={16}/></a><a className={s.secondary} href="#setup">Setup guide</a><a className={s.secondary} href="#eligibility">Ask about hosting</a></div>
+    <div className={s.buttons}><a className={s.cta} href="/admin">Explore the console <ChevronRight size={16}/></a><a className={s.secondary} href="#setup">Setup guide</a><a className={s.secondary} href="#eligibility">Ask about hosting</a></div>
     {demo && <DemoSetup/>}
     <section className={s.section} id="eligibility"><h2>Before you buy</h2>
       <p><strong>Hosted white label is not on general sale.</strong> Your agency pays for the plan and provides hosting. Client workspaces start at zero credits. Each pack funds only the workspace that buys it. A supervised pilot allows one approved checkout for one designated buyer. “Powered by Overskill” stays visible. A subscription alone does not enable white label or grant resale rights.</p>

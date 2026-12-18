@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, Dumbbell, ChevronRight, Download, Link2, ListChecks, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { parseQuizFile, QUIZ_FILE_LIMIT, QuizValidationError } from "@/lib/quiz-template";
 import { brandStyle, quizFragment, type CampaignContent, type Dashboard, type ManagedCampaign } from "@/lib/white-label";
 import { appointmentQuiz, downloadQuiz, funnelQuiz, readOfflineQuizV1 } from "@/lib/quiz-starters";
@@ -143,7 +143,24 @@ const example: CampaignContent = {
   cta: "Book a strategy call",
 };
 
+const gymTrial: CampaignContent = {
+  title: "Gym trial",
+  headline: "Plan your first gym visit",
+  question: "How would you like to get started?",
+  choices: [
+    { label: "Try a class", result: "Join the Saturday beginner class at 10 am. Arrive ten minutes early to meet your coach." },
+    { label: "Take a tour", result: "Take a short tour and see the training spaces before choosing a class." },
+    { label: "Meet a coach", result: "Bring one fitness goal to a short introduction with a coach." },
+  ],
+  cta: "Check visit times",
+};
+
 const starters = [
+  {
+    icon: Dumbbell,
+    description: "Offer a beginner class, a tour or time with a coach.",
+    content: gymTrial,
+  },
   {
     icon: CalendarDays,
     description: "Help a new lead choose a visit before they book.",

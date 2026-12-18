@@ -38,6 +38,18 @@ Check for `ready: true`, `demo: true` and `target: "customer"` before running `n
 
 Demo accounts and credits work only on loopback. No demo identity, saved app or balance is promoted into a live account. The demo makes no charges or model calls and publishes no website.
 
+### Show the agency owner what happens next month
+
+Open [Setup guide](http://127.0.0.1:3577/white-label#setup) on a fresh demo. The agency sells a campaign service to gyms. **Forma Studio runs the builder.** The two gym managers each manage one app. A prospective member takes the quiz.
+
+1. **Agency owner.** As Alice, save Forma Studio in **Builder**. In **Templates**, open **Gym trial**. Preview the class, tour and coaching answers. Publish this fictional template to **All active creators**, which includes future clients. For client-specific work, use **Selected creators** and verify each account reference.
+2. **Two client managers.** Use separate browser profiles for Bob at Cedar Fitness and Cara at Peak Athletics. Open the workspace in each, choose **Gym trial**, add a different question and use the guide’s practice addresses. In both profiles, choose **Build from template → Publish demo**. Open each demo and choose **Try a class** to see the 10 am offer.
+3. **Agency owner.** Edit the same template and change **Result 1** to 12:30 pm. Check the audience, publish version 2 and copy its quiz link. Each published demo still shows 10 am.
+4. **Cedar manager.** Open the new link in a fresh tab in Bob’s profile. Choose **Open existing quiz → Review template update → Use my saved question**. Check each answer and destination, confirm and apply. Preview the change before publishing it. Leave Cara’s app untouched.
+5. **Verify independently.** In each profile, open the original demo address and try the class again. Cedar should say 12:30 pm and Peak should say 10 am. Confirm the local questions and practice addresses stayed with the right gym. No booking or CRM update occurs.
+
+Ask the owner and the person running campaigns who would do that work for the next ten clients. If every manager would simply request a finished link, check whether branded access adds enough value to justify operating a builder.
+
 **Where will clients see my name?** Save the builder name and initials in Admin. A name you type on the example page stays in that tab. In the local starter, the next build or edit uses the saved name. The artwork portal displays it in the header with your initials. A quiz keeps the client’s business name at the top and credits your builder beside “Powered by Overskill” at the bottom. Previously published demos keep their original branding until the client edits the app and chooses **Publish demo** again.
 
 ## 2. Choose the operator plan
