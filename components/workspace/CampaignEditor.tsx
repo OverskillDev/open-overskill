@@ -664,7 +664,7 @@ export function CampaignEditor({ template, copy, saved, updating, adopting, prev
           {sampleText && customCount < routes.length && validCampaignLink(link) && !isPracticeAddress(link) &&
             <p className={styles.sampleWarning} role="status">Your main button still says “{cta}”. Edit Main button text to describe your own page before sharing.</p>}
           {demo && <PracticePicker value={link} field="destination" main={mainSample} change={url=>{setDestination(url);setChoice(null);}}/>}
-          {mainSample && (wrongMain || (mainSample.id === "checklist" && !link && !customCount)) &&
+          {mainSample && (wrongMain || (!link && !customCount)) &&
             <div className={styles.samplePlan}>
               <button type="button" className={styles.secondaryButton} aria-describedby="main-sample" onClick={event=>{
                 const field = event.currentTarget.form?.elements.namedItem("destination");

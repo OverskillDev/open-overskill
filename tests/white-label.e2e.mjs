@@ -8900,15 +8900,20 @@ for (const engine of [chromium, webkit]) {
   test(engine.name()+" demo sample destinations follow each quiz answer through edit, publish and sign-in",t=>
     run(t,{engine,scenario:verifySampleDestinations}));
   test(engine.name()+" agency main samples keep each client's quiz button and destination together through publish",t=>
-    run(t,{engine,scenario:verifyMainSamples}));
+    run(t,{engine,scenario:(owner,bob,origin,open)=>verifyMainSamples(owner,bob,origin,open,false)}));
+  test(engine.name()+" agency monthly samples take two clients from review to a calendar or offer in the published demo",t=>
+    run(t,{engine,scenario:(owner,bob,origin,open)=>verifyMainSamples(owner,bob,origin,open,true)}));
 }
 
-async function verifyMainSamples(owner,bob,origin,open) {
+async function verifyMainSamples(owner,bob,origin,open,monthly) {
   const cara=await open(390), external=[], engine=bob.context().browser().browserType().name();
   const funnel="Funnel health check", appointment="First appointment";
   const calendar="Check appointment times", checklist="Get the funnel checklist", custom="My private wording";
   const address=kind=>"https://sample.example/"+kind;
-  const clients=[
+  const clients=monthly ? [
+    {page:bob,peer:cara,name:"Bob",business:"Cedar Fitness",title:"Return to your visit",kind:"calendar",cta:calendar},
+    {page:cara,peer:bob,name:"Cara",business:"Peak Athletics",title:"First week plan",kind:"offer",cta:"See sample offer"},
+  ] : [
     {page:bob,peer:cara,name:"Bob",business:"Northwind Design",title:funnel,kind:"checklist",cta:checklist},
     {page:cara,peer:bob,name:"Cara",business:"Cedar Fitness",title:appointment,kind:"calendar",cta:calendar},
   ];
@@ -8928,8 +8933,28 @@ async function verifyMainSamples(owner,bob,origin,open) {
   await owner.goto(origin+"/admin");
   await button(owner,"Explore as Alice").click();
   await button(owner,"Templates").click();
-  for(const {title,id} of clients) {
-    await button(owner,"Customize "+title).click();
+  for(const {title,id,kind} of clients) {
+    if(monthly) {
+      await button(owner,"Monthly membership review").click();
+      if(kind==="calendar") await button(owner,"Load sample counts").click();
+      else {
+        const month=owner.getByRole("group",{name:"This month"});
+        const counts=["100","86","76","27"];
+        for(const [i,label] of ["Leads","Booked","Attended","Joined"].entries()) await month.getByLabel(label,{exact:true}).fill(counts[i]);
+      }
+      await button(owner,"Prepare follow-up quiz").click();
+      if(kind==="offer") {
+        // The second agency draft also has to work after export and import.
+        const [file]=await Promise.all([owner.waitForEvent("download"),button(owner,"Download draft").click()]);
+        await button(owner,"Cancel").click();
+        await owner.getByLabel("Offline quiz or quiz JSON file").setInputFiles({
+          name:file.suggestedFilename(),mimeType:"application/json",buffer:readFileSync(await file.path()),
+        });
+        await owner.getByRole("heading",{name:"Review imported quiz"}).waitFor();
+      }
+      assert.equal(await owner.getByLabel("Template name").inputValue(),title);
+      for(const label of ["Selected creators","All active creators"]) assert.equal(await owner.getByLabel(label).isChecked(),false);
+    } else await button(owner,"Customize "+title).click();
     await owner.getByLabel("Selected creators").check();
     await owner.getByRole("checkbox",{name:new RegExp(id)}).check();
     await button(owner,"Publish template").click();
@@ -8947,7 +8972,30 @@ async function verifyMainSamples(owner,bob,origin,open) {
     const picker=modal.getByRole("combobox",{name:"Sample destination",exact:true});
     await modal.getByLabel("Business name").fill(business);
     assert.deepEqual(await picker.evaluate(el=>Array.from(el.options,o=>o.value)),["",kind]);
-    if(kind==="checklist") {
+    if(monthly) {
+      const shortcut=button(modal,"Use sample "+kind);
+      await shortcut.waitFor();
+      assert.equal(await main.inputValue(),"");
+      assert.equal(await picker.inputValue(),"");
+      const wording=modal.getByLabel("Main button text",{exact:true});
+      await wording.fill(custom);
+      assert.equal(await shortcut.count(),0);
+      const manual="https://client.example.com/"+kind;
+      await main.fill(manual);
+      await wording.fill(cta);
+      assert.equal(await shortcut.count(),0);
+      assert.equal(await main.inputValue(),manual);
+      await main.fill("");
+      await shortcut.scrollIntoViewIfNeeded();
+      await snapshot(page,"monthly-shortcut-"+kind+"-"+engine);
+      await shortcut.click();
+      assert.equal(await picker.inputValue(),kind);
+      assert.equal(await shortcut.count(),0);
+      const sample=modal.getByRole("region",{name:"Campaign preview"});
+      await button(sample,answers[0]).click();
+      await sample.getByText(cta,{exact:true}).waitFor();
+      await sample.getByText(address(kind),{exact:true}).waitFor();
+    } else if(kind==="checklist") {
       const shortcut=button(modal,"Use sample checklist");
       await shortcut.click();
       assert.equal(await main.inputValue(),address(kind));
@@ -8970,6 +9018,12 @@ async function verifyMainSamples(owner,bob,origin,open) {
         assert.deepEqual(await view.locator("code:visible").allInnerTexts(),[address(kind)]);
         assert.equal(await view.locator("li:visible").count(),kind==="checklist"?3:0);
         assert.equal(await view.locator("section>details:visible").getByText("Tuesday at 10 am",{exact:true}).isVisible(),kind==="calendar");
+        if(monthly) {
+          const step=view.locator("section>details:visible");
+          const slot=kind==="calendar";
+          await step.getByText(slot?"Tuesday at 10 am":"Review sample order",{exact:true}).click();
+          await step.getByText(slot?"You chose Tuesday at 10 am. Nothing was booked.":"One introductory session. No payment was taken.",{exact:true}).waitFor();
+        }
       }
       assert.equal(await view.locator("a[href],form,script,iframe,[src]").count(),0);
     }
@@ -9005,7 +9059,7 @@ async function verifyMainSamples(owner,bob,origin,open) {
     const [visitor]=await Promise.all([page.waitForEvent("popup"),page.getByRole("link",{name:"Open demo",exact:true}).click()]);
     await visitor.getByText(revised,{exact:true}).waitFor();
     await check(visitor,true);
-    await snapshot(visitor,"sample-main-"+kind+"-"+engine);
+    await snapshot(visitor,(monthly?"sample-monthly-":"sample-main-")+kind+"-"+engine);
     assert.equal((await peer.request.get(visitor.url())).status(),404);
     await visitor.close();
   }
