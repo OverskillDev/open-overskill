@@ -1610,9 +1610,10 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   const stage = restoredPilot ? undefined : supervised?.continuation;
   // Match the approval to the exact completed version. Both the approval and
   // original payment are verified again by the host on every submission.
-  const stageMatches = supervised?.build === "used" && stage?.state === "one" &&
-    activeApp?.id === stage.appId && activeApp.jobId === stage.expectedJobId && activeApp.privatePreview &&
-    activeApp.status?.status === "completed" && activeApp.deployState === "idle" && !activeAttention;
+  const matchesApproval = (app: WorkspaceApp) => supervised?.build === "used" && stage?.state === "one" &&
+    app.id === stage.appId && app.jobId === stage.expectedJobId && app.privatePreview &&
+    app.status?.status === "completed" && app.deployState === "idle" && !needsAttention(app);
+  const stageMatches = activeApp && matchesApproval(activeApp);
   // A spent approval proves only that the attempt was used. Keep receipt,
   // refund and link checks authoritative, including after a page refresh.
   const publishApprovalUsed = supervised?.build === "used" && stage?.stage === "publish" &&
@@ -1981,13 +1982,26 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
   // existing copies, and opening one still requires the normal app read.
   const matchingApps = linked && workspace && !refreshingTemplates && templateCheck !== "failed"
     ? workspace.apps.filter(app => app.campaign?.id === linked.id) : [];
+  const readyQuiz = (app: WorkspaceApp) =>
+    confirmed(app, app.id) && app.status?.status === "completed" && app.deployState !== "queued" &&
+    !app.deployIssue && !app.publicationFailed && !currentCheck?.failed.has(app.id);
   const existingQuizzes = matchingApps.flatMap(app => {
     const copy = app.campaign;
-    return linked && copy && copy.version <= linked.version &&
-      confirmed(app, app.id) && app.status?.status === "completed" && app.deployState !== "queued" &&
-      !app.deployIssue && !app.publicationFailed && !currentCheck?.failed.has(app.id)
+    return linked && copy && copy.version <= linked.version && readyQuiz(app)
       ? [{ app, copy }] : [];
   });
+  // A manager returning without a link can update their own copy even
+  // when they have no room for another app. Opening still only reads it.
+  const quizUpdates = workspace && showWorkspaceTools && !activeApp && !showCredits && !showQuizLink &&
+    !restoredPilot && !actionsOnHold && !dailyFull && !reviewRequired && !uncertainWrite && !unverifiedReturn &&
+    !refreshingTemplates && templateCheck !== "failed" && funding === "ready" &&
+    (!supervised || (settledPack && stage?.stage === "edit"))
+    ? workspace.apps.flatMap(app => {
+        const copy = app.campaign;
+        if (!copy || !readyQuiz(app) || (supervised && !matchesApproval(app))) return [];
+        const newer = templates.find(t => t.id === copy.id && t.version > copy.version);
+        return newer ? [{ app, copy, newer }] : [];
+      }) : [];
   // Only match a visible template ID. Two clients or two templates may use
   // the same title. Never replace a save or select an app from the URL.
   const linkedSave = !!linked && !refreshingTemplates && templateCheck !== "failed" &&
@@ -2011,6 +2025,15 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
     <section className={styles.savedQuiz} ref={draftPanel} tabIndex={-1} aria-label="Saved quiz">
       {savedContents}
     </section>;
+  const openQuizButton = (app: WorkspaceApp, copy: NonNullable<WorkspaceApp["campaign"]>, target?: number) =>
+    <button key={app.id} type="button" className={styles.secondaryButton} disabled={busy}
+      onClick={() => void openApp(app)}>
+      <span>Open existing quiz · <bdi>{copy.business}</bdi>
+        <span className={styles.quizVersion}><bdi>{copy.title}</bdi> · <span>v{copy.version}{target && ` → v${target}`}</span></span>
+        <small>{appStatus(app)} · {relativeDate(app.updatedAt)} · <bdi>{copy.question}</bdi></small>
+      </span>
+      <ArrowRight size={16} aria-hidden="true" />
+    </button>;
   const linkedQuiz = showQuizLink && canManageQuiz &&
     <section className={styles.savedQuiz} aria-label="Quiz from your agency"
       ref={linkedSave ? draftPanel : undefined} tabIndex={linkedSave ? -1 : undefined}>
@@ -2034,14 +2057,7 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
           </>}
       </div>
       {!!existingQuizzes.length && <div role="group" aria-label="Existing quizzes" className={styles.existingQuizzes}>
-        {existingQuizzes.map(({ app, copy }) =>
-          <button key={app.id} type="button" className={styles.secondaryButton} disabled={busy}
-            onClick={() => void openApp(app)}>
-            <span>Open existing quiz · <bdi>{copy.business}</bdi> · v{copy.version}
-              <small>{appStatus(app)} · {relativeDate(app.updatedAt)} · <bdi>{copy.question}</bdi></small>
-            </span>
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>)}
+        {existingQuizzes.map(({ app, copy }) => openQuizButton(app, copy))}
       </div>}
       {linkedSave && savedContents}
       {linked && !linkedSave && !refreshingTemplates && templateCheck !== "failed" &&
@@ -2541,6 +2557,17 @@ function WorkspaceSession({brand, hosted, recheck}: {brand: Brand; hosted: boole
               </div></div>
             </div> : <div className={styles.dashboard}>
               {linkedQuiz}
+              {quizUpdates.length > 0 && <section className={`${styles.savedQuiz} ${styles.agencyUpdates}`} aria-label="Agency updates">
+                <div>
+                  <strong>{quizUpdates.length === 1 ? "Your agency updated a template you use" : "Your agency has updates for " + quizUpdates.length + " quizzes"}</strong>
+                  <p>Open your quiz and choose <strong>Review template update</strong>. Reviewing is free. {supervised
+                    ? "Applying changes uses your approved edit and credits. Publishing needs separate approval."
+                    : "Visitors won’t see changes until you publish."}</p>
+                </div>
+                <div className={styles.existingQuizzes}>
+                  {quizUpdates.map(({ app, copy, newer }) => openQuizButton(app, copy, newer.version))}
+                </div>
+              </section>}
               {firstApp && canGenerate && <div className={styles.readyNotice}><Check size={17} /><span>{demo ? "Your simulated demo credits are ready. No purchase needed." : "Your workspace has credits. Overskill checks the balance again when you submit."}</span></div>}
               {pilotBuildUsed ? <><h1 className={styles.visuallyHidden}>Your workspace</h1>{savedApps}</> : <>
               {restoredPilot ? <>

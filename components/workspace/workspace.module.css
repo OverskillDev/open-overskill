@@ -841,7 +841,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .returnApp { transition: border-color var(--duration-quick) ease-in-out; }
-  .unsentEdit { animation: appStatusEnter var(--duration-quick) ease-in-out; }
+  .unsentEdit, .agencyUpdates { animation: appStatusEnter var(--duration-quick) ease-in-out; }
 }
 .templateRefresh {
   display:flex; flex-wrap:wrap; gap:2px 12px; align-items:center;
@@ -861,6 +861,8 @@
 .savedQuiz:focus-visible, .savedQuiz button:focus-visible { outline:2px solid var(--accent-strong); outline-offset:3px; }
 .savedQuiz > .existingQuizzes { flex-basis:100%; display:grid; gap:8px; }
 .existingQuizzes button { justify-content:space-between; text-align:left; min-height:44px; line-height:1.45; }
+.quizVersion { display:block; margin-top:3px; font-weight:500; }
+.quizVersion > span { color:var(--accent-strong); white-space:nowrap; }
 .existingQuizzes small { display:block; margin-top:3px; font-size:12px; font-weight:400; color:var(--muted-foreground); }
 .existingQuizzes svg { flex:none; color:var(--accent-strong); }
 @media(max-width:570px) {
