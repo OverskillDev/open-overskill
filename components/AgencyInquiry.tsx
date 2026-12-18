@@ -12,7 +12,10 @@ export function FirstInstallationDraft() {
   const opening = subscriber
     ? "We already subscribe to Overskill. Does our current plan qualify for white label?"
     : "Which plan would our agency need for white label?";
-  const message = `${opening} We’d like to try a branded builder with ${clients}. Please reply with the exact agency workspace number, price, renewal and cancellation terms, domain setup, and how to get approval and activate it before installation.`;
+  const question = clients === "one client"
+    ? "We’re planning for one client. What can we try locally while we look for a second client?"
+    : "Could our agency qualify for a supervised pilot with two clients and a separate administrator? How do we confirm consent for Pack review and Quiz only? Who handles billing and refunds?";
+  const message = `${opening} ${question} Please reply with the exact agency workspace number, price, renewal and cancellation terms, domain setup, and how to get approval and activate it before installation.`;
   return <div className={s.card}>
     <div className={s.grid}>
       <fieldset className={s.audience}>
@@ -21,11 +24,12 @@ export function FirstInstallationDraft() {
         <label><input type="radio" name="subscription" checked={subscriber} onChange={()=>setSubscriber(true)}/>I already subscribe to Overskill</label>
       </fieldset>
       <fieldset className={s.audience}>
-        <legend>Who would try the builder?</legend>
+        <legend>How many clients are you planning for?</legend>
         <label><input type="radio" name="clients" checked={clients==="one client"} onChange={()=>setClients("one client")}/>One client</label>
         <label><input type="radio" name="clients" checked={clients==="two clients"} onChange={()=>setClients("two clients")}/>Two clients</label>
       </fieldset>
     </div>
+    <p>The supervised agency pilot requires two consenting clients. One can review pack prices and buy a pack with approval (<strong>Pack review</strong>). The other can save and try a quiz for free (<strong>Quiz only</strong>).</p>
     <SalesDraft subject={subscriber ? "White label for an existing subscription" : "White label eligibility"} message={message}/>
   </div>;
 }

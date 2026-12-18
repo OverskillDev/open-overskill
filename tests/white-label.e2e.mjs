@@ -421,6 +421,62 @@ async function verifyCampaignConversation(page,edited) {
 // Address strings for local comparisons. The test never opens these paths.
 const testIntake="https://overskill.com/fixtures/intake";
 const testBooking="https://overskill.com/fixtures/booking";
+const reviewNote=page=>button(page,"Review agency note");
+const agencyNote=page=>page.getByRole("region",{name:"Agency note",exact:true});
+async function openAgencyNote(page,version,rows,templateVersion=1) {
+  await reviewNote(page).click();
+  const panel=agencyNote(page);
+  const field=panel.getByRole("textbox",{name:"Note for your agency",exact:true});
+  await field.waitFor();
+  assert.ok(await field.evaluate(el=>el.tagName==="TEXTAREA" && el.readOnly));
+  const text=await field.inputValue();
+  assert.equal(text.split("\n")[0],version+" · Template version "+templateVersion);
+  const lines=text.split("\n").filter(line=>/Answer \d/.test(line));
+  assert.equal(lines.length,rows.length);
+  rows.forEach((expected,i)=>{
+    assert.ok(lines[i].includes("Answer "+(i+1)),lines[i]);
+    for (const value of expected) assert.ok(lines[i].includes(value),lines[i]);
+  });
+  assert.doesNotMatch(text,/https?:|@|\.example|\/fixtures\/|note-canary|Cedar|Peak|Bob|Cara|Forma|Juniper|Northwind|Garden planner|Grow the garden|Add a calendar|Project fit quiz|Funnel review|job2|[a-f0-9]{32}/i);
+  const saved=page.getByRole("region",{name:"Saved quiz links"});
+  for(const label of await saved.locator("strong, code").allTextContents()) assert.ok(!text.includes(label));
+  if(version==="Published demo") assert.doesNotMatch(text,/Client saw|Right page only|Published app/);
+  return {panel,field,text};
+}
+
+// The preview and clipboard must agree even if the first copy is refused.
+async function verifyAgencyCopy(page,version,rows,shot,templateVersion=1) {
+  const sent=[], session=new URL("/api/workspace?view=session",page.url()).href;
+  const track=req=>{if(req.method()!=="GET" || req.url()!==session) sent.push(req.method()+" "+req.url());};
+  await page.evaluate(()=>{
+    window.noteCopies=[];
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+      window.noteCopies.push(text);
+      if(window.noteCopies.length===1) throw Error("Clipboard unavailable");
+    }}});
+  });
+  page.on("request",track);
+  try {
+    const {panel,field,text}=await openAgencyNote(page,version,rows,templateVersion);
+    assert.deepEqual(await page.evaluate(()=>window.noteCopies),[]);
+    await field.evaluate(el=>el.scrollIntoView({block:"center"}));
+    await snapshot(page,shot);
+    assert.ok(await field.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+    await button(panel,"Copy note").click();
+    await panel.getByText("Copy the selected text manually.",{exact:true}).waitFor();
+    assert.ok(await field.evaluate(el=>document.activeElement===el && el.selectionStart===0 && el.selectionEnd===el.value.length));
+    await button(panel,"Copy note").click();
+    await panel.getByText("Copied. Paste it into a private message to your agency outside the builder.",{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.noteCopies),[text,text]);
+    await button(panel,"Close note").click();
+    await panel.waitFor({state:"hidden"});
+    assert.deepEqual(sent,[]);
+  } finally {
+    page.off("request",track);
+    await page.evaluate(()=>{delete navigator.clipboard;delete window.noteCopies;});
+  }
+}
+
 async function verifyManualDelivery(page,form,progress) {
   const pending=form.getByRole("combobox",{name:"What did you confirm?"});
   const pick=i=>form.getByLabel("Quiz answer").selectOption(String(i));
@@ -445,8 +501,11 @@ async function verifyManualDelivery(page,form,progress) {
     assert.equal(await pending.inputValue(),"");
     await pending.selectOption("page");
     await progress.getByText(/· Right page only/).waitFor();
+    const partial=await openAgencyNote(page,"Published app",[["Practice only"],["Address matches","Right page only"],["Unchecked"]]);
+    assert.doesNotMatch(partial.text,/Client saw test/);
     await pending.selectOption("lead");
     await progress.getByText(/· Client saw test lead/).waitFor();
+    assert.equal(await agencyNote(page).count(),0);
     await pick(2);
     assert.equal(await pending.count(),0);
     await compare(testBooking);
@@ -459,7 +518,9 @@ async function verifyManualDelivery(page,form,progress) {
     await compare(testIntake);
     assert.equal(await pending.count(),0);
     await warning.waitFor();
+    await openAgencyNote(page,"Published app",[["Practice only"],["Address matches","Client saw test lead"],["Check address","Needs follow-up"]]);
     await compare(testBooking);
+    assert.equal(await agencyNote(page).count(),0);
     assert.equal(await pending.inputValue(),"issue");
     await progress.scrollIntoViewIfNeeded();
     await snapshot(page,"agency-delivery-follow-up");
@@ -477,13 +538,17 @@ async function verifyManualDelivery(page,form,progress) {
     await page.emulateMedia({reducedMotion:"reduce"});
     await progress.scrollIntoViewIfNeeded();
     await snapshot(page,"agency-delivery-warning");
+    await verifyAgencyCopy(page,"Published app",[["Practice only"],["Address matches","Client saw test lead"],["Address matches","Needs follow-up"]],"agency-note-follow-up-phone");
     await pending.selectOption("booking");
     await progress.getByText(/· Client saw test booking/).waitFor();
     assert.doesNotMatch(await progress.innerText(),/Hold traffic/);
     await pending.scrollIntoViewIfNeeded();
     await snapshot(page,"agency-delivery-phone");
     assert.ok(await pending.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+    const resolved=await openAgencyNote(page,"Published app",[["Practice only"],["Address matches","Client saw test lead"],["Address matches","Client saw test booking"]]);
+    assert.doesNotMatch(resolved.text,/Needs follow-up|Right page only/);
     await compare(testBooking);
+    assert.equal(await agencyNote(page).count(),0);
     assert.equal(await pending.inputValue(),"");
     await pending.selectOption("booking");
     await compare(testIntake);
@@ -493,6 +558,9 @@ async function verifyManualDelivery(page,form,progress) {
     assert.equal(await pending.inputValue(),"lead");
     await pending.selectOption("");
     assert.doesNotMatch(await progress.innerText(),/Client saw test lead/);
+    const corrected=await openAgencyNote(page,"Published app",[["Practice only"],["Address matches"],["Check address"]]);
+    assert.doesNotMatch(corrected.text,/Client saw test/);
+    await button(corrected.panel,"Close note").click();
     assert.equal(await storage(),initial);
     assert.deepEqual(requests,[]);
   } finally {
@@ -1060,6 +1128,62 @@ async function verifyCreatorMeter(page,state) {
   assert.equal(state.calls.filter(p=>p==="generation_queue").length,2);
   assert.equal(state.calls.filter(p=>p==="creator_credit_pack_checkouts").length,2); // One quote decline and one confirmed purchase.
   assert.ok(!state.calls.includes("usage"),"An invalid meter must not fall back to a legacy balance");
+}
+
+async function verifyInstallationDraft(owner,offer,fixture) {
+  const draft=offer.getByRole("region",{name:"Draft for sales@overskill.com"});
+  assert.match(await offer.innerText(),/requires two consenting clients.*buy a pack with approval.*Pack review.*save and try a quiz for free.*Quiz only/);
+  assert.match(await draft.innerText(),/Leave out passwords, API keys, payment details and client information/);
+  const email=draft.getByRole("link",{name:"Open email draft"});
+  const copy=button(draft,"Copy message");
+  const requests=[], copied=[];
+  const watch=req=>requests.push(req.method()+" "+req.url());
+  owner.on("request",watch);
+  try {
+    await owner.evaluate(()=>{
+      window.draftCopies=[];
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+        if(window.denyCopy) throw Error("Clipboard unavailable");
+        window.draftCopies.push(text);
+      }}});
+    });
+    // Change just one option at a time. Each change must retire the previous
+    // confirmation. Only fixed questions belong in an unsigned sales draft.
+    for(const [subscriber,two] of [[false,false],[true,false],[true,true],[false,true]]) {
+      const plan=offer.getByRole("radio",{name:subscriber?"I already subscribe to Overskill":"I’m comparing plans"});
+      const clients=offer.getByRole("radio",{name:two?"Two clients":"One client"});
+      if(copied.length) {
+        await plan.check();
+        await clients.check();
+      }
+      assert.ok(await plan.isChecked() && await clients.isChecked());
+      assert.equal(await draft.getByRole("status").innerText(),"");
+      const subject=subscriber?"White label for an existing subscription":"White label eligibility";
+      const opening=subscriber?"We already subscribe to Overskill. Does our current plan qualify for white label?"
+        :"Which plan would our agency need for white label?";
+      const question=two
+        ?"Could our agency qualify for a supervised pilot with two clients and a separate administrator? How do we confirm consent for Pack review and Quiz only? Who handles billing and refunds?"
+        :"We’re planning for one client. What can we try locally while we look for a second client?";
+      const text=await draft.locator('p[aria-live="polite"]').innerText();
+      assert.equal(text,opening+" "+question+" Please reply with the exact agency workspace number, price, renewal and cancellation terms, domain setup, and how to get approval and activate it before installation.");
+      assert.equal(await email.getAttribute("href"),
+        "mailto:sales@overskill.com?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(text));
+      await owner.evaluate(()=>{window.denyCopy=true;});
+      await copy.click();
+      await draft.getByText("Select the message above and copy it manually.").waitFor();
+      assert.deepEqual(await owner.evaluate(()=>window.draftCopies),copied);
+      if(subscriber && two) await snapshot(owner,fixture?"first-agency-hosting-mobile":"first-agency-demo-mobile");
+      await owner.evaluate(()=>{window.denyCopy=false;});
+      await copy.click();
+      await draft.getByText("Message copied. Nothing was sent.").waitFor();
+      copied.push(text);
+      assert.deepEqual(await owner.evaluate(()=>window.draftCopies),copied);
+    }
+    assert.deepEqual(requests,[]);
+  } finally {
+    owner.off("request",watch);
+    await owner.evaluate(()=>{delete navigator.clipboard;delete window.draftCopies;delete window.denyCopy;});
+  }
 }
 
 async function verifySalesDraft(owner, pending) {
@@ -7545,40 +7669,13 @@ async function run(t,{fixture=false,campaign=false,hosted=false,operationReceipt
       await owner.getByRole("link",{name:"Ask about hosting"}).click();
       await owner.waitForURL(url=>url.hash==="#eligibility");
       const offer=owner.locator("#eligibility");
-      const draft=offer.getByRole("region",{name:"Draft for sales@overskill.com"});
-      const email=draft.getByRole("link",{name:"Open email draft"});
       assert.match(await offer.innerText(),/zero credits.*Powered by Overskill/);
-      assert.equal(await offer.locator('a[href*="billing/white_label/"],input:not([type="radio"])').count(),0);
+      assert.equal(await offer.locator('a[href*="billing/white_label/"],input:not([type="radio"]),textarea,[contenteditable=true]').count(),0);
       if (fixture) assert.equal(await offer.getByRole("link",{name:"Admin"}).getAttribute("href"),"/admin");
       else assert.match(await offer.innerText(),/demo can’t check your subscription/);
-      const requests=[];
-      const watch=req=>requests.push(req.method());
-      owner.on("request",watch);
       try {
-        await owner.evaluate(()=>{
-          Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copiedDraft=text;}}});
-        });
-        const first=await draft.getByText(/Which plan would our agency need/).innerText();
-        assert.match(first,/one client.*exact agency workspace number.*renewal and cancellation.*activate/);
-        assert.equal(await email.getAttribute("href"),"mailto:sales@overskill.com?subject=White%20label%20eligibility&body="+encodeURIComponent(first));
-        await button(draft,"Copy message").click();
-        await draft.getByText("Message copied. Nothing was sent.").waitFor();
-        assert.equal(await owner.evaluate(()=>window.copiedDraft),first);
-        await offer.getByRole("radio",{name:"I already subscribe to Overskill"}).check();
-        await offer.getByRole("radio",{name:"Two clients"}).check();
-        assert.equal(await draft.getByRole("status").innerText(),"");
-        const existing=await draft.getByText(/We already subscribe/).innerText();
-        assert.match(existing,/current plan qualify.*two clients.*exact agency workspace number/);
-        assert.equal(await email.getAttribute("href"),"mailto:sales@overskill.com?subject=White%20label%20for%20an%20existing%20subscription&body="+encodeURIComponent(existing));
-        await owner.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error();};});
-        await button(draft,"Copy message").click();
-        await draft.getByText("Select the message above and copy it manually.").waitFor();
-        assert.equal(await owner.evaluate(()=>window.copiedDraft),first);
-        assert.deepEqual(requests,[]);
-        await snapshot(owner,fixture?"first-agency-hosting-mobile":"first-agency-demo-mobile");
+        await verifyInstallationDraft(owner,offer,fixture);
       } finally {
-        owner.off("request",watch);
-        await owner.evaluate(()=>{delete navigator.clipboard;delete window.copiedDraft;});
         await owner.setViewportSize(size);
       }
     }
@@ -8920,10 +9017,12 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await startReview();
   await compare(address("intake"),/example address/);
   await verifyLinkChecks(progress,"Preview",0,0,1);
+  assert.equal(await reviewNote(page).count(),0);
   await form.getByRole("textbox").fill(address("calendar"));
   await demoTab.click();
   assert.equal(await form.getByLabel("Address from published demo").inputValue(),"");
   await verifyLinkChecks(progress,"Published demo",0,0,0);
+  assert.equal(await reviewNote(page).count(),0);
   // Copy the displayed address from each actual owner-only demo result.
   const current=await page.context().newPage();
   await current.goto(published);
@@ -8946,8 +9045,17 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await progress.getByText(/No lead or booking/).waitFor();
   await progress.evaluate(e=>e.scrollIntoView({block:"center"}));
   await snapshot(page,"published-demo-checks-"+browserName);
+  await form.getByLabel("Address from published demo").fill("https://sample.example/offer?private=note-canary");
+  await verifyAgencyCopy(page,"Published demo",[["Practice only"],["Practice only"],["Practice only"]],"agency-note-demo-"+browserName);
+  await reviewNote(page).click();
+  await agencyNote(page).waitFor();
   await button(page,"Preview").click();
   await verifyLinkChecks(progress,"Preview",0,0,1);
+  assert.equal(await agencyNote(page).count(),0);
+  assert.equal(await reviewNote(page).count(),0);
+  await demoTab.click();
+  await reviewNote(page).waitFor();
+  assert.equal(await agencyNote(page).count(),0);
   await review.click();
 
   // Keep a second, signed-in copy of this app open while the creator edits
@@ -8969,6 +9077,7 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await otherCheck.getByRole("textbox").fill(address("intake"));
   await button(otherCheck,"Compare address").click();
   await verifyLinkChecks(otherProgress,"Published demo",0,0,1);
+  await openAgencyNote(otherTab,"Published demo",[["Practice only"],["Unchecked"],["Unchecked"]]);
   await page.bringToFront();
   await button(page,"Edit campaign").click();
   const toggle=button(modal,"Links by answer");
@@ -8980,6 +9089,8 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await otherTab.bringToFront();
   await refresh.waitFor();
   assert.equal(await otherProgress.count(),0);
+  assert.equal(await agencyNote(otherTab).count(),0);
+  assert.equal(await reviewNote(otherTab).count(),0);
   await snapshot(otherTab,"changed-quiz-"+browserName);
   await refresh.click();
   await showOtherChecks();
@@ -9008,10 +9119,12 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await showOtherChecks();
   await button(otherTab,"Published demo").click();
   await verifyLinkChecks(otherProgress,"Published demo",0,0,0);
+  assert.equal(await reviewNote(otherTab).count(),0);
   await otherCheck.getByLabel("Quiz answer").selectOption("2");
   await otherCheck.getByRole("textbox").fill(address("checklist"));
   await button(otherCheck,"Compare address").click();
   await verifyLinkChecks(otherProgress,"Published demo",0,0,1);
+  await openAgencyNote(otherTab,"Published demo",[["Unchecked"],["Unchecked"],["Practice only"]]);
   await otherTab.close();
   await button(page,"Sign out").click();
   await page.getByText("Continue as Bob").click();
@@ -9020,6 +9133,7 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await startReview();
   await demoTab.click();
   await verifyLinkChecks(progress,"Published demo",0,0,0);
+  assert.equal(await reviewNote(page).count(),0);
   assert.doesNotMatch(await progress.innerText(),/older version/i);
   await review.click();
 
@@ -9094,11 +9208,14 @@ async function verifySampleDestinations(owner,page,origin,open) {
   await verifyLinkChecks(checks,"Preview",0,0,0);
   await button(peer,"Published demo").click();
   await verifyLinkChecks(checks,"Published demo",0,0,0);
+  assert.equal(await reviewNote(peer).count(),0);
   await compareForm.getByLabel("Address from published demo").fill(mainLink);
   await button(compareForm,"Compare address").click();
   await verifyLinkChecks(checks,"Published demo",1,0,0);
   assert.equal(await compareForm.getByLabel("What did you confirm?").count(),0);
   assert.doesNotMatch(await checks.innerText(),/Your check/);
+  const second=await openAgencyNote(peer,"Published demo",[["Address matches"],["Unchecked"],["Unchecked"]]);
+  assert.doesNotMatch(second.text,/Practice only/);
   assert.deepEqual(external,[]);
 }
 
@@ -9694,6 +9811,7 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
   await visitor.getByText(cedar.question,{exact:true}).waitFor();
   assert.equal(visitor.url(),cedar.url);
   assert.deepEqual(await visitor.locator("label span").allTextContents(),reordered.map(item=>item.label));
+  const observed=[];
   for(const item of reordered) {
     const route=item===first ? special : cedar;
     await visitor.getByRole("radio",{name:item.label,exact:true}).check();
@@ -9701,9 +9819,26 @@ async function verifyPublishedQuizAdoption(owner,page,origin,open) {
     const summary=visitor.locator("summary:visible");
     assert.equal(await summary.innerText(),route.cta);
     await summary.click();
-    assert.equal(await visitor.locator("code:visible").innerText(),route.destination);
+    const address=await visitor.locator("code:visible").innerText();
+    assert.equal(address,route.destination);
+    observed.push(address);
     if(item===first) await capture(visitor,"visitor");
   }
+  // Report the three visited demo routes in the new order. An owner
+  // updating the library cannot see either the checklist or this app.
+  await button(page,"Review quiz links").click();
+  await button(page,"Check a button address").click();
+  await button(page,"Published demo").click();
+  const check=page.getByRole("form",{name:"Check a button address"});
+  for(const [i,address] of observed.entries()) {
+    await check.getByLabel("Quiz answer").selectOption(String(i));
+    await check.getByLabel("Address from published demo").fill(address);
+    await button(check,"Compare address").click();
+    await check.getByText(/example address/).waitFor();
+  }
+  await verifyAgencyCopy(page,"Published demo",observed.map(()=>["Practice only"]),
+    "agency-update-note-"+(web?"webkit":"chromium"),2);
+  assert.equal((await browserRead(page,"/api/workspace")).limits.builds,before);
   assert.notEqual(await published(cedar),cedar.original);
   assert.equal(await published(peak),peak.original);
   assert.deepEqual((await app(peak)).campaign,peak.before.campaign);

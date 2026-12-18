@@ -85,6 +85,73 @@ const deliveryNotes = {
 type DeliveryNote = keyof typeof deliveryNotes;
 type DeliveryNotes = Partial<Record<number, DeliveryNote>>;
 
+// Only fixed labels and numbers leave the checklist. In particular, don't
+// include pasted addresses, template wording, account names or release IDs.
+function agencyNote(demo: boolean, version: number, count: number, checks: Checks, notes: DeliveryNotes) {
+  const answers = Array.from({length: count}, (_, i) => {
+    const result = checks[i];
+    const note = notes[i];
+    const manual = demo ? "" : note === "issue" ? deliveryNotes.issue :
+      result === "match" ? note ? deliveryNotes[note] : "Still to check" : "";
+    return [`Answer ${i + 1}`, outcome(result), manual].filter(Boolean).join(" · ");
+  });
+  const action = demo ? "Simulation. No live lead or booking was tested."
+    : Object.values(notes).includes("issue") ? "Hold traffic. Please review the flagged answers with me."
+    : answers.some((_, i) => checks[i] !== "match") ? "Hold traffic until we check every address."
+    : "Please confirm any forms and bookings separately before sending traffic.";
+  return [
+    `${demo ? "Published demo" : "Published app"} · Template version ${version}`,
+    "Manual report in saved answer order.",
+    ...answers,
+    action,
+  ].join("\n");
+}
+
+function AgencyNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  async function copy() {
+    const current = field.current;
+    if (!current) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (current === field.current) setMessage("Copied. Paste it into a private message to your agency outside the builder.");
+    } catch {
+      if (current !== field.current) return;
+      current.focus();
+      current.select();
+      setMessage("Copy the selected text manually.");
+    }
+  }
+  function toggle() {
+    setMessage("");
+    setOpen(!open);
+    if (open) trigger.current?.focus();
+  }
+  return <>
+    <button ref={trigger} type="button" className={styles.routeToggle} aria-expanded={open}
+      aria-controls="agency-note" onClick={toggle}>
+      Review agency note <ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <div className={styles.routePanel} inert={!open} id="agency-note">
+      <div>
+        {open && <section aria-label="Agency note" className={styles.agencyNote}>
+          <p id="note-instructions">Nothing is sent automatically. Email your agency privately and confirm the app and version together. The note omits names and links.</p>
+          <textarea ref={field} readOnly aria-label="Note for your agency" aria-describedby="note-instructions"
+            value={text} rows={8} />
+          <div>
+            <button type="button" className={styles.primaryButton} onClick={copy}>Copy note</button>
+            <button type="button" className={styles.secondaryButton} onClick={toggle}>Close note</button>
+          </div>
+          <p role="status">{message}</p>
+        </section>}
+      </div>
+    </div>
+  </>;
+}
+
 // The input lives only in this form. Changing answer or version or closing the
 // panel discards it. Only the last outcome for each answer survives a collapse.
 function ButtonAddressCheck({ copy, demo, version, checks, record, notes, note }: {
@@ -243,7 +310,7 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
                   {copy.choices.map(({label}, i) => {
                     const value = notes[i];
                     return <div key={i}>
-                      <span>{label}</span><span data-result={checks[i]}>{outcome(checks[i])}</span>
+                      <span>{i + 1}. <bdi>{label}</bdi></span><span data-result={checks[i]}>{outcome(checks[i])}</span>
                       {publication && (checks[i] === "match" || value === "issue") &&
                         <small className={styles.deliveryRow} data-issue={value === "issue"}>
                           Your check · {value ? deliveryNotes[value] : "Still to check"}
@@ -258,6 +325,9 @@ export function CampaignReview({ copy, demo, preview, published, older }: {
                     if (publication && notes[i] !== "issue") note(i, undefined);
                     setHistory(previous => ({...previous, [mode]: {...previous[mode], [i]: result}}));
                   }} />
+                {mode === "published" && published && outcomes.length > 0 &&
+                  <AgencyNote key={JSON.stringify([checks, notes])}
+                    text={agencyNote(demo, copy.version, copy.choices.length, checks, notes)} />}
               </>}
             </div>
           </div>}
